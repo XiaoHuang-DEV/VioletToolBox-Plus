@@ -29,9 +29,52 @@ if (-not $SkipPublish) {
     }
     New-Item -ItemType Directory -Force -Path $publishDir | Out-Null
     & dotnet publish $project -c Release -r win-x64 --self-contained true `
-        -p:PublishSingleFile=false -p:DebugType=None -p:DebugSymbols=false -o $publishDir
+        -p:PublishSingleFile=false -p:DebugType=None -p:DebugSymbols=false `
+        -p:SatelliteResourceLanguages=zh-Hans -o $publishDir
     if ($LASTEXITCODE -ne 0) {
         throw "dotnet publish failed with exit code $LASTEXITCODE"
+    }
+
+    # Drop files that are not used by the running application. This keeps the
+    # installer focused on the runtime payload instead of shipping docs, PDBs,
+    # designer assemblies, debugger support, or unused vendor scripts.
+    $runtimeOnlyExcludes = @(
+        "*.pdb",
+        "*.xml",
+        "createdump.exe",
+        "mscordaccore*.dll",
+        "mscordbi.dll",
+        "Microsoft.DiaSymReader.Native.amd64.dll",
+        "System.Windows.Forms.Design.dll",
+        "System.Windows.Forms.Design.Editors.dll"
+    )
+    foreach ($pattern in $runtimeOnlyExcludes) {
+        Get-ChildItem -Path $publishDir -Recurse -File -Filter $pattern |
+            Remove-Item -Force
+    }
+
+    $vendorOnlyExcludes = @(
+        "platform-tools\source.properties",
+        "platform-tools\CMD.bat",
+        "platform-tools\ECHOC.exe",
+        "platform-tools\open_a_terminal_here.bat",
+        "platform-tools\scrcpy-console.bat",
+        "platform-tools\scrcpy-noconsole.vbs",
+        "exe\check.com",
+        "exe\fix_usb3.bat"
+    )
+    foreach ($relative in $vendorOnlyExcludes) {
+        $target = Join-Path $publishDir $relative
+        if (Test-Path -LiteralPath $target) {
+            Remove-Item -LiteralPath $target -Force
+        }
+    }
+
+    foreach ($locale in @("ru", "ja", "ko", "de", "pl", "fr", "it", "es", "pt-BR", "cs", "tr", "zh-Hant")) {
+        $target = Join-Path $publishDir $locale
+        if (Test-Path -LiteralPath $target) {
+            Remove-Item -LiteralPath $target -Recurse -Force
+        }
     }
 }
 
