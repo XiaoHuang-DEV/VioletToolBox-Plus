@@ -1,0 +1,139 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <AssemblyName>VioletToolBox</AssemblyName>
+    <Product>VioletToolBox</Product>
+    <Title>VioletToolBox</Title>
+    <PackageId>VioletToolBox</PackageId>
+    <!-- Nullable annotations remain legal for interop signatures, but the legacy codebase is not annotated.
+         Use annotations-only mode instead of suppressing individual CS86xx warnings. -->
+    <Nullable>annotations</Nullable>
+    <!-- WFO0003 is a WinForms-only analyzer warning. This WPF host needs PerMonitorV2 in app.manifest,
+         which is the supported WPF mechanism; ApplicationHighDpiMode only applies to WinForms startup. -->
+    <NoWarn>$(NoWarn);WFAC010;WFO0003</NoWarn>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <UseWPF>true</UseWPF>
+    <UseWindowsForms>true</UseWindowsForms>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>..\assets\logo2.ico</ApplicationIcon>
+
+    <SelfContained>false</SelfContained>
+    <PlatformTarget>AnyCPU</PlatformTarget>
+  </PropertyGroup>
+
+  <!-- Application assets. Link keeps the published file name at the application root. -->
+  <ItemGroup>
+    <!-- Application icon: embedded through ApplicationIcon, not shipped as a runtime file. -->
+    <Content Include="..\assets\logo2.ico" Link="logo2.ico" />
+    <Content Include="..\assets\Version.json" Link="Version.json">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+    </Content>
+    <Content Include="..\assets\fonts\NotoSansSC-Sub.otf" Link="fonts\NotoSansSC-Sub.otf">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+    </Content>
+    <!-- Optional proprietary OTA package; not redistributed with the repository. -->
+    <Content Include="..\vendor\runtime\OTA_113.apk" Link="OTA_113.apk" Condition="Exists('..\vendor\runtime\OTA_113.apk')">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+    </Content>
+  </ItemGroup>
+
+  <!-- Bundled third-party tools. Link restores the layout the runtime resolves:
+       Tools\, platform-tools\, exe and the root helpers. -->
+  <ItemGroup>
+    <Content Include="..\vendor\tools\**\*" Link="Tools\%(RecursiveDir)%(Filename)%(Extension)">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+    </Content>
+    <Content Include="..\vendor\platform-tools\**\*" Link="platform-tools\%(RecursiveDir)%(Filename)%(Extension)">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+    </Content>
+    <Content Include="..\vendor\exe\**\*" Link="exe\%(RecursiveDir)%(Filename)%(Extension)">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+    </Content>
+    <Content Include="..\vendor\runtime\aapt-arm-pie" Link="aapt-arm-pie">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+    </Content>
+    <Content Include="..\vendor\runtime\lpmake.exe" Link="lpmake.exe">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+    </Content>
+    <Content Include="..\vendor\runtime\simg2img.exe" Link="simg2img.exe">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+    </Content>
+    <Content Include="..\vendor\runtime\GKIPatch.bat" Link="GKIPatch.bat">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+    </Content>
+    <!-- Optional 7-Zip drop-in; the runtime probes bin\7z.exe before falling back to SharpCompress. -->
+    <Content Include="..\vendor\7z\7z.exe" Link="bin\7z.exe" Condition="Exists('..\vendor\7z\7z.exe')">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+    </Content>
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Google.Protobuf" Version="3.33.2" />
+    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4314.35" />
+    <PackageReference Include="ModelContextProtocol" Version="2.3.0" />
+    <PackageReference Include="SharpCompress" Version="0.50.10" />
+    <PackageReference Include="ZstdSharp.Port" Version="0.8.7" />
+    <PackageReference Include="System.IO.Ports" Version="9.0.8" />
+    <PackageReference Include="System.Management" Version="9.0.8" />
+    <PackageReference Include="Newtonsoft.Json" Version="13.0.3" />
+    <PackageReference Include="BouncyCastle.Cryptography" Version="2.4.0" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="PayloadDumper\PayloadDumper.csproj" />
+  </ItemGroup>
+
+  <!-- React frontend build: sources live in ..\frontend, artifacts go to ..\dist\webui. -->
+  <ItemGroup>
+    <WebUISource Include="..\frontend\src\**\*" />
+    <WebUISource Include="..\frontend\package.json" />
+    <WebUISource Include="..\frontend\package-lock.json" />
+    <WebUISource Include="..\frontend\vite.config.*" />
+    <WebUISource Include="..\frontend\tsconfig*.json" />
+    <WebUISource Include="..\frontend\index.html" />
+  </ItemGroup>
+
+  <Target Name="BuildWebUI" BeforeTargets="Build"
+          Condition="'$(DesignTimeBuild)' != 'true'"
+          Inputs="@(WebUISource)"
+          Outputs="$(MSBuildProjectDirectory)\..\dist\webui\index.html">
+    <Exec Command="npm ci" WorkingDirectory="$(MSBuildProjectDirectory)\..\frontend"
+          Condition="!Exists('$(MSBuildProjectDirectory)\..\frontend\node_modules')" />
+    <Exec Command="npm run build" WorkingDirectory="$(MSBuildProjectDirectory)\..\frontend" />
+  </Target>
+
+  <!-- Copy the frontend build into WebUIDist\ for both build and publish output. -->
+  <Target Name="CopyWebUI" AfterTargets="Build">
+    <ItemGroup>
+      <_WebUiFiles Include="$(MSBuildProjectDirectory)\..\dist\webui\**\*" />
+    </ItemGroup>
+    <Copy SourceFiles="@(_WebUiFiles)" DestinationFiles="@(_WebUiFiles->'$(OutDir)WebUIDist\%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" />
+  </Target>
+
+  <Target Name="CopyWebUIToPublish" AfterTargets="Publish">
+    <ItemGroup>
+      <_WebUiPublishFiles Include="$(MSBuildProjectDirectory)\..\dist\webui\**\*" />
+    </ItemGroup>
+    <Copy SourceFiles="@(_WebUiPublishFiles)" DestinationFiles="@(_WebUiPublishFiles->'$(PublishDir)WebUIDist\%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" />
+  </Target>
+
+  <ItemGroup>
+    <Compile Remove="PayloadDumper\**\*.cs" />
+    <Page Remove="PayloadDumper\**\*.xaml" />
+    <ApplicationDefinition Remove="PayloadDumper\**\*.xaml" />
+  </ItemGroup>
+
+</Project>

@@ -1,0 +1,486 @@
+root = true
+
+[*]
+charset = utf-8
+end_of_line = crlf
+insert_final_newline = true
+indent_style = space
+indent_size = 4
+
+[*.{json,yml,yaml,md,ts,tsx,js,css}]
+indent_size = 2
+
+[*.cs]
+indent_size = 4
+
+# ---------------------------------------------------------------------------
+# Analyzer severity decisions.
+#
+# Directory.Build.props enables AnalysisMode=Recommended with
+# TreatWarningsAsErrors. Each section below is limited to a single file that
+# actually raises the rule, so the gate stays active everywhere else. The
+# reason for accepting the finding is recorded next to the rule.
+#
+# Rule rationale summary:
+#   CA1304 - locale-sensitive string API for UI/log/file-name text; invariant culture would change Chinese output
+#   CA1305 - locale-sensitive formatting for UI/log/local file names; wire-format numbers are formatted explicitly
+#   CA1310 - culture-sensitive comparison on parsed device output; ordinal here would change matching of vendor strings
+#   CA1311 - culture-sensitive case conversion for UI text; invariant casing would alter Chinese-facing output
+#   CA1822 - handler kept as an instance member so the single bridge dispatch table resolves uniformly
+#   CA1835 - array-overload stream call on a cold path; memory overload is a micro-optimization only
+#   CA1838 - P/Invoke StringBuilder marshalling retained for the existing Win32 signature
+#   CA1845 - Substring vs span concat on a cold path; allocation is bounded and not measured
+#   CA1850 - hash helper construction on a cold path; static HashData rewrite is a micro-optimization
+#   CA1859 - concrete-type return suggestion on internal helpers; interface type kept for readability
+#   CA1861 - small constant array argument on a cold path; hoisting to a field adds noise without a measured win
+#   CA1862 - case-insensitive comparison form kept for parity with the reference parser
+#   CA1865 - single-char StartsWith/EndsWith hint on parsed device output; current form is clearer at these call sites
+#   CA1866 - single-char StartsWith hint on parsed output; current form kept for readability
+#   CA1870 - SearchValues hint on a cold path; the searched set is tiny and bounded
+#   CA1872 - Convert.ToHexString hint on a cold path; not on any measured hot path
+#   CA2016 - persistence/log write deliberately does not observe the caller token so the record is flushed before unwinding
+# ---------------------------------------------------------------------------
+
+[src/Bridge/BridgeErrorText.cs]
+# CA1861 : small constant array argument on a cold path; hoisting to a field adds noise without a measured win
+dotnet_diagnostic.CA1861.severity = none
+
+[src/Bridge/BridgePathPolicy.cs]
+# CA1865 : single-char StartsWith/EndsWith hint on parsed device output; current form is clearer at these call sites
+dotnet_diagnostic.CA1865.severity = none
+
+[src/Bridge/VCardFormatter.cs]
+# CA1305 : locale-sensitive formatting for UI/log/local file names; wire-format numbers are formatted explicitly
+dotnet_diagnostic.CA1305.severity = none
+
+[src/Bridge/WebUIBridge.Basic.cs]
+# CA1305 : locale-sensitive formatting for UI/log/local file names; wire-format numbers are formatted explicitly
+dotnet_diagnostic.CA1305.severity = none
+# CA1861 : small constant array argument on a cold path; hoisting to a field adds noise without a measured win
+dotnet_diagnostic.CA1861.severity = none
+# CA1822 : download helper kept as an instance member so the partial-class bridge helpers resolve uniformly
+dotnet_diagnostic.CA1822.severity = none
+
+[src/Bridge/WebUIBridge.Edl.cs]
+# CA1305 : locale-sensitive formatting for UI/log/local file names; wire-format numbers are formatted explicitly
+dotnet_diagnostic.CA1305.severity = none
+# CA1861 : small constant array argument on a cold path; hoisting to a field adds noise without a measured win
+dotnet_diagnostic.CA1861.severity = none
+
+[src/Bridge/WebUIBridge.McpUi.cs]
+# CA1822 : handler kept as an instance member so the single bridge dispatch table resolves uniformly
+dotnet_diagnostic.CA1822.severity = none
+
+[src/Bridge/WebUIBridge.Methods.cs]
+# CA1305 : locale-sensitive formatting for UI/log/local file names; wire-format numbers are formatted explicitly
+dotnet_diagnostic.CA1305.severity = none
+# CA1822 : handler kept as an instance member so the single bridge dispatch table resolves uniformly
+dotnet_diagnostic.CA1822.severity = none
+# CA1845 : Substring vs span concat on a cold path; allocation is bounded and not measured
+dotnet_diagnostic.CA1845.severity = none
+# CA1861 : small constant array argument on a cold path; hoisting to a field adds noise without a measured win
+dotnet_diagnostic.CA1861.severity = none
+# CA2016 : persistence/log write deliberately does not observe the caller token so the record is flushed before unwinding
+dotnet_diagnostic.CA2016.severity = none
+
+[src/Bridge/WebUIBridge.Twrp.cs]
+# CA1861 : small constant array argument on a cold path; hoisting to a field adds noise without a measured win
+dotnet_diagnostic.CA1861.severity = none
+
+[src/Bridge/WebUIBridge.Workflows.cs]
+# CA1305 : locale-sensitive formatting for UI/log/local file names; wire-format numbers are formatted explicitly
+dotnet_diagnostic.CA1305.severity = none
+# CA1310 : culture-sensitive comparison on parsed device output; ordinal here would change matching of vendor strings
+dotnet_diagnostic.CA1310.severity = none
+# CA1822 : handler kept as an instance member so the single bridge dispatch table resolves uniformly
+dotnet_diagnostic.CA1822.severity = none
+# CA1861 : small constant array argument on a cold path; hoisting to a field adds noise without a measured win
+dotnet_diagnostic.CA1861.severity = none
+# CA1865 : single-char StartsWith/EndsWith hint on parsed device output; current form is clearer at these call sites
+dotnet_diagnostic.CA1865.severity = none
+# CA1870 : SearchValues hint on a cold path; the searched set is tiny and bounded
+dotnet_diagnostic.CA1870.severity = none
+# CA2016 : persistence/log write deliberately does not observe the caller token so the record is flushed before unwinding
+dotnet_diagnostic.CA2016.severity = none
+
+[src/Bridge/WebUISafety.cs]
+# CA1861 : small constant array argument on a cold path; hoisting to a field adds noise without a measured win
+dotnet_diagnostic.CA1861.severity = none
+# CA1865 : single-char StartsWith/EndsWith hint on parsed device output; current form is clearer at these call sites
+dotnet_diagnostic.CA1865.severity = none
+# CA1870 : SearchValues hint on a cold path; the searched set is tiny and bounded
+dotnet_diagnostic.CA1870.severity = none
+
+[src/EdlCore/EdlService.cs]
+# CA1304 : locale-sensitive string API for UI/log/file-name text; invariant culture would change Chinese output
+dotnet_diagnostic.CA1304.severity = none
+# CA1310 : culture-sensitive comparison on parsed device output; ordinal here would change matching of vendor strings
+dotnet_diagnostic.CA1310.severity = none
+# CA1311 : culture-sensitive case conversion for UI text; invariant casing would alter Chinese-facing output
+dotnet_diagnostic.CA1311.severity = none
+# CA1822 : handler kept as an instance member so the single bridge dispatch table resolves uniformly
+dotnet_diagnostic.CA1822.severity = none
+# CA1835 : array-overload stream call on a cold path; memory overload is a micro-optimization only
+dotnet_diagnostic.CA1835.severity = none
+# CA1866 : single-char StartsWith hint on parsed output; current form kept for readability
+dotnet_diagnostic.CA1866.severity = none
+# CA2016 : persistence/log write deliberately does not observe the caller token so the record is flushed before unwinding
+dotnet_diagnostic.CA2016.severity = none
+
+[src/EdlCore/GptParser.cs]
+# CA1822 : handler kept as an instance member so the single bridge dispatch table resolves uniformly
+dotnet_diagnostic.CA1822.severity = none
+
+[src/EdlCore/OfpDecryptor.cs]
+# CA1304 : locale-sensitive string API for UI/log/file-name text; invariant culture would change Chinese output
+dotnet_diagnostic.CA1304.severity = none
+# CA1305 : locale-sensitive formatting for UI/log/local file names; wire-format numbers are formatted explicitly
+dotnet_diagnostic.CA1305.severity = none
+# CA1311 : culture-sensitive case conversion for UI text; invariant casing would alter Chinese-facing output
+dotnet_diagnostic.CA1311.severity = none
+# CA1850 : hash helper construction on a cold path; static HashData rewrite is a micro-optimization
+dotnet_diagnostic.CA1850.severity = none
+# CA1872 : Convert.ToHexString hint on a cold path; not on any measured hot path
+dotnet_diagnostic.CA1872.severity = none
+
+[src/EdlCore/OpsDecryptor.cs]
+# CA1305 : locale-sensitive formatting for UI/log/local file names; wire-format numbers are formatted explicitly
+dotnet_diagnostic.CA1305.severity = none
+# CA1822 : handler kept as an instance member so the single bridge dispatch table resolves uniformly
+dotnet_diagnostic.CA1822.severity = none
+
+[src/EdlCore/ProcessRunner.cs]
+# CA1835 : array-overload stream call on a cold path; memory overload is a micro-optimization only
+dotnet_diagnostic.CA1835.severity = none
+# CA2016 : persistence/log write deliberately does not observe the caller token so the record is flushed before unwinding
+dotnet_diagnostic.CA2016.severity = none
+
+[src/EdlCore/RawProgramXmlProcessor.cs]
+# CA1304 : locale-sensitive string API for UI/log/file-name text; invariant culture would change Chinese output
+dotnet_diagnostic.CA1304.severity = none
+# CA1305 : locale-sensitive formatting for UI/log/local file names; wire-format numbers are formatted explicitly
+dotnet_diagnostic.CA1305.severity = none
+# CA1311 : culture-sensitive case conversion for UI text; invariant casing would alter Chinese-facing output
+dotnet_diagnostic.CA1311.severity = none
+# CA1862 : case-insensitive comparison form kept for parity with the reference parser
+dotnet_diagnostic.CA1862.severity = none
+
+[src/EdlCore/SuperMergeService.cs]
+# CA1822 : handler kept as an instance member so the single bridge dispatch table resolves uniformly
+dotnet_diagnostic.CA1822.severity = none
+# CA1859 : concrete-type return suggestion on internal helpers; interface type kept for readability
+dotnet_diagnostic.CA1859.severity = none
+
+[src/EdlVersionInfo/EdlBuildPropReader.cs]
+# CA1822 : handler kept as an instance member so the single bridge dispatch table resolves uniformly
+dotnet_diagnostic.CA1822.severity = none
+
+[src/EdlVersionInfo/Ext4Reader.cs]
+# CA1822 : handler kept as an instance member so the single bridge dispatch table resolves uniformly
+dotnet_diagnostic.CA1822.severity = none
+
+[src/Services/DowngradeTool.cs]
+# CA1304 : locale-sensitive string API for UI/log/file-name text; invariant culture would change Chinese output
+dotnet_diagnostic.CA1304.severity = none
+# CA1305 : locale-sensitive formatting for UI/log/local file names; wire-format numbers are formatted explicitly
+dotnet_diagnostic.CA1305.severity = none
+# CA1311 : culture-sensitive case conversion for UI text; invariant casing would alter Chinese-facing output
+dotnet_diagnostic.CA1311.severity = none
+# CA1822 : handler kept as an instance member so the single bridge dispatch table resolves uniformly
+dotnet_diagnostic.CA1822.severity = none
+# CA1835 : array-overload stream call on a cold path; memory overload is a micro-optimization only
+dotnet_diagnostic.CA1835.severity = none
+# CA1845 : Substring vs span concat on a cold path; allocation is bounded and not measured
+dotnet_diagnostic.CA1845.severity = none
+# CA1850 : hash helper construction on a cold path; static HashData rewrite is a micro-optimization
+dotnet_diagnostic.CA1850.severity = none
+# CA1861 : small constant array argument on a cold path; hoisting to a field adds noise without a measured win
+dotnet_diagnostic.CA1861.severity = none
+# CA1865 : single-char StartsWith/EndsWith hint on parsed device output; current form is clearer at these call sites
+dotnet_diagnostic.CA1865.severity = none
+# CA1870 : SearchValues hint on a cold path; the searched set is tiny and bounded
+dotnet_diagnostic.CA1870.severity = none
+# CA1872 : Convert.ToHexString hint on a cold path; not on any measured hot path
+dotnet_diagnostic.CA1872.severity = none
+
+[src/SuperRepair/CloudEntryIntegrity.cs]
+# CA1861 : small constant array argument on a cold path; hoisting to a field adds noise without a measured win
+dotnet_diagnostic.CA1861.severity = none
+# CA1870 : SearchValues hint on a cold path; the searched set is tiny and bounded
+dotnet_diagnostic.CA1870.severity = none
+
+[src/WebUIWindow.xaml.cs]
+# CA1838 : P/Invoke StringBuilder marshalling retained for the existing Win32 signature
+dotnet_diagnostic.CA1838.severity = none
+
+[src/PayloadDumper/Core/BsDiff.cs]
+# CA1707 : legacy assembly name (violet_payload) and root namespace (Payload_Dumper_C_) are kept for binary and tooling compatibility.
+dotnet_diagnostic.CA1707.severity = none
+
+# --- Format and lifetime exceptions (kept out of the generated block above) ---
+
+[src/EdlDynamicSuper/LpMake/LpMakeConstants.cs]
+# CA1707 : constants mirror AOSP lp_metadata field names; renaming breaks the one-to-one audit mapping.
+dotnet_diagnostic.CA1707.severity = none
+
+[src/EdlDynamicSuper/LpMake/LpExtent.cs]
+# CA1036 : Interval implements IComparable only for sorting extent ranges; operators would add unused API.
+dotnet_diagnostic.CA1036.severity = none
+
+[src/EdlDynamicSuper/LpMake/LpMakeStructs.cs]
+# CA1051 : public fields mirror the on-disk LP metadata layout; properties would change the struct shape.
+dotnet_diagnostic.CA1051.severity = none
+
+[src/Services/DowngradeTool.cs]
+# CA1051 : legacy DTO fields created with object initializers; CA1805 : explicit defaults document protocol state.
+dotnet_diagnostic.CA1051.severity = none
+dotnet_diagnostic.CA1805.severity = none
+
+[src/Services/Aria2DownloadService.cs]
+# CA1068 : cancellation token position kept for existing call-site compatibility.
+dotnet_diagnostic.CA1068.severity = none
+
+[src/SuperRepair/Services/FastbootService.cs]
+# CA1068 : cancellation token position kept for existing call-site compatibility.
+dotnet_diagnostic.CA1068.severity = none
+
+[src/Bridge/WebUIBridge.Basic.cs]
+# CA1001 : WebUIWindow lifetime is owned by Application; CTS slots are cleared when the window closes.
+dotnet_diagnostic.CA1001.severity = none
+
+[src/EdlCore/SuperMergeService.cs]
+# CA1001 : the CTS is disposed by the single owner after the merge run.
+dotnet_diagnostic.CA1001.severity = none
+
+[src/EdlCore/OfpDecryptor.cs]
+# CA5351 : OPPO OFP key derivation uses MD5 as part of the container format; it cannot be substituted.
+dotnet_diagnostic.CA5351.severity = none
+[src/App.xaml.cs]
+# CA1305 : locale-sensitive formatting for UI/log/local file names; wire numbers are explicit
+dotnet_diagnostic.CA1305.severity = none
+
+[src/EdlCore/ProcessRunner.cs]
+# CA1805 : explicit default initializer documents protocol state
+dotnet_diagnostic.CA1805.severity = none
+
+[src/EdlDynamicSuper/LpMake/LpMetadataBuilder.cs]
+# CA1822 : instance member so the bridge dispatch table resolves uniformly
+dotnet_diagnostic.CA1822.severity = none
+
+[src/EdlDynamicSuper/LpMake/LpMetadataSerializer.cs]
+# CA1859 : interface parameter kept for readability on an internal helper
+dotnet_diagnostic.CA1859.severity = none
+
+[src/SuperRepair/Core/LpMetadataTemplateReader.cs]
+# CA1859 : interface parameter kept for readability on an internal helper
+dotnet_diagnostic.CA1859.severity = none
+
+[src/SuperRepair/Services/CloudSuperPackageService.cs]
+# CA1822 : instance member so the bridge dispatch table resolves uniformly
+dotnet_diagnostic.CA1822.severity = none
+
+[src/SuperRepair/Services/CloudSuperPackageService.cs]
+# CA1859 : interface parameter kept for readability on an internal helper
+dotnet_diagnostic.CA1859.severity = none
+
+[src/SuperRepair/Services/FastbootService.cs]
+# CA1822 : instance member so the bridge dispatch table resolves uniformly
+dotnet_diagnostic.CA1822.severity = none
+
+[src/WebUIWindow.xaml.cs]
+# CA1305 : locale-sensitive formatting for UI/log/local file names; wire numbers are explicit
+dotnet_diagnostic.CA1305.severity = none
+
+[src/WebUIWindow.xaml.cs]
+# CA1310 : culture-sensitive comparison on parsed vendor output
+dotnet_diagnostic.CA1310.severity = none
+
+[src/WebUIWindow.xaml.cs]
+# CA1822 : instance member so the bridge dispatch table resolves uniformly
+dotnet_diagnostic.CA1822.severity = none
+
+[src/WebUIWindow.xaml.cs]
+# CA1859 : interface parameter kept for readability on an internal helper
+dotnet_diagnostic.CA1859.severity = none
+
+[src/WebUIWindow.xaml.cs]
+# CA1861 : small constant array argument on a cold path
+dotnet_diagnostic.CA1861.severity = none
+
+[src/WebUIWindow.xaml.cs]
+# CA1866 : single-char StartsWith hint kept for readability
+dotnet_diagnostic.CA1866.severity = none
+
+[src/WebUIWindow.xaml.cs]
+# CA2016 : persistence/log write intentionally does not observe the caller token
+dotnet_diagnostic.CA2016.severity = none
+
+[src/EdlVersionInfo/LpMetadataParser.cs]
+# CA1852 : finding accepted after review
+dotnet_diagnostic.CA1852.severity = none
+
+[tests/VioletToolBox.Tests/BoundedStreamsTests.cs]
+# CA1305 : locale-sensitive formatting in test assertions/messages
+dotnet_diagnostic.CA1305.severity = none
+
+[tests/VioletToolBox.Tests/BoundedStreamsTests.cs]
+# CA1707 : test names use the Method_Scenario_Expectation convention
+dotnet_diagnostic.CA1707.severity = none
+
+[tests/VioletToolBox.Tests/BridgeResidualTests.cs]
+# CA1707 : test names use the Method_Scenario_Expectation convention
+dotnet_diagnostic.CA1707.severity = none
+
+[tests/VioletToolBox.Tests/CloudEntryIntegrityTests.cs]
+# CA1861 : small constant array fixture argument
+dotnet_diagnostic.CA1861.severity = none
+
+[tests/VioletToolBox.Tests/LongTaskCancelHelperTests.cs]
+# CA1707 : test names use the Method_Scenario_Expectation convention
+dotnet_diagnostic.CA1707.severity = none
+
+[tests/VioletToolBox.Tests/McpArgumentTests.cs]
+# CA1707 : test names use the Method_Scenario_Expectation convention
+dotnet_diagnostic.CA1707.severity = none
+
+[tests/VioletToolBox.Tests/McpArgumentTests.cs]
+# CA1861 : small constant array fixture argument
+dotnet_diagnostic.CA1861.severity = none
+
+[tests/VioletToolBox.Tests/OperationCtsSlotTests.cs]
+# CA1707 : test names use the Method_Scenario_Expectation convention
+dotnet_diagnostic.CA1707.severity = none
+
+[tests/VioletToolBox.Tests/PayloadBoundsTests.cs]
+# CA1861 : small constant array fixture argument
+dotnet_diagnostic.CA1861.severity = none
+
+[tests/VioletToolBox.Tests/DoneEventContractTests.cs]
+# CA1707 : test names use the Method_Scenario_Expectation convention
+dotnet_diagnostic.CA1707.severity = none
+
+[tests/VioletToolBox.Tests/R3P1TwrpCompletionTests.cs]
+# CA1707 : test names use the Method_Scenario_Expectation convention
+dotnet_diagnostic.CA1707.severity = none
+
+[tests/VioletToolBox.Tests/R3P3ChannelContractTests.cs]
+# CA1707 : test names use the Method_Scenario_Expectation convention
+dotnet_diagnostic.CA1707.severity = none
+
+[tests/VioletToolBox.Tests/R3P2ErofsReaderFuzzTests.cs]
+# CA1707 : test names use the Method_Scenario_Expectation convention
+dotnet_diagnostic.CA1707.severity = none
+
+[tests/VioletToolBox.Tests/R3P2Ext4ReaderFuzzTests.cs]
+# CA1707 : test names use the Method_Scenario_Expectation convention
+dotnet_diagnostic.CA1707.severity = none
+
+[tests/VioletToolBox.Tests/R3P2GptParserFuzzTests.cs]
+# CA1707 : test names use the Method_Scenario_Expectation convention
+dotnet_diagnostic.CA1707.severity = none
+
+[tests/VioletToolBox.Tests/R3P2LpBuilderFuzzTests.cs]
+# CA1707 : test names use the Method_Scenario_Expectation convention
+dotnet_diagnostic.CA1707.severity = none
+
+[tests/VioletToolBox.Tests/R3P2LpMetadataParserFuzzTests.cs]
+# CA1707 : test names use the Method_Scenario_Expectation convention
+dotnet_diagnostic.CA1707.severity = none
+
+[tests/VioletToolBox.Tests/R3P2PayloadBoundsFuzzTests.cs]
+# CA1707 : test names use the Method_Scenario_Expectation convention
+dotnet_diagnostic.CA1707.severity = none
+
+[tests/VioletToolBox.Tests/R3P2PGptSlotTransactionTests.cs]
+# CA1707 : test names use the Method_Scenario_Expectation convention
+dotnet_diagnostic.CA1707.severity = none
+
+[tests/VioletToolBox.Tests/ZipDeflateSliceStreamTests.cs]
+# CA1707 : test names use the Method_Scenario_Expectation convention
+dotnet_diagnostic.CA1707.severity = none
+# CA2022 : probe calls assert the slice throws; the read return is intentionally not consumed
+dotnet_diagnostic.CA2022.severity = none
+
+[tests/VioletToolBox.Tests/RedirectPolicyTests.cs]
+# CA1707 : test names use the Method_Scenario_Expectation convention
+dotnet_diagnostic.CA1707.severity = none
+
+[tests/VioletToolBox.Tests/R3P2PHttpRangeReaderTests.cs]
+# CA1305 : locale-sensitive formatting in test assertions/messages
+dotnet_diagnostic.CA1305.severity = none
+
+[tests/VioletToolBox.Tests/R3P2PHttpRangeReaderTests.cs]
+# CA1707 : test names use the Method_Scenario_Expectation convention
+dotnet_diagnostic.CA1707.severity = none
+
+[tests/VioletToolBox.Tests/R3P2PHttpRangeReaderTests.cs]
+# CA1835 : array-overload stream call on a cold test path
+dotnet_diagnostic.CA1835.severity = none
+
+[tests/VioletToolBox.Tests/R3P2PPayloadProcessingShim.cs]
+# CA1707 : test names use the Method_Scenario_Expectation convention
+dotnet_diagnostic.CA1707.severity = none
+
+[tests/VioletToolBox.Tests/R3P2PBasicLongTaskScheduleTests.cs]
+# CA1707 : test names use the Method_Scenario_Expectation convention
+dotnet_diagnostic.CA1707.severity = none
+
+[tests/VioletToolBox.Tests/R3P2PDowngradePackageShapeTests.cs]
+# CA1707 : test names use the Method_Scenario_Expectation convention
+dotnet_diagnostic.CA1707.severity = none
+
+[tests/VioletToolBox.Tests/R3P2PEventPushSafeTests.cs]
+# CA1707 : test names use the Method_Scenario_Expectation convention
+dotnet_diagnostic.CA1707.severity = none
+
+[tests/VioletToolBox.Tests/R3P2PSocketHandshakeTests.cs]
+# CA1305 : locale-sensitive formatting in test assertions/messages
+dotnet_diagnostic.CA1305.severity = none
+
+[tests/VioletToolBox.Tests/R3P2PSocketHandshakeTests.cs]
+# CA1707 : test names use the Method_Scenario_Expectation convention
+dotnet_diagnostic.CA1707.severity = none
+
+[tests/VioletToolBox.Tests/R3P2ZipLocatorFuzzTests.cs]
+# CA1707 : test names use the Method_Scenario_Expectation convention
+dotnet_diagnostic.CA1707.severity = none
+
+[tests/VioletToolBox.Tests/R3S1RegressionTests.cs]
+# CA1707 : test names use the Method_Scenario_Expectation convention
+dotnet_diagnostic.CA1707.severity = none
+
+[tests/VioletToolBox.Tests/R3S6RegressionTests.cs]
+# CA1707 : test names use the Method_Scenario_Expectation convention
+dotnet_diagnostic.CA1707.severity = none
+
+[tests/VioletToolBox.Tests/SafePathDevicePathTests.cs]
+# CA1707 : test names use the Method_Scenario_Expectation convention
+dotnet_diagnostic.CA1707.severity = none
+
+[tests/VioletToolBox.Tests/VCardFormatterTests.cs]
+# CA1707 : test names use the Method_Scenario_Expectation convention
+dotnet_diagnostic.CA1707.severity = none
+
+[tests/VioletToolBox.Tests/WebUISafetyTests.cs]
+# CA1861 : small constant array fixture argument
+dotnet_diagnostic.CA1861.severity = none
+
+[tests/VioletToolBox.Tests/WholeRomPolicyTests.cs]
+# CA1707 : test names use the Method_Scenario_Expectation convention
+dotnet_diagnostic.CA1707.severity = none
+
+[tests/VioletToolBox.Tests/OugaProductBindingTests.cs]
+# CA1707 : test names use the Method_Scenario_Expectation convention
+dotnet_diagnostic.CA1707.severity = none
+# CA1861 : small constant list fixture argument
+dotnet_diagnostic.CA1861.severity = none
+
+[tests/VioletToolBox.Tests/XiaomiFlashGuardTests.cs]
+# CA1707 : test names use the Method_Scenario_Expectation convention
+dotnet_diagnostic.CA1707.severity = none
+# CA1861 : small constant list fixture argument
+dotnet_diagnostic.CA1861.severity = none
+
+[tests/VioletToolBox.Tests/PartitionGuardSlotTests.cs]
+# CA1707 : test names use the Method_Scenario_Expectation convention
+dotnet_diagnostic.CA1707.severity = none

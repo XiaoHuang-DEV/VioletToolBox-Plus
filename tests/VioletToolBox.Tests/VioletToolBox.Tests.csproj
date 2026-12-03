@@ -1,0 +1,70 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <IsPackable>false</IsPackable>
+    <IsTestProject>true</IsTestProject>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="..\..\src\Core\SafePath.cs" Link="Core\SafePath.cs" />
+    <Compile Include="..\..\src\Core\WorkspacePaths.cs" Link="Core\WorkspacePaths.cs" />
+    <Compile Include="..\..\src\Core\EdlPartitionRules.cs" Link="Core\EdlPartitionRules.cs" />
+    <Compile Include="..\..\src\Core\SuperSizeGate.cs" Link="Core\SuperSizeGate.cs" />
+    <Compile Include="..\..\src\Core\RebootModes.cs" Link="Core\RebootModes.cs" />
+    <Compile Include="..\..\src\EdlCore\PartitionEntry.cs" Link="EdlCore\PartitionEntry.cs" />
+    <Compile Include="..\..\src\EdlCore\GptParser.cs" Link="EdlCore\GptParser.cs" />
+    <Compile Include="..\..\src\MCP\ToolRegistry.cs" Link="MCP\ToolRegistry.cs" />
+    <Compile Include="..\..\src\Bridge\WebUISafety.cs" Link="Bridge\WebUISafety.cs" />
+    <Compile Include="..\..\src\PayloadDumper\Core\IRandomAccessReader.cs" Link="Payload\IRandomAccessReader.cs" />
+    <Compile Include="..\..\src\PayloadDumper\Core\ZipStoredEntryLocator.cs" Link="Payload\ZipStoredEntryLocator.cs" />
+    <Compile Include="..\..\src\PayloadDumper\Core\Crc32.cs" Link="Payload\Crc32.cs" />
+    <Compile Include="..\..\src\SuperRepair\CloudEntryIntegrity.cs" Link="SuperRepair\CloudEntryIntegrity.cs" />
+    <Compile Include="..\..\src\Core\BoundedStreams.cs" Link="Core\BoundedStreams.cs" />
+    <Compile Include="..\..\src\MCP\McpArgumentFilter.cs" Link="MCP\McpArgumentFilter.cs" />
+    <Compile Include="..\..\src\MCP\ToolCatalogView.cs" Link="MCP\ToolCatalogView.cs" />
+    <Compile Include="..\..\src\Bridge\OperationCtsSlot.cs" Link="Bridge\OperationCtsSlot.cs" />
+    <Compile Include="..\..\src\Bridge\LongTaskCancelHelper.cs" Link="Bridge\LongTaskCancelHelper.cs" />
+    <Compile Include="..\..\src\Bridge\EventPushSafe.cs" Link="Bridge\EventPushSafe.cs" />
+    <Compile Include="..\..\src\MCP\McpInvocation.cs" Link="MCP\McpInvocation.cs" />
+    <Compile Include="..\..\src\EdlVersionInfo\EdlBounds.cs" Link="EdlVersionInfo\EdlBounds.cs" />
+    <Compile Include="..\..\src\EdlCore\GptSlotTransaction.cs" Link="EdlCore\GptSlotTransaction.cs" />
+    <Compile Include="..\..\src\PayloadDumper\Core\PayloadBounds.cs" Link="Payload\PayloadBounds.cs" />
+    <Compile Include="..\..\src\Avb\AvbAtomicReplace.cs" Link="Avb\AvbAtomicReplace.cs" />
+    <Compile Include="..\..\src\Bridge\WholeRomPolicy.cs" Link="Bridge\WholeRomPolicy.cs" />
+    <Compile Include="..\..\src\Bridge\BridgePathPolicy.cs" Link="Bridge\BridgePathPolicy.cs" />
+    <Compile Include="..\..\src\Bridge\BridgeErrorText.cs" Link="Bridge\BridgeErrorText.cs" />
+    <Compile Include="..\..\src\Bridge\RedirectPolicy.cs" Link="Bridge\RedirectPolicy.cs" />
+    <Compile Include="..\..\src\Bridge\TwrpCompletion.cs" Link="Bridge\TwrpCompletion.cs" />
+    <Compile Include="..\..\src\Bridge\DoneEventContract.cs" Link="Bridge\DoneEventContract.cs" />
+    <Compile Include="..\..\src\Bridge\VCardFormatter.cs" Link="Bridge\VCardFormatter.cs" />
+    <Compile Include="..\..\src\Core\BoundedProcessOutput.cs" Link="Core\BoundedProcessOutput.cs" />
+    <Compile Include="..\..\src\MCP\EventBuffer.cs" Link="MCP\EventBuffer.cs" />
+    <Compile Include="..\..\src\EdlVersionInfo\ByteReaders.cs" Link="EdlVersionInfo\ByteReaders.cs" />
+    <Compile Include="..\..\src\EdlVersionInfo\LpMetadataParser.cs" Link="EdlVersionInfo\LpMetadataParser.cs" />
+    <Compile Include="..\..\src\EdlVersionInfo\Ext4Reader.cs" Link="EdlVersionInfo\Ext4Reader.cs" />
+    <Compile Include="..\..\src\EdlVersionInfo\ErofsReader.cs" Link="EdlVersionInfo\ErofsReader.cs" />
+    <Compile Include="..\..\src\EdlVersionInfo\Lz4Decompressor.cs" Link="EdlVersionInfo\Lz4Decompressor.cs" />
+    <Compile Include="..\..\src\EdlDynamicSuper\LpMake\LpMakeConstants.cs" Link="LpMake\LpMakeConstants.cs" />
+    <Compile Include="..\..\src\EdlDynamicSuper\LpMake\LpMakeUtility.cs" Link="LpMake\LpMakeUtility.cs" />
+    <Compile Include="..\..\src\EdlDynamicSuper\LpMake\LpMakeStructs.cs" Link="LpMake\LpMakeStructs.cs" />
+    <Compile Include="..\..\src\EdlDynamicSuper\LpMake\LpMetadata.cs" Link="LpMake\LpMetadata.cs" />
+    <Compile Include="..\..\src\EdlDynamicSuper\LpMake\LpExtent.cs" Link="LpMake\LpExtent.cs" />
+    <Compile Include="..\..\src\EdlDynamicSuper\LpMake\LpPartition.cs" Link="LpMake\LpPartition.cs" />
+    <Compile Include="..\..\src\EdlDynamicSuper\LpMake\LpMetadataBuilder.cs" Link="LpMake\LpMetadataBuilder.cs" />
+    <Compile Include="..\..\src\PayloadDumper\Core\RandomAccessReaders.cs" Link="Payload\RandomAccessReaders.cs" />
+    <Compile Include="..\..\src\Services\Aria2DownloadService.cs" Link="Services\Aria2DownloadService.cs" />
+    <Compile Include="..\..\src\Services\DowngradeTool.cs" Link="Services\DowngradeTool.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.14.1" />
+    <PackageReference Include="xunit" Version="2.9.3" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="3.1.4" />
+    <PackageReference Include="Newtonsoft.Json" Version="13.0.3" />
+    <PackageReference Include="BouncyCastle.Cryptography" Version="2.4.0" />
+  </ItemGroup>
+
+</Project>

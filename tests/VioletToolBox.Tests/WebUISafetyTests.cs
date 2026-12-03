@@ -1,0 +1,534 @@
+using System.Text.Json;
+using Xunit;
+
+namespace VioletToolBox.Tests;
+
+public sealed class WebUISafetyTests
+{
+    [Fact]
+    public void FastbootFlashBootRequiresFlashBootConfirmation()
+    {
+        Assert.Throws<InvalidOperationException>(() =>
+            InvokeGuard("fastboot.exe", ["flash", "boot", "boot.img"], new { }));
+    }
+
+    [Fact]
+    public void FastbootFlashBootPassesWithConfirmation()
+    {
+        InvokeGuard("fastboot.exe", ["flash", "boot", "boot.img"], new { confirm = "FLASH-BOOT" });
+    }
+
+    [Fact]
+    public void FastbootEraseBootIsBlockedEvenWithEraseConfirmation()
+    {
+        var exception = Assert.Throws<InvalidOperationException>(() =>
+            InvokeGuard("fastboot", ["erase", "boot"], new { confirm = "ERASE" }));
+        Assert.Contains("引导/恢复分区", exception.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void FastbootEraseUserDataRequiresEraseConfirmation()
+    {
+        Assert.Throws<InvalidOperationException>(() =>
+            InvokeGuard("fastboot", ["erase", "userdata"], new { }));
+        InvokeGuard("fastboot", ["erase", "userdata"], new { confirm = "ERASE" });
+    }
+
+    [Theory]
+    [InlineData("persist")]
+    [InlineData("sns")]
+    [InlineData("secdata")]
+    public void FastbootEraseIrreplaceableStateIsBlockedEvenWithEraseConfirmation(string partition)
+    {
+        // The ERASE confirm word cannot waive the hard precondition: these partitions hold
+        // calibration / security state that cannot be rebuilt after erase.
+        var exception = Assert.Throws<InvalidOperationException>(() =>
+            InvokeGuard("fastboot", ["erase", partition], new { confirm = "ERASE" }));
+        Assert.Contains("不可重建", exception.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void FlashPersistPassesWithFlashBootConfirmationForRestoreBackup()
+    {
+        // Write stays allowed through the FLASH-BOOT gate so a persisted backup can be restored.
+        InvokeGuard("fastboot.exe", ["flash", "persist", "persist.img"], new { confirm = "FLASH-BOOT" });
+    }
+
+    [Fact]
+    public void FlashPersistRequiresFlashBootConfirmation()
+    {
+        Assert.Throws<InvalidOperationException>(() =>
+            InvokeGuard("fastboot.exe", ["flash", "persist", "persist.img"], new { }));
+    }
+
+    [Fact]
+    public void TwrpEraseEntryRejectsPersistBeforeServiceDispatch()
+    {
+        // TwrpErasePartition calls GuardPartitionErase before the detached long task that
+        // reaches the service layer; the guard throws here, so ErasePartitionAsync is not dispatched.
+        Assert.Throws<InvalidOperationException>(() =>
+            WpfApp1.WebUIWindow.GuardPartitionErase("persist"));
+    }
+
+    [Fact]
+    public void EdlEraseEntryRejectsPersistBeforeServiceDispatch()
+    {
+        // EdlErasePartitions calls GuardPartitionErase before EdlLongTaskAsync reaches the service layer.
+        Assert.Throws<InvalidOperationException>(() =>
+            WpfApp1.WebUIWindow.GuardPartitionErase("persist"));
+    }
+
+    [Theory]
+    [InlineData("sns")]
+    [InlineData("secdata")]
+    public void EraseEntryRejectsSnsSecdataBeforeServiceDispatch(string partition)
+    {
+        Assert.Throws<InvalidOperationException>(() =>
+            WpfApp1.WebUIWindow.GuardPartitionErase(partition));
+    }
+
+    [Fact]
+    public void FastbootFlashSuperIsBlockedRegardlessOfConfirmation()
+    {
+        Assert.Throws<InvalidOperationException>(() =>
+            InvokeGuard("fastboot", ["flash", "super", "super.img"], new { confirm = "FLASH-BOOT" }));
+    }
+
+    [Fact]
+    public void FastbootMassFlashCommandsAreRejected()
+    {
+        Assert.Throws<InvalidOperationException>(() =>
+            InvokeGuard("fastboot", ["flashall"], new { confirm = "FLASH-BOOT" }));
+        Assert.Throws<InvalidOperationException>(() =>
+            InvokeGuard("fastboot", ["format"], new { confirm = "ERASE" }));
+    }
+
+    [Fact]
+    public void FastbootUnlockRequiresBootloaderConfirmation()
+    {
+        Assert.Throws<InvalidOperationException>(() =>
+            InvokeGuard("fastboot", ["flashing", "unlock"], new { confirm = "FLASH-BOOT" }));
+        InvokeGuard("fastboot", ["flashing", "unlock"], new { confirm = "BL-UNLOCK" });
+    }
+
+    [Fact]
+    public void AdbShellDestructiveCommandRequiresAdbShellConfirmation()
+    {
+        Assert.Throws<InvalidOperationException>(() =>
+            InvokeGuard("adb.exe", ["shell", "rm -rf /data"], new { }));
+        Assert.Throws<InvalidOperationException>(() =>
+            InvokeGuard("adb.exe", ["shell", "rm -rf /data"], new { confirm = "ADB-SHELL" }));
+    }
+
+    [Fact]
+    public void AdbShellRootRemovalRequiresAdbShellConfirmation()
+    {
+        Assert.Throws<InvalidOperationException>(() =>
+            InvokeGuard("adb.exe", ["shell", "rm -rf /"], new { }));
+        Assert.Throws<InvalidOperationException>(() =>
+            InvokeGuard("adb.exe", ["shell", "rm -rf /*"], new { }));
+        Assert.Throws<InvalidOperationException>(() =>
+            InvokeGuard("adb.exe", ["shell", "rm -rf / --no-preserve-root"], new { }));
+        Assert.Throws<InvalidOperationException>(() =>
+            InvokeGuard("adb.exe", ["shell", "rm -rf /*"], new { confirm = "ADB-SHELL" }));
+    }
+
+    [Fact]
+    public void FhLoaderRawExecIsRejected()
+    {
+        var exception = Assert.Throws<InvalidOperationException>(() =>
+            InvokeGuard("fh_loader.exe", ["--sendxml=rawprogram.xml"], new { }));
+        Assert.Contains("EDL 专用桥接", exception.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void FhLoaderIsNotInGenericExecutableAllowList()
+    {
+        var allowed = WpfApp1.WebUIWindow.AllowedExecutables;
+        Assert.DoesNotContain("fh_loader.exe", allowed, StringComparer.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public void FastbootOemVendorAliasesRequireExplicitConfirmation()
+    {
+        Assert.Throws<InvalidOperationException>(() =>
+            InvokeGuard("fastboot", ["oem", "unlock-go"], new { }));
+        Assert.Throws<InvalidOperationException>(() =>
+            InvokeGuard("fastboot", ["oem", "lock-go"], new { confirm = "BL-UNLOCK" }));
+        InvokeGuard("fastboot", ["oem", "unlock-go"], new { confirm = "BL-UNLOCK" });
+        InvokeGuard("fastboot", ["oem", "lock-go"], new { confirm = "BL-LOCK" });
+    }
+
+    [Fact]
+    public void FastbootOemUnknownVendorCommandIsRejected()
+    {
+        Assert.Throws<InvalidOperationException>(() =>
+            InvokeGuard("fastboot", ["oem", "set-gpu-preemption"], new { confirm = "BL-UNLOCK" }));
+    }
+
+    [Fact]
+    public void FastbootOemDeviceInfoRemainsReadOnly()
+    {
+        InvokeGuard("fastboot", ["oem", "device-info"], new { });
+    }
+
+    [Fact]
+    public void AdbShellQuotedDestructiveCommandIsStillDetected()
+    {
+        Assert.Throws<InvalidOperationException>(() =>
+            InvokeGuard("adb.exe", ["shell", "\"rm -rf /data\""], new { }));
+    }
+
+    [Fact]
+    public void AdbPullIntoAppDataIsRejected()
+    {
+        var target = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "violet-test-evil.bin");
+        Assert.Throws<InvalidOperationException>(() =>
+            InvokeGuard("adb.exe", ["pull", "/sdcard/x", target], new { }));
+    }
+
+    [Fact]
+    public void AdbShellReadOnlyCommandDoesNotRequireConfirmation()
+    {
+        InvokeGuard("adb.exe", ["shell", "pm", "list", "packages"], new { });
+        InvokeGuard("adb.exe", ["shell", "content", "query", "--uri", "content://com.android.contacts/data/phones"], new { });
+    }
+
+    [Fact]
+    public void OugaSnapdragonSchemeSelectsKeyPartitions()
+    {
+        var selected = InvokeOugaScheme("高通修复FastbootD关键分区", ["boot", "init_boot", "vendor_boot", "dtbo", "vbmeta", "super"]);
+
+        Assert.Equal(new[] { "boot", "dtbo", "init_boot", "vbmeta", "vendor_boot" }, selected.OrderBy(x => x, StringComparer.Ordinal));
+        Assert.DoesNotContain("super", selected);
+    }
+
+    [Fact]
+    public void OugaMediaTekSchemeAddsBootloaderPartitions()
+    {
+        var selected = InvokeOugaScheme("联发科修复FastbootD关键分区", ["boot", "lk", "preloader", "super"]);
+
+        Assert.Equal(new[] { "boot", "lk", "preloader" }, selected.OrderBy(x => x, StringComparer.Ordinal));
+    }
+
+    [Fact]
+    public void OugaUnknownSchemeIsRejected()
+    {
+        Assert.Throws<InvalidOperationException>(() =>
+            InvokeOugaScheme("未知方案", ["boot"]));
+    }
+
+    [Fact]
+    public void OugaExplicitSchemeMatchesCaseInsensitively()
+    {
+        var selected = InvokeOugaScheme("BOOT，dtbo", ["boot", "dtbo", "vendor_boot"]);
+
+        Assert.Equal(new[] { "boot", "dtbo" }, selected.OrderBy(x => x, StringComparer.Ordinal));
+    }
+
+    [Fact]
+    public void DeviceMutationCommandsAreSerialized()
+    {
+        Assert.True(WpfApp1.WebUIWindow.ShouldSerializeDeviceCommand("fastboot", new[] { "flash", "boot", "boot.img" }));
+        Assert.True(WpfApp1.WebUIWindow.ShouldSerializeDeviceCommand("adb", new[] { "push", "local", "/sdcard/x" }));
+        Assert.True(WpfApp1.WebUIWindow.ShouldSerializeDeviceCommand("adb", new[] { "shell", "rm", "-rf", "/data" }));
+        Assert.True(WpfApp1.WebUIWindow.ShouldSerializeDeviceCommand("fh_loader", new[] { "--help" }));
+    }
+
+    [Fact]
+    public void ReadOnlyCommandsAreNotSerialized()
+    {
+        Assert.False(WpfApp1.WebUIWindow.ShouldSerializeDeviceCommand("fastboot", new[] { "getvar", "current-slot" }));
+        Assert.False(WpfApp1.WebUIWindow.ShouldSerializeDeviceCommand("adb", new[] { "devices" }));
+        Assert.False(WpfApp1.WebUIWindow.ShouldSerializeDeviceCommand("adb", new[] { "shell", "getprop", "ro.product.model" }));
+    }
+
+    [Fact]
+    public void AdbShellGlobRemovalRequiresAdbShellConfirmation()
+    {
+        Assert.Throws<InvalidOperationException>(() =>
+            InvokeGuard("adb.exe", ["shell", "rm -rf /data/*"], new { }));
+        Assert.Throws<InvalidOperationException>(() =>
+            InvokeGuard("adb.exe", ["shell", "find /data -delete"], new { }));
+        Assert.Throws<InvalidOperationException>(() =>
+            InvokeGuard("adb.exe", ["shell", "rm -rf /data/*"], new { confirm = "ADB-SHELL" }));
+    }
+
+    [Fact]
+    public void AdbExecOutDestructiveCommandRequiresAdbShellConfirmation()
+    {
+        Assert.Throws<InvalidOperationException>(() =>
+            InvokeGuard("adb.exe", ["exec-out", "rm", "-rf", "/data"], new { }));
+        Assert.Throws<InvalidOperationException>(() =>
+            InvokeGuard("adb.exe", ["exec-out", "rm", "-rf", "/data"], new { confirm = "ADB-SHELL" }));
+    }
+
+    [Fact]
+    public void AdbSideloadRequiresSideloadConfirmation()
+    {
+        Assert.Throws<InvalidOperationException>(() =>
+            InvokeGuard("adb.exe", ["sideload", "update.zip"], new { }));
+        InvokeGuard("adb.exe", ["sideload", "update.zip"], new { confirm = "SIDELOAD" });
+    }
+
+    [Fact]
+    public void FastbootFlashRawRequiresFlashBootConfirmation()
+    {
+        Assert.Throws<InvalidOperationException>(() =>
+            InvokeGuard("fastboot", ["flash:raw", "boot", "boot.img"], new { }));
+        InvokeGuard("fastboot", ["flash:raw", "boot", "boot.img"], new { confirm = "FLASH-BOOT" });
+    }
+
+    [Fact]
+    public void FastbootSetActiveRequiresSwitchSlotConfirmationAndValidSlot()
+    {
+        Assert.Throws<InvalidOperationException>(() =>
+            InvokeGuard("fastboot", ["set_active", "b"], new { }));
+        Assert.Throws<InvalidOperationException>(() =>
+            InvokeGuard("fastboot", ["--set-active=b"], new { }));
+        Assert.Throws<InvalidOperationException>(() =>
+            InvokeGuard("fastboot", ["set_active", "c"], new { confirm = "SWITCH-SLOT" }));
+        InvokeGuard("fastboot", ["set_active", "b"], new { confirm = "SWITCH-SLOT" });
+        InvokeGuard("fastboot", ["--set-active=b"], new { confirm = "SWITCH-SLOT" });
+    }
+
+    [Fact]
+    public void TaskkillIsRestrictedToScrcpyProcesses()
+    {
+        Assert.Throws<InvalidOperationException>(() =>
+            InvokeGuard("taskkill.exe", ["/f", "/im", "cmd.exe"], new { }));
+        Assert.Throws<InvalidOperationException>(() =>
+            InvokeGuard("taskkill.exe", ["/im", "scrcpy.exe", "/f"], new { }));
+        InvokeGuard("taskkill.exe", ["/f", "/im", "scrcpy.exe"], new { });
+        InvokeGuard("taskkill.exe", ["/f", "/im", "scrcpy-server.exe"], new { });
+    }
+
+    [Fact]
+    public void GenericExecutableAllowListIsMinimal()
+    {
+        var allowed = WpfApp1.WebUIWindow.AllowedExecutables;
+        Assert.Equal(
+            new[] { "adb.exe", "explorer.exe", "fastboot.exe", "taskkill.exe" },
+            allowed.OrderBy(x => x, StringComparer.OrdinalIgnoreCase).ToArray(),
+            StringComparer.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public void ExplorerGuardAcceptsOnlyExistingDirectory()
+    {
+        InvokeGuard("explorer.exe", [Path.GetTempPath()], new { });
+        Assert.Throws<InvalidOperationException>(() =>
+            InvokeGuard("explorer.exe", [Path.Combine(Path.GetTempPath(), "missing-dir-xyz")], new { }));
+    }
+
+    [Fact]
+    public void EdlPortNormalizationAcceptsOnlyCom1ToCom999()
+    {
+        Assert.Equal("COM3", WpfApp1.WebUIWindow.NormalizeEdlPort("com3"));
+        Assert.Equal("COM12", WpfApp1.WebUIWindow.NormalizeEdlPort("COM12"));
+        Assert.Throws<InvalidOperationException>(() => WpfApp1.WebUIWindow.NormalizeEdlPort("COM0"));
+        Assert.Throws<InvalidOperationException>(() => WpfApp1.WebUIWindow.NormalizeEdlPort("COM3; rm -rf /"));
+        Assert.Throws<InvalidOperationException>(() => WpfApp1.WebUIWindow.NormalizeEdlPort(@"\\.\COM3"));
+    }
+
+    [Fact]
+    public void PartitionRangeValidationRejectsForgedLbaOrSize()
+    {
+        var requested = new OplusEdlTool.Services.PartitionEntry
+        {
+            Name = "boot",
+            Lun = 0,
+            FirstLBA = 10,
+            LastLBA = 20,
+            SizeBytes = 11 * 4096
+        };
+        var actual = new OplusEdlTool.Services.PartitionEntry
+        {
+            Name = "boot",
+            Lun = 0,
+            FirstLBA = 10,
+            LastLBA = 20,
+            SizeBytes = 11 * 4096
+        };
+        WpfApp1.WebUIWindow.ValidatePartitionsAgainstDevice(new[] { requested }, new[] { actual });
+
+        var forged = new OplusEdlTool.Services.PartitionEntry
+        {
+            Name = "boot",
+            Lun = 0,
+            FirstLBA = 5,
+            LastLBA = 20,
+            SizeBytes = 16 * 4096
+        };
+        var exception = Assert.Throws<InvalidOperationException>(() =>
+            WpfApp1.WebUIWindow.ValidatePartitionsAgainstDevice(new[] { forged }, new[] { actual }));
+        Assert.Contains("GPT 不一致", exception.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void PackageNameValidationRejectsShellMetacharacters()
+    {
+        Assert.Equal("com.example.app", WpfApp1.WebUIWindow.ValidateAndroidPackageName("com.example.app"));
+        Assert.Throws<InvalidOperationException>(() =>
+            WpfApp1.WebUIWindow.ValidateAndroidPackageName("com.example; rm -rf /"));
+    }
+
+    [Fact]
+    public void WorkingDirectoryAllowsProgramDirectoryItself()
+    {
+        var baseDir = System.AppContext.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar);
+        Assert.Equal(baseDir, WpfApp1.WebUIWindow.NormalizeWorkingDirectory(baseDir));
+    }
+
+    [Theory]
+    [InlineData("install")]
+    [InlineData("install-multiple")]
+    [InlineData("install-multi-package")]
+    [InlineData("install-create")]
+    [InlineData("install-commit")]
+    [InlineData("install-abandon")]
+    [InlineData("install-unknown-variant")]
+    [InlineData("restore")]
+    [InlineData("uninstall")]
+    public void AdbInstallRestoreFamilyIsRejected(string verb)
+    {
+        Assert.Throws<InvalidOperationException>(() =>
+            InvokeGuard("adb.exe", [verb, "com.example.app"], new { }));
+    }
+
+    [Fact]
+    public void AdbReadOnlyShellStillPassesAfterInstallGate()
+    {
+        InvokeGuard("adb.exe", ["shell", "pm", "list", "packages"], new { });
+    }
+
+    [Fact]
+    public void AdbShellPmUninstallReachesShellGuard()
+    {
+        InvokeGuard("adb.exe", ["-s", "SERIAL", "shell", "pm", "uninstall", "com.example.app"],
+            new { confirm = "ADB-UNINSTALL" });
+    }
+
+    [Fact]
+    public void AdbUninstallWithSerialIsStillRejected()
+    {
+        Assert.Throws<InvalidOperationException>(() =>
+            InvokeGuard("adb.exe", ["-s", "SERIAL", "uninstall", "com.example.app"], new { }));
+    }
+
+    [Fact]
+    public void AdbInstallMultipleWithSerialIsStillRejected()
+    {
+        Assert.Throws<InvalidOperationException>(() =>
+            InvokeGuard("adb.exe", ["-s", "SERIAL", "install-multiple", "x.apk"], new { }));
+    }
+
+    [Fact]
+    public void SafePathStripsExtendedLengthPrefixBeforeSensitiveMatch()
+    {
+        var dir = Path.Combine(@"D:\", "violet-prefix-test-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        try
+        {
+            var resolved = VioletToolBox.Core.SafePath.ValidateUserOutputDirectory(@"\\?\" + dir, "destDir");
+            Assert.False(resolved.StartsWith(@"\\?\", StringComparison.OrdinalIgnoreCase));
+
+            var appData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+            var evil = @"\\?\" + Path.Combine(appData, "violet-prefix-evil.bin");
+            Assert.Throws<InvalidOperationException>(() =>
+                VioletToolBox.Core.SafePath.ValidateUserOutputFile(evil, "destDir"));
+        }
+        finally
+        {
+            Directory.Delete(dir, true);
+        }
+    }
+
+    [Fact]
+    public void CombineUnderRootNormalizesExtendedLengthRootPrefix()
+    {
+        var root = Path.Combine(@"D:\", "violet-prefix-root-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        try
+        {
+            var result = VioletToolBox.Core.SafePath.CombineUnderRoot(@"\\?\" + root, "boot.img");
+            Assert.False(result.StartsWith(@"\\?\", StringComparison.OrdinalIgnoreCase));
+            Assert.StartsWith(Path.GetFullPath(root), result, StringComparison.OrdinalIgnoreCase);
+        }
+        finally
+        {
+            Directory.Delete(root, true);
+        }
+    }
+
+    [Theory]
+    [InlineData("basic_switch_mtp")]
+    [InlineData("basic_force_usb_settings")]
+    [InlineData("basic_enable_diag_port")]
+    public void BasicUsbToolsAreDestructiveAndDeclareConfirm(string toolName)
+    {
+        var def = FindRegistryTool(toolName);
+        Assert.True(def.Destructive);
+        using var doc = JsonDocument.Parse(def.InputSchema);
+        Assert.True(doc.RootElement.TryGetProperty("properties", out var properties) &&
+                    properties.TryGetProperty("confirm", out _));
+        Assert.Contains("BASIC-USB-CONFIG",
+            properties.GetProperty("confirm").GetProperty("description").GetString());
+    }
+
+    [Fact]
+    public void EdlFirehoseSchemaDeclaresDigestGuardAndVerifyFlags()
+    {
+        var properties = SchemaProperties(FindRegistryTool("edl_enter_firehose"));
+        Assert.True(properties.TryGetProperty("requireDigest", out _));
+        Assert.True(properties.TryGetProperty("verify", out _));
+    }
+
+    [Fact]
+    public void EdlParseXmlSchemaDeclaresLegacyPathAlias()
+    {
+        var properties = SchemaProperties(FindRegistryTool("edl_parse_xml"));
+        Assert.True(properties.TryGetProperty("path", out _));
+    }
+
+    [Fact]
+    public void EdlFlashSchemasDeclareNestedOptionsAndGuardFlags()
+    {
+        var selected = SchemaProperties(FindRegistryTool("edl_flash_partitions"));
+        Assert.True(selected.TryGetProperty("options", out _));
+
+        var rom = SchemaProperties(FindRegistryTool("edl_flash_rom"));
+        Assert.True(rom.TryGetProperty("options", out _));
+        Assert.True(rom.TryGetProperty("requireDigest", out _));
+        Assert.True(rom.TryGetProperty("verify", out _));
+    }
+
+    [Fact]
+    public void OugaUnpackPayloadSchemaDeclaresScheme()
+    {
+        var properties = SchemaProperties(FindRegistryTool("ouga_unpack_payload"));
+        Assert.True(properties.TryGetProperty("scheme", out _));
+    }
+
+    private static WpfApp1.MCP.ToolDefinition FindRegistryTool(string name) =>
+        WpfApp1.MCP.ToolRegistry.Tools.First(t => t.Name == name);
+
+    private static JsonElement SchemaProperties(WpfApp1.MCP.ToolDefinition def)
+    {
+        using var doc = JsonDocument.Parse(def.InputSchema);
+        return doc.RootElement.GetProperty("properties").Clone();
+    }
+
+    private static void InvokeGuard(string executable, string[] arguments, object request)
+    {
+        using var document = JsonDocument.Parse(JsonSerializer.Serialize(request));
+        WpfApp1.WebUIWindow.GuardExecCommand(executable, arguments, document.RootElement);
+    }
+
+    private static HashSet<string> InvokeOugaScheme(string scheme, string[] partitions)
+    {
+        return WpfApp1.WebUIWindow.ResolveOugaExtractSet(scheme, partitions);
+    }
+}

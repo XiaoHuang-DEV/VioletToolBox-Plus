@@ -1,0 +1,51 @@
+# 设备写入安全
+
+适用于 Fastboot、TWRP、ADB、EDL 9008、欧加/小米整包、Super 修复、GPT 与备份恢复
+设备侧行为未实测，本机测试只证明代码门禁，不证明真机一定成功
+
+## 硬规则
+
+- 关键分区写/擦一律拒绝，包含 super、system、vendor、product、GPT、abl、xbl、tz、hyp、bootloader、modem、vbmeta、dtbo、bootctrl 等；未知分区同样拒绝
+- `persist`、`sns`、`secdata` 擦除一律拒绝；写入只允许在 `FLASH-BOOT` 确认下执行
+- `boot`、`recovery`、`init_boot`、`vendor_boot` 写入需要 `FLASH-BOOT`；擦除拒绝
+- `userdata`、`metadata`、`cache`、`misc` 写入拒绝；擦除需要确认，TWRP 用分区名，EDL 与 Fastboot 用 `ERASE`
+- `frp` 擦除只用于强开 OEM，确认词为 `CONFIRM-UNLOCK`
+- LUN 格式化拒绝 LUN0；非 0 LUN 只有在条目全部属于数据/状态类时才放行；空表或读表失败拒绝
+- GPT 写入前校验候选主/备 GPT 的 CRC、disk GUID、条目逐项与活表一致、头/条目落点与远端边界；任一不符拒绝
+- 整包刷写跳过 never-write 分区；容量表为空时引导类分区拒绝，纯数据分区在日志写明范围后放行
+- 欧加整包含 abl/xbl/tz/bootloader 等引导类时 `expectedProduct` 必填，刷前与 `getvar product` 比对
+- 小米整包 `expectedProduct` 必填，`getvar unlocked` 必须为 `unlocked: yes`，anti index 低于设备拒绝；包内无 anti 元数据时只有 `SKIP-ARB-CHECK` 强确认可放行
+- EDL 整包含引导分区时必须有机型锚点；设备 build.prop 不可读时用显式 `expectedProduct`，按人工担责路径记录；通用包无项目号也必须显式声明
+- TWRP `dd` 开始后屏蔽取消，`sync` 完成后取消才生效；取消不会造成半写
+- 破坏性操作必须确认；EDL、Fastboot、TWRP 传确认词，`repair.run` 走前端交互确认
+- 带确认词的路径由后端 `RequireConfirm` 再校验一次
+
+## TWRP 与断电
+
+TWRP 写入/擦除的 preflight 可取消；进入 `dd` 后不可取消，随后执行 `sync`
+断电、进程被杀、系统崩溃不在代码可控范围，仍可能半写；恢复方式是重刷整个分区或整包
+
+## 整包与 patch XML
+
+EDL 的 `patch*.xml` 仍由 `fh_loader` 直接执行，未做逐条语义校验
+只使用原厂包，不要手改 patch XML，不要用 `skipPatch` 绕过 patch 阶段
+错误机型或错误 patch 可能改写 GPT/引导区，导致无法开机
+
+## 残余风险
+
+- `patch*.xml` 直发，未做字节级落点校验
+- 通用 `cmd.exec` 的 fastboot flash/erase 未统一校验镜像大小与解锁态，依赖固件兜底
+- 备份镜像无哈希清单，恢复前无 CRC，多分区恢复非原子
+- EDL 写 GPT、TWRP dd/sync、多分区恢复在断电或进程被杀时无持久事务
+- 欧加无可靠 ARB 暴露面，只有机型绑定与 `OUGA-FLASH` 确认，未防 ARB
+- TWRP 看门狗每 MB 上浮未接线，生产只用 15/12/15 分钟基线档
+- `basic.readPartition` 与 `basic.backupGpt` 不发 `basic.done`，按 `log`/`progress` 消费
+
+## 真机必测
+
+- EDL GPT 写入、槽位切换、断电恢复
+- 欧加整包机型不匹配拒绝、正确机型通过
+- 小米整包 unlocked/anti 与实际机型差异
+- TWRP 写入/擦除中途取消后的分区完整性
+- persist/sns/secdata 擦除拒绝
+- LUN0 格式化拒绝

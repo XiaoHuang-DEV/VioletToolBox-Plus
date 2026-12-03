@@ -1,0 +1,324 @@
+using System;
+using System.Collections.Concurrent;
+using System.Diagnostics;
+using System.IO;
+using System.Text;
+using System.Text.RegularExpressions;
+using System.Threading;
+using System.Threading.Tasks;
+using VioletToolBox.Core;
+
+namespace OplusEdlTool.Services
+{
+    public static class ProcessRunner
+    {
+        private const int MaxLogChars = 4 * 1024 * 1024;
+        private const int MaxTraceRoundBytes = 64 * 1024;
+        private static readonly TimeSpan DefaultTimeout = TimeSpan.FromMinutes(45);
+
+        public static bool VerboseLogging { get; set; } = false;
+        private static readonly ConcurrentDictionary<Guid, Process> RunningProcesses = new();
+
+        public static void KillAll()
+        {
+            foreach (var entry in RunningProcesses)
+            {
+                try
+                {
+                    if (!entry.Value.HasExited)
+                    {
+                        entry.Value.Kill(entireProcessTree: true);
+                        entry.Value.WaitForExit(3000);
+                    }
+                }
+                catch
+                {
+                    // Process may already be gone.
+                }
+            }
+        }
+
+        private static string GetWorkDir()
+        {
+            return WorkspacePaths.Combine("Edl");
+        }
+
+        public static Task<(int, string)> RunAsync(
+            string fileName,
+            string args,
+            string workingDir,
+            System.Action<string>? onLine = null,
+            System.Action<int>? onPercent = null,
+            TimeSpan? timeout = null,
+            CancellationToken cancellationToken = default)
+        {
+            var psi = new ProcessStartInfo
+            {
+                FileName = fileName,
+                Arguments = args,
+                WorkingDirectory = workingDir,
+                UseShellExecute = false,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                CreateNoWindow = true
+            };
+            return RunCoreAsync(psi, onLine, onPercent, timeout, cancellationToken);
+        }
+
+        public static Task<(int, string)> RunAsync(
+            string fileName,
+            System.Collections.Generic.IEnumerable<string> arguments,
+            string workingDir,
+            System.Action<string>? onLine = null,
+            System.Action<int>? onPercent = null,
+            TimeSpan? timeout = null,
+            CancellationToken cancellationToken = default)
+        {
+            var psi = new ProcessStartInfo
+            {
+                FileName = fileName,
+                WorkingDirectory = workingDir,
+                UseShellExecute = false,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                CreateNoWindow = true
+            };
+            foreach (var argument in arguments)
+            {
+                psi.ArgumentList.Add(argument ?? string.Empty);
+            }
+            return RunCoreAsync(psi, onLine, onPercent, timeout, cancellationToken);
+        }
+
+        private static async Task<(int, string)> RunCoreAsync(
+            ProcessStartInfo psi,
+            System.Action<string>? onLine,
+            System.Action<int>? onPercent,
+            TimeSpan? timeout,
+            CancellationToken cancellationToken)
+        {
+            using var p = new Process { StartInfo = psi };
+            var sb = new StringBuilder();
+            var sbLock = new object();
+
+            void Append(string line)
+            {
+                lock (sbLock)
+                {
+                    if (sb.Length >= MaxLogChars) return;
+                    var remaining = MaxLogChars - sb.Length;
+                    if (line.Length > remaining)
+                    {
+                        sb.Append(line.AsSpan(0, Math.Max(0, remaining)));
+                        return;
+                    }
+                    sb.AppendLine(line);
+                }
+            }
+
+            string? lastFlashedPartition = null;
+            void ParseLine(string line) => ParseAndLogPartition(line, onLine, ref lastFlashedPartition);
+
+            using var cts = new CancellationTokenSource();
+            Task? traceMonitorTask = null;
+            var started = false;
+            using var processCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            var effectiveTimeout = timeout ?? DefaultTimeout;
+            if (effectiveTimeout > TimeSpan.Zero)
+                processCts.CancelAfter(effectiveTimeout);
+
+            p.OutputDataReceived += (s, e) =>
+            {
+                if (e.Data != null)
+                {
+                    Append(e.Data);
+                    try
+                    {
+                        var line = e.Data;
+
+                        if (VerboseLogging && onLine != null && !string.IsNullOrWhiteSpace(line))
+                        {
+                            onLine.Invoke("[fh_loader] " + line);
+                        }
+
+                        ParseLine(line);
+
+                        var m1 = Regex.Match(line, @"(?i)percentage\s*complete\D*(\d{1,3})");
+                        var m2 = Regex.Match(line, @"(\d{1,3})\s*%");
+                        if (m1.Success || m2.Success)
+                        {
+                            var txt = m1.Success ? m1.Groups[1].Value : m2.Groups[1].Value;
+                            if (int.TryParse(txt, out var per)) onPercent?.Invoke(Math.Max(0, Math.Min(100, per)));
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        Append("[line parse error] " + ex.Message);
+                    }
+                }
+            };
+            p.ErrorDataReceived += (s, e) =>
+            {
+                if (e.Data != null)
+                {
+                    Append(e.Data);
+                    if (VerboseLogging && onLine != null && !string.IsNullOrWhiteSpace(e.Data))
+                    {
+                        onLine.Invoke("[fh_loader ERR] " + e.Data);
+                    }
+                }
+            };
+
+            p.EnableRaisingEvents = true;
+            Guid runId = Guid.NewGuid();
+            p.Exited += (_, _) => RunningProcesses.TryRemove(runId, out _);
+            try
+            {
+                RunningProcesses[runId] = p;
+                p.Start();
+                started = true;
+                traceMonitorTask = MonitorPortTraceAsync(ParseLine, Append, cts.Token);
+                p.BeginOutputReadLine();
+                p.BeginErrorReadLine();
+
+                await p.WaitForExitAsync(processCts.Token);
+                p.WaitForExit();
+            }
+            catch (OperationCanceledException)
+            {
+                var exitedAfterKill = !started;
+                if (started)
+                {
+                    try { if (!p.HasExited) p.Kill(entireProcessTree: true); } catch { }
+                    try
+                    {
+                        await p.WaitForExitAsync(CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(5));
+                        exitedAfterKill = true;
+                    }
+                    catch
+                    {
+                        // The process may ignore termination; report it instead of waiting forever.
+                    }
+                }
+                Append(cancellationToken.IsCancellationRequested
+                    ? "[process cancelled]"
+                    : $"[process timeout after {effectiveTimeout.TotalSeconds:F0}s]");
+                if (started && !exitedAfterKill)
+                    Append("[process did not exit within 5s after kill]");
+                return (-1, sb.ToString());
+            }
+            finally
+            {
+                cts.Cancel();
+                if (traceMonitorTask != null)
+                {
+                    try { await traceMonitorTask; } catch { }
+                }
+                RunningProcesses.TryRemove(runId, out _);
+            }
+
+            try { if (p.ExitCode == 0) onPercent?.Invoke(100); } catch { }
+            return (p.ExitCode, sb.ToString());
+        }
+
+        private static void ParseAndLogPartition(string line, Action<string>? onLine, ref string? lastPartition)
+        {
+            if (onLine == null || string.IsNullOrWhiteSpace(line)) return;
+            
+            var skipLabels = new[] { "PrimaryGPT", "BackupGPT", "test", "read", "write", "ping" };
+            
+            string? partition = null;
+            
+            var m1 = Regex.Match(line, @"label\s*[=:]\s*[""']?([a-zA-Z0-9_]+)[""']?", RegexOptions.IgnoreCase);
+            if (m1.Success) partition = m1.Groups[1].Value;
+            
+            if (partition == null)
+            {
+                var m2 = Regex.Match(line, @"for\s+['""]([a-zA-Z0-9_]+)['""]", RegexOptions.IgnoreCase);
+                if (m2.Success) partition = m2.Groups[1].Value;
+            }
+            
+            if (partition == null)
+            {
+                var m3 = Regex.Match(line, @"partition\s+['""]([a-zA-Z0-9_]+)['""]", RegexOptions.IgnoreCase);
+                if (m3.Success) partition = m3.Groups[1].Value;
+            }
+            
+            if (partition == null)
+            {
+                var m4 = Regex.Match(line, @"(?:Writing|Flashing|Programming)\s+['""]?([a-zA-Z0-9_]+)['""]?", RegexOptions.IgnoreCase);
+                if (m4.Success) partition = m4.Groups[1].Value;
+            }
+            
+            if (partition != null)
+            {
+                foreach (var skip in skipLabels)
+                {
+                    if (partition.Equals(skip, StringComparison.OrdinalIgnoreCase))
+                        return;
+                }
+                
+                if (partition != lastPartition)
+                {
+                    lastPartition = partition;
+                    onLine.Invoke($"Flashing: {partition}");
+                }
+            }
+        }
+
+        private static async Task MonitorPortTraceAsync(Action<string> parseLine, Action<string> append, CancellationToken ct)
+        {
+            var traceFile = Path.Combine(GetWorkDir(), "port_trace.txt");
+            long lastPosition = 0;
+            
+            if (File.Exists(traceFile))
+            {
+                try { lastPosition = new FileInfo(traceFile).Length; } catch { }
+            }
+            
+            while (!ct.IsCancellationRequested)
+            {
+                try
+                {
+                    await Task.Delay(100, ct);
+                    
+                    if (!File.Exists(traceFile)) continue;
+                    
+                    var fileInfo = new FileInfo(traceFile);
+                    if (fileInfo.Length < lastPosition)
+                    {
+                        // Trace file was truncated or recreated; restart scanning from the head.
+                        lastPosition = 0;
+                        continue;
+                    }
+                    if (fileInfo.Length == lastPosition) continue;
+
+                    var available = fileInfo.Length - lastPosition;
+                    var toRead = (int)Math.Min(available, MaxTraceRoundBytes);
+                    var buffer = new byte[toRead];
+                    using var fs = new FileStream(traceFile, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+                    fs.Seek(lastPosition, SeekOrigin.Begin);
+                    var read = await fs.ReadAsync(buffer, 0, toRead, ct);
+                    if (read <= 0) continue;
+                    lastPosition += read;
+
+                    var newContent = Encoding.UTF8.GetString(buffer, 0, read);
+                    
+                    var lines = newContent.Split('\n');
+                    foreach (var line in lines)
+                    {
+                        parseLine(line);
+                    }
+                }
+                catch (OperationCanceledException)
+                {
+                    break;
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    append("[trace monitor error] " + ex.Message);
+                }
+            }
+        }
+    }
+}

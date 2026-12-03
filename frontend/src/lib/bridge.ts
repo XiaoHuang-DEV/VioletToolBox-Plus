@@ -1,0 +1,159 @@
+/**
+ * C# <-> JS message bridge (WebView2).
+ * JS: invoke("device.refresh") -> Promise<data>
+ * C#: postMessage({id, ok, data|error}) replies; type:"event" pushes
+ * unsolicited messages such as log lines.
+ */
+
+export interface BridgeEnvelope {
+  id?: number;
+  method?: string;
+  args?: unknown;
+  ok?: boolean;
+  data?: unknown;
+  error?: string;
+  type?: string;
+}
+
+interface Pending {
+  resolve: (v: unknown) => void;
+  reject: (e: Error) => void;
+}
+
+const pending = new Map<number, Pending>();
+let idSeq = 0;
+const eventListeners = new Set<(event: BridgeEnvelope) => void>();
+
+// Long tasks (EDL flash/backup, OPPO flash, Payload unpack, root install, etc.)
+// can run well past 30s, so they get a relaxed budget to keep the invoke from
+// killing a still-running backend operation.
+const SHORT_TIMEOUT_MS = 30_000;
+// Large ROM folders can spend well over ten minutes in decrypt/merge. Keep the
+// pending call alive for two hours; explicit cancel remains available.
+const LONG_TIMEOUT_MS = 2 * 60 * 60_000;
+const LONG_OPS = new Set([
+  "edl.enterFirehose",
+  "edl.readTable",
+  "edl.backupPartitions",
+  "edl.flashSelected",
+  "edl.erasePartitions",
+  "edl.flashRom",
+  "edl.writeGpt",
+  "edl.slotRead",
+  "edl.slotSwitch",
+  "edl.readVersionInfo",
+  "edl.factoryReset",
+  "edl.backupGpt",
+  "edl.backupModemFingerprint",
+  "edl.forceOem",
+  "edl.formatLun",
+  "ouga.flashStart",
+  "ouga.unpackPayload",
+  "ouga.extractPartition",
+  "ouga.loadImageFolder",
+  "ouga.loadAfterSalesFolder",
+  "basic.readPartition",
+  "basic.backupGpt",
+  "basic.xiaomiFlash",
+  "vf.loadRomFile",
+  "vf.loadRomFolder",
+  "payload.parse",
+  "payload.extract",
+  "module.hiddenRoot",
+  "module.install",
+  "module.installDetectApps",
+  "app.rootInstall",
+  "contacts.exportVcf",
+  "repair.run",
+  // Local XML parsing can take a while on large Oplus rawprogram sets.
+  "edl.parseXml",
+  // Catalog/version handlers await the ROM HTTP API synchronously (client
+  // timeout 60s); the 30s short budget would reject before the host responds
+  // on a slow network, so they keep the long budget as a safety ceiling.
+  "rom.series",
+  "rom.devices",
+  "rom.versions",
+  "rom.downloadLink",
+  "rom.lenovoQuery",
+  "repair.catalog.series",
+  "repair.catalog.devices",
+  // Download zone catalog also awaits the ROM HTTP API on the host (60s client
+  // timeout); keep it on the long budget alongside the other catalog handlers.
+  "downloadZone.fetchList",
+]);
+
+/**
+ * Whether a bridge method must keep its pending invoke alive under the long
+ * budget instead of the 30s short timeout.
+ */
+export function isLongOp(method: string): boolean {
+  return LONG_OPS.has(method);
+}
+
+type WebviewHost = {
+  postMessage: (m: unknown) => void;
+  addEventListener: (t: string, h: (e: { data: unknown }) => void) => void;
+};
+
+function webview(): WebviewHost | undefined {
+  if (typeof window === "undefined") return undefined;
+  return (window as unknown as { chrome?: { webview?: WebviewHost } }).chrome?.webview;
+}
+
+function postToHost(msg: unknown) {
+  const wv = webview();
+  if (wv) wv.postMessage(msg);
+  else console.warn("[bridge] WebView2 host not available", msg);
+}
+
+export function invoke<T = unknown>(method: string, args?: unknown): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const id = ++idSeq;
+    const timeoutMs = LONG_OPS.has(method) ? LONG_TIMEOUT_MS : SHORT_TIMEOUT_MS;
+
+    const settle = (fn: () => void) => {
+      clearTimeout(timer);
+      fn();
+    };
+
+    pending.set(id, {
+      resolve: (v) => settle(() => resolve(v as T)),
+      reject: (e) => settle(() => reject(e)),
+    });
+    postToHost({ id, method, args });
+
+    const timer = setTimeout(() => {
+      if (pending.has(id)) {
+        pending.delete(id);
+        reject(new Error(`bridge timeout: ${method}`));
+      }
+    }, timeoutMs);
+  });
+}
+
+export function onHostEvent(handler: (event: BridgeEnvelope) => void): () => void {
+  eventListeners.add(handler);
+  return () => eventListeners.delete(handler);
+}
+
+export function isBridgeAvailable(): boolean {
+  return !!webview();
+}
+
+const host = webview();
+if (host) {
+  host.addEventListener("message", (e: { data: unknown }) => {
+    const msg = e.data as BridgeEnvelope;
+    if (!msg) return;
+    if (typeof msg.id === "number" && pending.has(msg.id)) {
+      const p = pending.get(msg.id)!;
+      pending.delete(msg.id);
+      if (msg.ok) p.resolve(msg.data);
+      else p.reject(new Error(msg.error || "host error"));
+      return;
+    }
+    if (msg.type === "event") {
+      eventListeners.forEach((h) => h(msg));
+    }
+  });
+}

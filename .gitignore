@@ -1,0 +1,41 @@
+# Operating system files
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Editors and IDEs
+.vs/
+.vscode/
+.idea/
+*.suo
+*.user
+*.userosscache
+*.sln.docstates
+
+# .NET build output
+bin/
+obj/
+publish/
+.publish/
+artifacts/
+dist/
+*.pdb
+*.tmp
+*.tmp_proj
+*_wpftmp.csproj
+project.lock.json
+project.fragment.lock.json
+*.binlog
+
+# Node.js and frontend build output
+node_modules/
+.vite/
+WebUIDist/
+*.tsbuildinfo
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# Logs, crash dumps
+*.log
+*.dmp

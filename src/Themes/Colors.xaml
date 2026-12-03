@@ -1,0 +1,154 @@
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                    xmlns:System="clr-namespace:System;assembly=mscorlib">
+
+    <!-- ============================================ -->
+    <!-- VioletToolBox - HeroUI v3 Design System      -->
+    <!-- Accent    = HeroUI v3 accent oklch(0.62 ...) ~ #3B6DF6 -->
+    <!-- Neutrals  = HeroUI neutral (zinc) scale      -->
+    <!-- Semantic  = HeroUI success / warning / danger -->
+    <!-- ============================================ -->
+
+    <!-- Accent Scale (HeroUI v3: oklch(0.6204 0.195 253.83) ~ #3B6DF6) -->
+    <Color x:Key="Violet50">#FFEEF2FE</Color>
+    <Color x:Key="Violet100">#FFDCE4FD</Color>
+    <Color x:Key="Violet200">#FFB9C9FB</Color>
+    <Color x:Key="Violet300">#FF8FABF8</Color>
+    <Color x:Key="Violet400">#FF5F86F7</Color>
+    <Color x:Key="Violet500">#FF3B6DF6</Color>
+    <Color x:Key="Violet600">#FF2A55E0</Color>
+    <Color x:Key="Violet700">#FF2246B8</Color>
+    <Color x:Key="Violet800">#FF1D3A97</Color>
+    <Color x:Key="Violet900">#FF172F78</Color>
+
+    <!-- Neutrals (HeroUI neutral / zinc scale) -->
+    <Color x:Key="Gray25">#FFFFFFFF</Color>
+    <Color x:Key="Gray50">#FFF4F4F5</Color>
+    <Color x:Key="Gray75">#FFE4E4E7</Color>
+    <Color x:Key="Gray100">#FFE4E4E7</Color>
+    <Color x:Key="Gray200">#FFD4D4D8</Color>
+    <Color x:Key="Gray300">#FFA1A1AA</Color>
+    <Color x:Key="Gray400">#FFA1A1AA</Color>
+    <Color x:Key="Gray500">#FF71717A</Color>
+    <Color x:Key="Gray600">#FF52525B</Color>
+    <Color x:Key="Gray700">#FF3F3F46</Color>
+    <Color x:Key="Gray800">#FF27272A</Color>
+    <Color x:Key="Gray900">#FF18181B</Color>
+
+    <!-- Semantic (HeroUI v3 semantic colors) -->
+    <Color x:Key="Success500">#FF17C964</Color>
+    <Color x:Key="Warning500">#FFF5A524</Color>
+    <Color x:Key="Error500">#FFF31260</Color>
+    <Color x:Key="Info500">#FF3B6DF6</Color>
+    <!-- soft variants = semantic color @ 15% opacity over white -->
+    <Color x:Key="Success100">#FFDCF7E8</Color>
+    <Color x:Key="Warning100">#FFFDF1DE</Color>
+    <Color x:Key="Error100">#FFFDD8E7</Color>
+    <Color x:Key="Info100">#FFDCE4FD</Color>
+
+    <!-- Brushes -->
+    <SolidColorBrush x:Key="BrandPrimaryBrush" Color="{StaticResource Violet500}"/>
+    <SolidColorBrush x:Key="BrandPrimaryHoverBrush" Color="{StaticResource Violet400}"/>
+    <Color x:Key="BrandPressedColor">#FF2A55E0</Color>
+    <SolidColorBrush x:Key="BrandPrimaryPressedBrush" Color="{StaticResource Violet600}"/>
+    <SolidColorBrush x:Key="BrandSecondaryBrush" Color="{StaticResource Violet100}"/>
+    <SolidColorBrush x:Key="BrandTintBrush" Color="{StaticResource Violet50}"/>
+    <SolidColorBrush x:Key="BrandTintStrongBrush" Color="{StaticResource Violet100}"/>
+    <SolidColorBrush x:Key="AccentHoverBrush" Color="{StaticResource Violet400}"/>
+    <SolidColorBrush x:Key="AccentPressedBrush" Color="{StaticResource Violet600}"/>
+    <SolidColorBrush x:Key="AccentSoftBrush" Color="{StaticResource Violet50}"/>
+
+    <SolidColorBrush x:Key="BackgroundBrush" Color="{StaticResource Gray50}"/>
+    <SolidColorBrush x:Key="SurfaceBrush" Color="{StaticResource Gray25}"/>
+    <SolidColorBrush x:Key="SurfaceSecondaryBrush" Color="#FFF4F4F5"/>
+    <SolidColorBrush x:Key="SurfaceTertiaryBrush" Color="#FFE4E4E7"/>
+    <SolidColorBrush x:Key="SurfaceTintBrush" Color="{StaticResource Gray50}"/>
+    <SolidColorBrush x:Key="SurfaceHoverBrush" Color="{StaticResource Gray75}"/>
+    <SolidColorBrush x:Key="SurfacePressedBrush" Color="{StaticResource Gray100}"/>
+    <SolidColorBrush x:Key="OverlayBrush" Color="{StaticResource Gray25}"/>
+    <SolidColorBrush x:Key="SidebarBackgroundBrush" Color="{StaticResource Gray50}"/>
+    <SolidColorBrush x:Key="SidebarHoverBrush" Color="{StaticResource Gray100}"/>
+    <SolidColorBrush x:Key="SidebarSelectedBrush" Color="{StaticResource Violet500}"/>
+
+    <SolidColorBrush x:Key="TextStrongBrush" Color="{StaticResource Gray800}"/>
+    <SolidColorBrush x:Key="TextPrimaryBrush" Color="{StaticResource Gray900}"/>
+    <SolidColorBrush x:Key="TextSecondaryBrush" Color="{StaticResource Gray600}"/>
+    <SolidColorBrush x:Key="TextMutedBrush" Color="{StaticResource Gray500}"/>
+    <SolidColorBrush x:Key="TextTertiaryBrush" Color="{StaticResource Gray400}"/>
+    <SolidColorBrush x:Key="TextDisabledBrush" Color="{StaticResource Gray300}"/>
+    <SolidColorBrush x:Key="TextOnPrimaryBrush" Color="White"/>
+    <SolidColorBrush x:Key="TextOnBrandBrush" Color="White"/>
+
+    <SolidColorBrush x:Key="BorderSubtleBrush" Color="{StaticResource Gray100}"/>
+    <SolidColorBrush x:Key="BorderBrush" Color="{StaticResource Gray200}"/>
+    <SolidColorBrush x:Key="BorderStrongBrush" Color="{StaticResource Gray300}"/>
+    <SolidColorBrush x:Key="SeparatorBrush" Color="{StaticResource Gray100}"/>
+
+    <SolidColorBrush x:Key="SuccessBrush" Color="{StaticResource Success500}"/>
+    <SolidColorBrush x:Key="SuccessTintBrush" Color="{StaticResource Success100}"/>
+    <SolidColorBrush x:Key="WarningBrush" Color="{StaticResource Warning500}"/>
+    <SolidColorBrush x:Key="WarningTintBrush" Color="{StaticResource Warning100}"/>
+    <SolidColorBrush x:Key="ErrorBrush" Color="{StaticResource Error500}"/>
+    <SolidColorBrush x:Key="ErrorTintBrush" Color="{StaticResource Error100}"/>
+    <SolidColorBrush x:Key="InfoBrush" Color="{StaticResource Info500}"/>
+    <SolidColorBrush x:Key="InfoTintBrush" Color="{StaticResource Info100}"/>
+
+    <SolidColorBrush x:Key="IconPrimaryBrush" Color="{StaticResource Gray600}"/>
+    <SolidColorBrush x:Key="IconOnBrandBrush" Color="White"/>
+
+    <FontFamily x:Key="DefaultFontFamily">Noto Sans SC, SF Pro Display, SF Pro Text, PingFang SC, Segoe UI Variable Display, Segoe UI, Microsoft YaHei UI, sans-serif</FontFamily>
+    <FontFamily x:Key="MonoFontFamily">SF Mono, Cascadia Mono, Consolas, Menlo, Microsoft YaHei UI</FontFamily>
+
+    <System:Double x:Key="FontSizeCaption">11</System:Double>
+    <System:Double x:Key="FontSizeSmall">12</System:Double>
+    <System:Double x:Key="FontSizeNormal">13</System:Double>
+    <System:Double x:Key="FontSizeBody">13</System:Double>
+    <System:Double x:Key="FontSizeLarge">15</System:Double>
+    <System:Double x:Key="FontSizeTitle">17</System:Double>
+    <System:Double x:Key="FontSizeHeadline">20</System:Double>
+    <System:Double x:Key="FontSizeDisplay">26</System:Double>
+
+    <Thickness x:Key="SpacingXS">4</Thickness>
+    <Thickness x:Key="SpacingSM">8</Thickness>
+    <Thickness x:Key="SpacingMD">12</Thickness>
+    <Thickness x:Key="SpacingLG">16</Thickness>
+    <Thickness x:Key="SpacingXL">20</Thickness>
+    <Thickness x:Key="SpacingXXL">28</Thickness>
+
+    <!-- Radius tokens (HeroUI v3: radius var 8px base; field 12-16, chip 16, button/card 24) -->
+    <CornerRadius x:Key="RadiusSM">6</CornerRadius>
+    <CornerRadius x:Key="RadiusMD">8</CornerRadius>
+    <CornerRadius x:Key="RadiusLG">12</CornerRadius>
+    <CornerRadius x:Key="RadiusXL">16</CornerRadius>
+    <CornerRadius x:Key="RadiusXXL">24</CornerRadius>
+
+    <!-- Shadows (HeroUI v3 surface / overlay / field system, neutral tint) -->
+    <!-- surface-shadow: 0 2px 4px .04 | 0 1px 2px .06 | 0 0 1px .06 -->
+    <DropShadowEffect x:Key="ShadowCard" Color="#FF000000" Opacity="0.07" BlurRadius="6" ShadowDepth="2" Direction="270"/>
+    <DropShadowEffect x:Key="ShadowCardHover" Color="#FF000000" Opacity="0.11" BlurRadius="14" ShadowDepth="3" Direction="270"/>
+    <!-- overlay-shadow: 0 4px 16px .08 | 0 8px 24px .09 -->
+    <DropShadowEffect x:Key="ShadowPopup" Color="#FF18181B" Opacity="0.10" BlurRadius="18" ShadowDepth="4" Direction="270"/>
+    <!-- field-shadow: same as surface -->
+    <DropShadowEffect x:Key="ShadowField" Color="#FF000000" Opacity="0.06" BlurRadius="4" ShadowDepth="1" Direction="270"/>
+    <DropShadowEffect x:Key="ShadowButton" Color="#FF000000" Opacity="0.06" BlurRadius="3" ShadowDepth="1" Direction="270"/>
+    <DropShadowEffect x:Key="ShadowBrand" Color="{StaticResource Violet500}" Opacity="0.25" BlurRadius="14" ShadowDepth="2" Direction="270"/>
+    <DropShadowEffect x:Key="ShadowSidebar" Color="#FF000000" Opacity="0.05" BlurRadius="10" ShadowDepth="2" Direction="270"/>
+
+    <!-- HC Theme Override -->
+    <SolidColorBrush x:Key="PrimaryBrush" Color="{StaticResource Violet500}"/>
+    <SolidColorBrush x:Key="PrimaryColor" Color="{StaticResource Violet500}"/>
+    <SolidColorBrush x:Key="PrimaryTextBrush" Color="White"/>
+    <SolidColorBrush x:Key="DarkPrimaryBrush" Color="{StaticResource Violet600}"/>
+    <SolidColorBrush x:Key="DarkPrimaryColor" Color="{StaticResource Violet600}"/>
+    <SolidColorBrush x:Key="LightPrimaryBrush" Color="{StaticResource Violet100}"/>
+    <SolidColorBrush x:Key="SecondaryBrush" Color="{StaticResource Violet500}"/>
+    <SolidColorBrush x:Key="SecondaryTextBrush" Color="{StaticResource Violet700}"/>
+    <SolidColorBrush x:Key="DangerBrush" Color="{StaticResource Error500}"/>
+    <SolidColorBrush x:Key="DangerColor" Color="{StaticResource Error500}"/>
+    <SolidColorBrush x:Key="PrimaryHoverBrush" Color="{StaticResource Violet400}"/>
+    <SolidColorBrush x:Key="PrimaryPressedBrush" Color="{StaticResource Violet600}"/>
+    <SolidColorBrush x:Key="DangerHoverBrush" Color="#FFF42A70"/>
+    <SolidColorBrush x:Key="DangerPressedBrush" Color="#FFDB1056"/>
+    <SolidColorBrush x:Key="PrimaryBorderBrush" Color="{StaticResource Violet500}"/>
+    <SolidColorBrush x:Key="PrimaryColorFrozen" Color="{StaticResource Violet500}"/>
+</ResourceDictionary>

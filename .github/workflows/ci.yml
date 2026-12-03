@@ -1,0 +1,83 @@
+name: CI
+
+on:
+  push:
+    branches: [master, main]
+  pull_request:
+
+jobs:
+  frontend:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install
+        working-directory: frontend
+        run: npm ci
+
+      - name: Lint
+        working-directory: frontend
+        run: npm run lint
+
+      - name: Type check
+        working-directory: frontend
+        run: npx tsc --noEmit
+
+      - name: Unit tests
+        working-directory: frontend
+        run: npm test
+
+      - name: Build
+        working-directory: frontend
+        run: npm run build
+
+      - name: npm audit (production, high severity)
+        working-directory: frontend
+        run: npm audit --omit=dev --audit-level=high
+
+  backend:
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        configuration: [Debug, Release]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4
+        with:
+          dotnet-version: 10.0.x
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Build WebUI
+        working-directory: frontend
+        run: |
+          npm ci
+          npm run build
+
+      - name: Restore
+        run: dotnet restore VioletToolBox.sln
+
+      # Directory.Build.props turns on the Roslyn analyzers and promotes every
+      # warning to an error, so this step enforces the 0-warning gate.
+      - name: Build (${{ matrix.configuration }})
+        run: dotnet build VioletToolBox.sln -c ${{ matrix.configuration }} --no-restore
+
+      - name: Test (${{ matrix.configuration }})
+        run: dotnet test tests/VioletToolBox.Tests/VioletToolBox.Tests.csproj -c ${{ matrix.configuration }} --no-build --no-restore
+
+      - name: Vulnerability audit
+        run: |
+          dotnet list src/VioletToolBox.csproj package --vulnerable --include-transitive
+          dotnet list src/PayloadDumper/PayloadDumper.csproj package --vulnerable --include-transitive

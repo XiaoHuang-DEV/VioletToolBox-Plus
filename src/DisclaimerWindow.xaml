@@ -1,0 +1,306 @@
+<Window x:Class="WpfApp1.DisclaimerWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:shell="clr-namespace:System.Windows.Shell;assembly=PresentationFramework"
+        Title="免责声明 · 紫罗兰工具箱"
+        Width="756" Height="716"
+        WindowStyle="None"
+        AllowsTransparency="True"
+        ResizeMode="NoResize"
+        WindowStartupLocation="CenterScreen"
+        Background="Transparent"
+        UseLayoutRounding="True"
+        SnapsToDevicePixels="True"
+        ShowInTaskbar="True">
+    <shell:WindowChrome.WindowChrome>
+        <shell:WindowChrome CaptionHeight="48"
+                            ResizeBorderThickness="0"
+                            GlassFrameThickness="0"
+                            CornerRadius="0"
+                            UseAeroCaptionButtons="False" />
+    </shell:WindowChrome.WindowChrome>
+
+    <Window.Resources>
+        <!-- Light-theme tokens mirrored from WebUI/src/index.css so the native gate
+             matches the HeroUI shell it precedes. -->
+        <SolidColorBrush x:Key="SurfaceBrush" Color="#FFFFFFFF" />
+        <SolidColorBrush x:Key="SurfaceSecondaryBrush" Color="#FFFAFAFA" />
+        <SolidColorBrush x:Key="SurfaceHoverBrush" Color="#FFF1F1F3" />
+        <SolidColorBrush x:Key="SurfacePressedBrush" Color="#FFE6E6E9" />
+        <SolidColorBrush x:Key="BorderBrush" Color="#FFDFDFE3" />
+        <SolidColorBrush x:Key="TextPrimaryBrush" Color="#FF17171A" />
+        <SolidColorBrush x:Key="TextSecondaryBrush" Color="#FF52525B" />
+        <SolidColorBrush x:Key="TextMutedBrush" Color="#FF646469" />
+        <SolidColorBrush x:Key="AccentBrush" Color="#FF8B38E1" />
+        <SolidColorBrush x:Key="AccentHoverBrush" Color="#FF9A4BEA" />
+        <SolidColorBrush x:Key="AccentPressedBrush" Color="#FF7626C7" />
+        <SolidColorBrush x:Key="WarningBackgroundBrush" Color="#FFFDF1DE" />
+        <SolidColorBrush x:Key="WarningBorderBrush" Color="#FFFFD9A3" />
+        <SolidColorBrush x:Key="WarningIconBrush" Color="#FFB45309" />
+
+        <Style x:Key="PrimaryButton" TargetType="Button">
+            <Setter Property="Height" Value="36" />
+            <Setter Property="MinWidth" Value="120" />
+            <Setter Property="Padding" Value="18,0" />
+            <Setter Property="Background" Value="{StaticResource AccentBrush}" />
+            <Setter Property="Foreground" Value="White" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="FontSize" Value="13" />
+            <Setter Property="FontWeight" Value="Medium" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Chrome"
+                                Background="{TemplateBinding Background}"
+                                CornerRadius="10"
+                                SnapsToDevicePixels="True">
+                            <ContentPresenter TextElement.Foreground="{TemplateBinding Foreground}"
+                                              HorizontalAlignment="Center"
+                                              VerticalAlignment="Center"
+                                              RecognizesAccessKey="True" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Chrome" Property="Background" Value="{StaticResource AccentHoverBrush}" />
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="Chrome" Property="Background" Value="{StaticResource AccentPressedBrush}" />
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter TargetName="Chrome" Property="Opacity" Value="0.5" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style x:Key="SecondaryButton" TargetType="Button">
+            <Setter Property="Height" Value="36" />
+            <Setter Property="MinWidth" Value="96" />
+            <Setter Property="Padding" Value="18,0" />
+            <Setter Property="Background" Value="{StaticResource SurfaceSecondaryBrush}" />
+            <Setter Property="Foreground" Value="{StaticResource TextPrimaryBrush}" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="FontSize" Value="13" />
+            <Setter Property="FontWeight" Value="Medium" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Chrome"
+                                Background="{TemplateBinding Background}"
+                                CornerRadius="10"
+                                SnapsToDevicePixels="True">
+                            <ContentPresenter TextElement.Foreground="{TemplateBinding Foreground}"
+                                              HorizontalAlignment="Center"
+                                              VerticalAlignment="Center"
+                                              RecognizesAccessKey="True" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Chrome" Property="Background" Value="{StaticResource SurfaceHoverBrush}" />
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="Chrome" Property="Background" Value="{StaticResource SurfacePressedBrush}" />
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter TargetName="Chrome" Property="Opacity" Value="0.5" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style x:Key="WindowButton" TargetType="Button">
+            <Setter Property="Width" Value="32" />
+            <Setter Property="Height" Value="32" />
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="Foreground" Value="{StaticResource TextMutedBrush}" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+            <Setter Property="shell:WindowChrome.IsHitTestVisibleInChrome" Value="True" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Chrome"
+                                Background="{TemplateBinding Background}"
+                                CornerRadius="8"
+                                SnapsToDevicePixels="True">
+                            <ContentPresenter HorizontalAlignment="Center"
+                                              VerticalAlignment="Center" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Chrome" Property="Background" Value="{StaticResource SurfaceHoverBrush}" />
+                                <Setter Property="Foreground" Value="{StaticResource TextPrimaryBrush}" />
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="Chrome" Property="Background" Value="{StaticResource SurfacePressedBrush}" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style x:Key="SectionTitle" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="13.5" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="Foreground" Value="{StaticResource TextPrimaryBrush}" />
+            <Setter Property="Margin" Value="0,18,0,0" />
+        </Style>
+
+        <Style x:Key="SectionBody" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="13" />
+            <Setter Property="Foreground" Value="{StaticResource TextSecondaryBrush}" />
+            <Setter Property="TextWrapping" Value="Wrap" />
+            <Setter Property="LineHeight" Value="21" />
+            <Setter Property="LineStackingStrategy" Value="BlockLineHeight" />
+            <Setter Property="Margin" Value="0,5,0,0" />
+        </Style>
+    </Window.Resources>
+
+    <Border Background="{StaticResource SurfaceBrush}"
+            BorderBrush="{StaticResource BorderBrush}"
+            BorderThickness="1"
+            CornerRadius="20"
+            Margin="28">
+        <Border.Effect>
+            <DropShadowEffect Color="#FF17171A"
+                              Opacity="0.22"
+                              BlurRadius="40"
+                              ShadowDepth="10"
+                              Direction="270" />
+        </Border.Effect>        <Grid>
+            <Grid.RowDefinitions>
+                <RowDefinition Height="48" />
+                <RowDefinition Height="*" />
+                <RowDefinition Height="Auto" />
+            </Grid.RowDefinitions>
+
+            <!-- Title bar: drag region provided by WindowChrome CaptionHeight.
+                 Transparent so the rounded surface of the root border shows through. -->
+            <Grid Grid.Row="0" Background="Transparent">
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="20,0,0,0">
+                    <TextBlock Text="紫罗兰工具箱"
+                               FontSize="13"
+                               FontWeight="SemiBold"
+                               Foreground="{StaticResource TextPrimaryBrush}" />
+                    <TextBlock Text="免责声明"
+                               FontSize="12"
+                               Foreground="{StaticResource TextMutedBrush}"
+                               Margin="8,1,0,0" />
+                </StackPanel>
+                <Button Style="{StaticResource WindowButton}"
+                        HorizontalAlignment="Right"
+                        Margin="0,0,12,0"
+                        Click="Decline_Click"
+                        ToolTip="关闭并退出"
+                        AutomationProperties.Name="关闭并退出">
+                    <Path Data="M0,0 L10,10 M10,0 L0,10"
+                          Stroke="{StaticResource TextMutedBrush}"
+                          StrokeThickness="1.4"
+                          StrokeStartLineCap="Round"
+                          StrokeEndLineCap="Round" />
+                </Button>
+                <Border Height="1" VerticalAlignment="Bottom" Background="{StaticResource BorderBrush}" />
+            </Grid>
+
+            <ScrollViewer Grid.Row="1"
+                          VerticalScrollBarVisibility="Auto"
+                          HorizontalScrollBarVisibility="Disabled">
+                <StackPanel Margin="30,24,30,24">
+                    <TextBlock Text="免责声明"
+                               FontSize="22"
+                               FontWeight="Bold"
+                               Foreground="{StaticResource TextPrimaryBrush}" />
+                    <TextBlock Text="VioletToolBox 可直接读写设备分区。请在开始使用前完整阅读以下条款。"
+                               FontSize="13"
+                               Foreground="{StaticResource TextSecondaryBrush}"
+                               TextWrapping="Wrap"
+                               LineHeight="20"
+                               Margin="0,6,0,0" />
+
+                    <Border Background="{StaticResource WarningBackgroundBrush}"
+                            BorderBrush="{StaticResource WarningBorderBrush}"
+                            BorderThickness="1"
+                            CornerRadius="12"
+                            Padding="14,12"
+                            Margin="0,16,0,0">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Grid.Column="0"
+                                       Text="&#xE7BA;"
+                                       FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets"
+                                       FontSize="16"
+                                       Foreground="{StaticResource WarningIconBrush}"
+                                       VerticalAlignment="Top"
+                                       Margin="0,1,10,0" />
+                            <TextBlock Grid.Column="1"
+                                       Text="刷机有风险。任何写入设备的操作都可能造成不可逆的数据丢失，请务必先完成备份。"
+                                       FontSize="13"
+                                       Foreground="{StaticResource TextPrimaryBrush}"
+                                       TextWrapping="Wrap"
+                                       LineHeight="21" />
+                        </Grid>
+                    </Border>
+
+                    <TextBlock Style="{StaticResource SectionTitle}" Text="1. 刷机风险由你自行承担" />
+                    <TextBlock Style="{StaticResource SectionBody}"
+                               Text="本工具提供 Fastboot、TWRP、ADB、EDL、分区读写、Super 修复与模块安装等直接操作设备的能力。刷写、擦除、解锁、Root 或修复分区可能导致数据丢失、系统无法启动、设备变砖或失去官方保修。请先备份重要数据，并确认固件与镜像来源可信。" />
+
+                    <TextBlock Style="{StaticResource SectionTitle}" Text="2. 仅用于你拥有或已获授权的设备" />
+                    <TextBlock Style="{StaticResource SectionBody}"
+                               Text="请勿将本工具用于破解他人设备、绕过安全保护或侵犯他人隐私。使用本工具时，你应遵守所在地法律法规、设备厂商的服务条款与保修政策。" />
+
+                    <TextBlock Style="{StaticResource SectionTitle}" Text="3. 无担保与责任限制" />
+                    <TextBlock Style="{StaticResource SectionBody}"
+                               Text="本工具按「现状」提供，不附带任何明示或暗示的担保，包括适销性、特定用途适用性与不侵权担保。在法律允许的最大范围内，开发者与贡献者不对因使用或无法使用本工具造成的设备损坏、数据丢失、经济损失或其他后果承担责任。" />
+
+                    <TextBlock Style="{StaticResource SectionTitle}" Text="4. 开源许可" />
+                    <TextBlock Style="{StaticResource SectionBody}"
+                               Text="本项目基于 GNU General Public License v3.0 发布，派生自 Smart-Paocai/VioletToolBox。你可以依照许可证条款使用、修改与分发本程序，许可证全文见项目根目录的 LICENSE 文件。" />
+                </StackPanel>
+            </ScrollViewer>
+
+            <Border Grid.Row="2"
+                    Background="Transparent"
+                    BorderBrush="{StaticResource BorderBrush}"
+                    BorderThickness="0,1,0,0"
+                    Padding="30,14">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <TextBlock Grid.Column="0"
+                               Text="继续使用即表示你已阅读并同意上述条款。"
+                               FontSize="12"
+                               Foreground="{StaticResource TextMutedBrush}"
+                               TextWrapping="Wrap"
+                               VerticalAlignment="Center"
+                               Margin="0,0,16,0" />
+                    <StackPanel Grid.Column="1" Orientation="Horizontal">
+                        <Button Style="{StaticResource SecondaryButton}"
+                                Content="退出程序"
+                                Click="Decline_Click" />
+                        <Button Style="{StaticResource PrimaryButton}"
+                                Content="同意并继续"
+                                Margin="10,0,0,0"
+                                IsDefault="True"
+                                Click="Accept_Click" />
+                    </StackPanel>
+                </Grid>
+            </Border>
+        </Grid>
+    </Border>
+</Window>

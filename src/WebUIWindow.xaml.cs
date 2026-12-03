@@ -1,0 +1,1311 @@
+using System;
+using System.Collections.Concurrent;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.Linq;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Text.Json;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Windows;
+using System.Windows.Interop;
+using System.Windows.Media;
+using System.Windows.Threading;
+using Microsoft.Web.WebView2.Core;
+using OplusEdlTool.Services;
+
+namespace WpfApp1
+{
+    /// <summary>
+    /// WPF shell window: hosts the HeroUI v3 React UI rendered by WebView2.
+    /// All native capabilities (device detection / reboot / file dialogs / EDL Firehose) are exposed to the frontend through the message bridge.
+    /// </summary>
+    public partial class WebUIWindow : Window
+    {
+        private const string HostName = "app.violet";
+
+        private string _webRoot;
+        private string _adbExe;
+        private string _toolsDir;
+        private Task<CoreWebView2Environment>? _envTask;
+        private int _processFailReloadCount;
+        private bool _runtimeShutdownStarted;
+        private static readonly ConcurrentDictionary<int, Process> RunningProcesses = new();
+
+        internal static void KillTrackedProcesses()
+        {
+            foreach (var entry in RunningProcesses)
+            {
+                try
+                {
+                    if (!entry.Value.HasExited)
+                        entry.Value.Kill(entireProcessTree: true);
+                }
+                catch
+                {
+                    // The process may have exited between enumeration and the kill call.
+                }
+                finally
+                {
+                    RunningProcesses.TryRemove(entry.Key, out _);
+                }
+            }
+        }
+
+        internal void ShutdownRuntime()
+        {
+            if (_runtimeShutdownStarted) return;
+            _runtimeShutdownStarted = true;
+
+            foreach (var cts in new[]
+                     {
+                         _edlCts, _basicCts.Current, _payloadCts, _moduleCts.Current,
+                         _ougaCts, _transferCts, _repairCts, _downgradeCts
+                     })
+            {
+                try { cts?.Cancel(); } catch { }
+            }
+
+            KillTrackedProcesses();
+            ProcessRunner.KillAll();
+            DownloadPause();
+        }
+
+        public WebUIWindow()
+        {
+            InitializeComponent();
+            _webRoot = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "WebUIDist");
+            _adbExe = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "platform-tools", "adb.exe");
+            RestoreWindowPlacement();
+            SourceInitialized += (_, _) =>
+            {
+                InstallWindowHitTestHook();
+                ApplyRoundedCorners();
+            };
+            SizeChanged += (_, _) => ScheduleRoundedRegion();
+            StateChanged += (_, _) => ScheduleRoundedRegion();
+            Closing += (_, _) =>
+            {
+                SaveWindowPlacement();
+                ShutdownRuntime();
+            };
+            // Warm up the tool catalog cache (background; does not contend with the UI)
+            _ = ProbeToolsAsync();
+            // Startup speed: create the WebView2 environment in parallel before the window shows (one of the biggest costs); await it directly after Loaded
+            _envTask = CoreWebView2Environment.CreateAsync(null, Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "WebView2Cache"));
+            Loaded += async (_, _) =>
+            {
+                await InitWebViewAsync();
+                ApplyRoundedRegion();
+            };
+        }
+
+        private const int WmNcHitTest = 0x0084;
+        private const int HtLeft = 10;
+        private const int HtRight = 11;
+        private const int HtTop = 12;
+        private const int HtTopLeft = 13;
+        private const int HtTopRight = 14;
+        private const int HtBottom = 15;
+        private const int HtBottomLeft = 16;
+        private const int HtBottomRight = 17;
+        private const int ResizeBorderDip = 6;
+
+        // Windows 11 rounds top-level windows through DWM; Windows 10 ignores this
+        // attribute, so the shell keeps its square corners there.
+        private const int DwmwaWindowCornerPreference = 33;
+        private const int DwmwcpRound = 2;
+
+        // WebView2 hosts an HWND child surface that ignores DWM rounding. Clip both
+        // the top-level window and those child surfaces to an explicit round region,
+        // otherwise the compositor paints square corners over the shell.
+        private const int CornerRadiusDip = 20;
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct NativeRect
+        {
+            public int Left;
+            public int Top;
+            public int Right;
+            public int Bottom;
+        }
+
+        private delegate bool EnumChildProc(IntPtr hwnd, IntPtr param);
+
+        [DllImport("dwmapi.dll")]
+        private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attribute, ref int value, int size);
+
+        [DllImport("gdi32.dll")]
+        private static extern IntPtr CreateRoundRectRgn(int left, int top, int right, int bottom, int width, int height);
+
+        [DllImport("gdi32.dll")]
+        private static extern bool DeleteObject(IntPtr handle);
+
+        [DllImport("user32.dll")]
+        private static extern int SetWindowRgn(IntPtr hwnd, IntPtr region, bool redraw);
+
+        [DllImport("user32.dll")]
+        private static extern bool GetWindowRect(IntPtr hwnd, out NativeRect rect);
+
+        [DllImport("user32.dll")]
+        private static extern bool GetClientRect(IntPtr hwnd, out NativeRect rect);
+
+        [DllImport("user32.dll")]
+        private static extern bool EnumChildWindows(IntPtr parent, EnumChildProc callback, IntPtr param);
+
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        private static extern int GetClassName(IntPtr hwnd, StringBuilder className, int size);
+
+        private void ApplyRoundedCorners()
+        {
+            try
+            {
+                var handle = new WindowInteropHelper(this).Handle;
+                if (handle == IntPtr.Zero) return;
+                var preference = DwmwcpRound;
+                _ = DwmSetWindowAttribute(handle, DwmwaWindowCornerPreference, ref preference, sizeof(int));
+            }
+            catch
+            {
+                // Corner rounding is cosmetic; never block startup on it.
+            }
+            ApplyRoundedRegion();
+        }
+
+        private void ScheduleRoundedRegion()
+        {
+            Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(ApplyRoundedRegion));
+        }
+
+        private void ApplyRoundedRegion()
+        {
+            try
+            {
+                var handle = new WindowInteropHelper(this).Handle;
+                if (handle == IntPtr.Zero) return;
+
+                // Maximized windows already have their corners outside the work area;
+                // applying a region there would cut content along the screen edge.
+                if (WindowState == WindowState.Maximized)
+                {
+                    _ = SetWindowRgn(handle, IntPtr.Zero, true);
+                    ApplyChildRoundedRegions(0);
+                    return;
+                }
+
+                var scale = VisualTreeHelper.GetDpi(this).DpiScaleX;
+                var radius = Math.Max(10, (int)Math.Round(CornerRadiusDip * scale));
+                if (!GetWindowRect(handle, out var rect)) return;
+
+                var width = rect.Right - rect.Left;
+                var height = rect.Bottom - rect.Top;
+                if (width <= 0 || height <= 0) return;
+
+                var region = CreateRoundRectRgn(0, 0, width + 1, height + 1, radius * 2, radius * 2);
+                if (region == IntPtr.Zero) return;
+                if (SetWindowRgn(handle, region, true) == 0)
+                    DeleteObject(region);
+
+                ApplyChildRoundedRegions(radius);
+            }
+            catch
+            {
+                // A failed clip leaves a square but usable window.
+            }
+        }
+
+        private void ApplyChildRoundedRegions(int radius)
+        {
+            var handle = new WindowInteropHelper(this).Handle;
+            if (handle == IntPtr.Zero) return;
+
+            EnumChildWindows(handle, (child, _) =>
+            {
+                var className = new StringBuilder(128);
+                _ = GetClassName(child, className, className.Capacity);
+                var name = className.ToString();
+                if (!name.StartsWith("Chrome_", StringComparison.OrdinalIgnoreCase) &&
+                    !name.Equals("Intermediate D3D Window", StringComparison.OrdinalIgnoreCase))
+                    return true;
+
+                if (!GetClientRect(child, out var rect)) return true;
+                var width = rect.Right - rect.Left;
+                var height = rect.Bottom - rect.Top;
+                if (width <= 0 || height <= 0) return true;
+
+                if (radius <= 0)
+                {
+                    _ = SetWindowRgn(child, IntPtr.Zero, true);
+                    return true;
+                }
+
+                var region = CreateRoundRectRgn(0, 0, width + 1, height + 1, radius * 2, radius * 2);
+                if (region == IntPtr.Zero) return true;
+                if (SetWindowRgn(child, region, true) == 0)
+                    DeleteObject(region);
+                return true;
+            }, IntPtr.Zero);
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct NativePoint
+        {
+            public int X;
+            public int Y;
+        }
+
+        [DllImport("user32.dll")]
+        private static extern bool GetCursorPos(out NativePoint point);
+
+        private void InstallWindowHitTestHook()
+        {
+            var source = (HwndSource?)PresentationSource.FromVisual(this);
+            source?.AddHook(WndProc);
+        }
+
+        private IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
+        {
+            if (msg != WmNcHitTest) return IntPtr.Zero;
+
+            if (!GetCursorPos(out var screenPoint)) return IntPtr.Zero;
+            var clientPoint = PointFromScreen(new System.Windows.Point(screenPoint.X, screenPoint.Y));
+            var x = clientPoint.X;
+            var y = clientPoint.Y;
+            var width = ActualWidth;
+            var height = ActualHeight;
+
+            if (WindowState != WindowState.Maximized)
+            {
+                var left = x >= 0 && x < ResizeBorderDip;
+                var right = x <= width && x >= width - ResizeBorderDip;
+                var top = y >= 0 && y < ResizeBorderDip;
+                var bottom = y <= height && y >= height - ResizeBorderDip;
+
+                int hit = 0;
+                if (top && left) hit = HtTopLeft;
+                else if (top && right) hit = HtTopRight;
+                else if (bottom && left) hit = HtBottomLeft;
+                else if (bottom && right) hit = HtBottomRight;
+                else if (left) hit = HtLeft;
+                else if (right) hit = HtRight;
+                else if (top) hit = HtTop;
+                else if (bottom) hit = HtBottom;
+
+                if (hit != 0)
+                {
+                    handled = true;
+                    return new IntPtr(hit);
+                }
+            }
+
+            return IntPtr.Zero;
+        }
+
+        private static string WindowPlacementPath => Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "VioletToolBox", "window.json");
+
+        private void RestoreWindowPlacement()
+        {
+            try
+            {
+                if (!File.Exists(WindowPlacementPath)) return;
+                using var doc = JsonDocument.Parse(File.ReadAllText(WindowPlacementPath));
+                var root = doc.RootElement;
+                var width = root.TryGetProperty("width", out var w) ? w.GetDouble() : 0;
+                var height = root.TryGetProperty("height", out var h) ? h.GetDouble() : 0;
+                if (width >= MinWidth && height >= MinHeight)
+                {
+                    Width = width;
+                    Height = height;
+                }
+                if (root.TryGetProperty("left", out var l) && root.TryGetProperty("top", out var t))
+                {
+                    var left = l.GetDouble();
+                    var top = t.GetDouble();
+                    var virtualScreen = new Rect(
+                        SystemParameters.VirtualScreenLeft, SystemParameters.VirtualScreenTop,
+                        SystemParameters.VirtualScreenWidth, SystemParameters.VirtualScreenHeight);
+                    if (virtualScreen.Contains(new System.Windows.Point(left, top)))
+                    {
+                        WindowStartupLocation = WindowStartupLocation.Manual;
+                        Left = left;
+                        Top = top;
+                    }
+                }
+                if (root.TryGetProperty("maximized", out var m) && m.GetBoolean())
+                    WindowState = WindowState.Maximized;
+            }
+            catch
+            {
+                // Invalid or stale placement data: fall back to defaults.
+            }
+        }
+
+        private void SaveWindowPlacement()
+        {
+            try
+            {
+                var directory = Path.GetDirectoryName(WindowPlacementPath)!;
+                Directory.CreateDirectory(directory);
+                var restoreBounds = WindowState == WindowState.Normal
+                    ? new Rect(Left, Top, ActualWidth, ActualHeight)
+                    : RestoreBounds;
+                var json = JsonSerializer.Serialize(new
+                {
+                    width = restoreBounds.Width,
+                    height = restoreBounds.Height,
+                    left = restoreBounds.Left,
+                    top = restoreBounds.Top,
+                    maximized = WindowState == WindowState.Maximized
+                });
+                File.WriteAllText(WindowPlacementPath, json);
+            }
+            catch
+            {
+                // Window placement persistence must never block shutdown.
+            }
+        }
+
+        /// <summary>Persist crash/init exceptions to a log (%LocalAppData%\VioletToolBox\crash.log); failure must not block the main flow.</summary>
+        private static void LogCrash(string source, Exception ex)
+        {
+            try
+            {
+                var dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "VioletToolBox");
+                Directory.CreateDirectory(dir);
+                File.AppendAllText(
+                    Path.Combine(dir, "crash.log"),
+                    $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss}] [{source}] {ex}\n");
+            }
+            catch
+            {
+                // A log write failure must not block the main flow
+            }
+        }
+
+        private async Task InitWebViewAsync()
+        {
+            try
+            {
+                // _envTask is the parallel environment-creation task warmed up in the constructor: reuse it on success, rebuild on the spot on failure
+                var env = _envTask is not null
+                    ? await _envTask
+                    : await CoreWebView2Environment.CreateAsync(null, Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "WebView2Cache"));
+                await WebView.EnsureCoreWebView2Async(env);
+                WebView.CoreWebView2.Settings.AreDevToolsEnabled = false;
+                WebView.CoreWebView2.Settings.AreDefaultContextMenusEnabled = true;
+                WebView.CoreWebView2.Settings.IsZoomControlEnabled = false;
+                WebView.CoreWebView2.Settings.IsStatusBarEnabled = false;
+                // Let the page's `.win-drag` regions act as a native caption. Without this,
+                // WebView2 reports the whole surface as client area and the shell cannot move.
+                WebView.CoreWebView2.Settings.IsNonClientRegionSupportEnabled = true;
+                ConfigureWebViewSecurity();
+
+                // Stability: auto-reload when the WebView2 renderer crashes (capped at 2 to prevent loops) to avoid a blank window
+                WebView.CoreWebView2.ProcessFailed += (_, e) =>
+                {
+                    var isRenderer = (e.ProcessFailedKind & CoreWebView2ProcessFailedKind.RenderProcessExited) != 0
+                        || e.ProcessFailedKind == CoreWebView2ProcessFailedKind.RenderProcessUnresponsive;
+                    if (!isRenderer || _processFailReloadCount >= 2) return;
+                    _processFailReloadCount++;
+                    LogCrash("WebView2", new InvalidOperationException($"渲染进程异常({e.ProcessFailedKind})，自动重载第 {_processFailReloadCount} 次"));
+                    Dispatcher.BeginInvoke(() =>
+                    {
+                        try { WebView.CoreWebView2?.Reload(); } catch { }
+                    });
+                };
+
+                if (Directory.Exists(_webRoot))
+                {
+                    WebView.CoreWebView2.SetVirtualHostNameToFolderMapping(
+                        HostName, _webRoot, CoreWebView2HostResourceAccessKind.DenyCors);
+
+                    // Startup speed: clear the cache only when the build fingerprint referenced by index.html changes,
+                    // to avoid wiping the whole cache on every launch and slowing first paint (WebUIDist asset names change per build, a natural fingerprint).
+                    await ClearBrowsingDataIfStaleAsync();
+
+                    var startPage = "";
+                    var args = Environment.GetCommandLineArgs();
+                    for (int i = 0; i < args.Length; i++)
+                    {
+                        if (args[i].StartsWith("--page=", StringComparison.OrdinalIgnoreCase))
+                        {
+                            startPage = args[i].Substring("--page=".Length).Trim();
+                            break;
+                        }
+                    }
+                    WebView.CoreWebView2.Navigate($"https://{HostName}/index.html#/{startPage}");
+                }
+                else
+                {
+                    // Frontend artifacts missing: load the built-in error page
+                    WebView.CoreWebView2.NavigateToString(
+                        "<html><body style='font-family:sans-serif;padding:40px;'><h2>WebUIDist 未找到</h2><p>请先执行 <code>npm run build</code> 生成前端产物。</p></body></html>");
+                }
+            }
+            catch (Exception ex)
+            {
+                LogCrash("WebView2初始化", ex);
+                // Stability: show an error page instead of a blank window when initialization fails
+                try
+                {
+                    WebView.CoreWebView2?.NavigateToString(
+                        "<html><body style='font-family:sans-serif;padding:40px;'><h2>WebView2 初始化失败</h2><p>" +
+                        System.Net.WebUtility.HtmlEncode(ex.Message) +
+                        "</p><p>请确认已安装 Microsoft Edge WebView2 Runtime。</p></body></html>");
+                }
+                catch { }
+            }
+        }
+
+        /// <summary>Decide whether to clear the cache based on the index.html build fingerprint (changed fingerprint = new build)</summary>
+        private async Task ClearBrowsingDataIfStaleAsync()
+        {
+            try
+            {
+                var indexPath = Path.Combine(_webRoot, "index.html");
+                var stampFile = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                    "VioletToolBox", "webui_index_fingerprint.txt");
+                var fingerprint = "";
+                if (File.Exists(indexPath))
+                {
+                    // Take the build asset names referenced in index.html (index-*.js/css) as the fingerprint
+                    var html = File.ReadAllText(indexPath);
+                    foreach (System.Text.RegularExpressions.Match m in System.Text.RegularExpressions.Regex.Matches(html, @"(index-[A-Za-z0-9_-]+\.(?:js|css))"))
+                    {
+                        fingerprint += m.Groups[1].Value + ";";
+                    }
+                }
+                var last = File.Exists(stampFile) ? File.ReadAllText(stampFile).Trim() : "";
+                if (!string.IsNullOrEmpty(fingerprint) && fingerprint != last)
+                {
+                    Directory.CreateDirectory(Path.GetDirectoryName(stampFile) ?? Path.GetTempPath());
+                    File.WriteAllText(stampFile, fingerprint);
+                    await WebView.CoreWebView2.Profile.ClearBrowsingDataAsync(
+                        CoreWebView2BrowsingDataKinds.CacheStorage |
+                        CoreWebView2BrowsingDataKinds.DiskCache);
+                }
+            }
+            catch { /* Fingerprint/cache-clear failure must not affect startup*/ }
+        }
+
+        private async Task ProbeToolsAsync()
+        {
+            // Warm up the tool catalog cache (for EDL)
+            await Task.Run(() =>
+            {
+                try
+                {
+                    var dir = AppDomain.CurrentDomain.BaseDirectory;
+                    for (int i = 0; i < 6; i++)
+                    {
+                        var c = Path.Combine(dir, "Tools");
+                        if (Directory.Exists(c) && File.Exists(Path.Combine(c, "fh_loader.exe")))
+                        {
+                            _toolsDir = Path.GetFullPath(c);
+                            return;
+                        }
+                        var p = Directory.GetParent(dir);
+                        if (p == null) break;
+                        dir = p.FullName;
+                    }
+                }
+                catch { }
+            });
+        }
+
+        // ─────────────────────────── Message bridge ───────────────────────────
+
+        private void OnWebMessageReceived(object? sender, CoreWebView2WebMessageReceivedEventArgs e)
+        {
+            if (!IsTrustedOrigin(e.Source))
+            {
+                Debug.WriteLine($"[bridge] rejected message from untrusted origin: {e.Source}");
+                return;
+            }
+
+            try
+            {
+                var msg = JsonSerializer.Deserialize<JsonElement>(e.WebMessageAsJson);
+                var method = msg.GetProperty("method").GetString() ?? "";
+                var id = msg.GetProperty("id").GetInt32();
+                var args = msg.TryGetProperty("args", out var a) ? a : default;
+                _ = HandleAsync(method, args, id);
+            }
+            catch (Exception ex)
+            {
+                Debug.WriteLine($"[bridge] parse error: {ex}");
+            }
+        }
+
+        /// <summary>
+        /// Core message bridge dispatch: run the bridge implementation by method name and return the result (shared by WebView and MCP).
+        /// Long tasks keep the "return immediately + PushEvent progress" semantics; exceptions propagate upward for the caller to handle.
+        /// </summary>
+        internal async Task<object?> InvokeBridgeAsync(string method, JsonElement args)
+        {
+            object? result = method switch
+            {
+                    "shell.minimize" => Minimize(),
+                    "shell.maximize" => ToggleMaximize(),
+                    "shell.close" => CloseWindow(),
+                    "device.refresh" => await RefreshDeviceAsync(),
+                    "device.reboot" => await RebootAsync(args),
+                    "file.pick" => PickFile(args),
+                    "file.pickMany" => PickFiles(args),
+                    "folder.pick" => PickFolder(args),
+                    "cmd.exec" => await ExecAsync(args),
+                    // ── Basic flashing (ADB root maintenance / read-back / GPT backup / Xiaomi flash) ──
+                    "basic.adbExec" => await BasicAdbExec(args),
+                    "basic.fixAdb" => await BasicFixAdb(),
+                    "basic.switchMtp" => await BasicSwitchMtp(args),
+                    "basic.forceUsbSettings" => await BasicForceUsbSettings(args),
+                    "basic.readDdr" => await BasicReadDdr(),
+                    "basic.readPartition" => BasicReadPartition(args),
+                    "basic.backupGpt" => BasicBackupGpt(args),
+                    "basic.xiaomiFlash" => BasicXiaomiFlash(args),
+                    "basic.stop" => BasicStop(),
+                    "basic.enableDiagPort" => await BasicEnableDiagPort(args),
+                    "edl.detect" => await DetectEdlPortAsync(),
+                    "edl.enterFirehose" => await EnterFirehoseAsync(args),
+                    "edl.parseXml" => ParseRawProgramXml(args),
+                    // ── General basics ──
+                    "tool.paths" => GetToolPaths(),
+                    "shell.openExternal" => OpenExternal(args),
+                    "upgrade.check" => UpgradeCheckImpl(),
+                    // ── ROM zone ──
+                    "rom.series" => await RomCatalogAsync(args, "series", includeBrand: true, includeSeries: false),
+                    "rom.devices" => await RomCatalogAsync(args, "devices", includeBrand: true, includeSeries: true),
+                    "rom.versions" => await RomVersionsAsync(args),
+                    "rom.downloadLink" => await RomDownloadLinkAsync(args),
+                    "rom.lenovoQuery" => await RomLenovoQueryImpl(args),
+                    "rom.launchDownloader" => RomLaunchDownloaderImpl(args),
+                    // ── Offline patch directory ──
+                    "repair.catalog.series" => await RomCatalogAsync(args, "series", includeBrand: true, includeSeries: false, forceAfterSales: true),
+                    "repair.catalog.devices" => await RomCatalogAsync(args, "devices", includeBrand: true, includeSeries: true, forceAfterSales: true),
+                    "repair.run" => RepairRunImpl(args),
+                    "repair.confirm.resolve" => RepairConfirmResolve(args),
+                    "repair.stop" => RepairStop(),
+                    // ── Resumable download ──
+                    "download.engineStatus" => DownloadEngineStatus(),
+                    "download.start" => await DownloadStart(args),
+                    "download.pause" => DownloadPause(),
+                    // ── Download zone ──
+                    "downloadZone.fetchList" => await DownloadZoneFetchListAsync(args),
+                    "downloadZone.launchExe" => DownloadZoneLaunchExe(args),
+                    // ── Screen mirroring ──
+                    "mirror.start" => MirrorStart(args),
+                    "mirror.stop" => MirrorStop(args),
+                    // ── Ouga fastboot flash ──
+                    "ouga.detect" => await OugaDetectAsync(),
+                    "ouga.loadImageFolder" => OugaLoadImageFolder(args),
+                    "ouga.loadAfterSalesFolder" => OugaLoadImageFolder(args),
+                    "ouga.unpackPayload" => OugaUnpackPayloadImpl(args),
+                    "ouga.extractPartition" => OugaExtractPartitionImpl(args),
+                    "ouga.flashStart" => OugaFlashStartImpl(args),
+                    "ouga.cancel" => OugaCancel(),
+                    // ── Visible flashing ──
+                    "vf.loadRomFolder" => VfLoadRomFolder(args),
+                    "vf.loadRomFile" => await VfLoadRomFileImpl(args),
+                    "edl.readTable" => await EdlReadTableAsync(args),
+                    "edl.backupPartitions" => await EdlBackupPartitions(args),
+                    "edl.flashSelected" => await EdlFlashSelected(args),
+                    "edl.erasePartitions" => await EdlErasePartitions(args),
+                    "edl.flashRom" => EdlFlashRom(args),
+                    "edl.stop" => EdlStop(),
+                    "edl.factoryReset" => await EdlFactoryReset(args),
+                    "edl.backupGpt" => await EdlBackupGpt(args),
+                    "edl.backupModemFingerprint" => await EdlBackupModemFingerprint(args),
+                    "edl.forceOem" => await EdlForceOem(args),
+                    "edl.formatLun" => await EdlFormatLun(args),
+                    "edl.writeGpt" => await EdlWriteGpt(args),
+                    "edl.slotRead" => await EdlSlotRead(args),
+                    "edl.slotSwitch" => await EdlSlotSwitch(args),
+                    "edl.readVersionInfo" => await EdlReadVersionInfo(args),
+                    // ── TWRP partition operations (Android generic) ──
+                    "twrp.readTable" => await TwrpReadTable(),
+                    "twrp.backupPartition" => TwrpBackupPartition(args),
+                    "twrp.writePartition" => TwrpWritePartition(args),
+                    "twrp.erasePartition" => TwrpErasePartition(args),
+                    // ── Downgrade assistant ──
+                    "downgrade.run" => DowngradeRun(args),
+                    "downgrade.cancel" => DowngradeCancel(),
+                    // ── Payload offline patch ──
+                    "payload.parse" => await PayloadParseImpl(args),
+                    "payload.extract" => PayloadExtractImpl(args),
+                    "payload.cancel" => PayloadCancelImpl(),
+                    // ── Module zone ──
+                    "module.hiddenRoot" => ModuleHiddenRootImpl(args),
+                    "module.downloadPackage" => ModuleDownloadPackageImpl(args),
+                    "module.installDetectApps" => ModuleInstallDetectAppsImpl(args),
+                    "module.install" => ModuleInstallImpl(args),
+                    "module.cancel" => ModuleCancel(),
+                    // ── Backup / transfer / app management ──
+                    "contacts.exportVcf" => await ContactsExportVcfImpl(args),
+                    "transfer.push" => TransferPushImpl(args),
+                    "transfer.pull" => TransferPullImpl(args),
+                    "app.resolveNames" => await AppResolveNamesImpl(args),
+                    "app.rootInstall" => await AppRootInstallImpl(args),
+                    "mcp.listTools" => McpListTools(),
+                    _ => throw new InvalidOperationException($"未知方法: {method}")
+                };
+            return result;
+        }
+
+        private async Task HandleAsync(string method, JsonElement args, int id)
+        {
+            try
+            {
+                var result = await InvokeBridgeAsync(method, args);
+                Post(new { id, ok = true, data = result });
+            }
+            catch (Exception ex)
+            {
+                Post(new { id, ok = false, error = BridgeErrorText.Sanitize(ex.Message) });
+            }
+        }
+
+        private void Post(object payload)
+        {
+            var json = JsonSerializer.Serialize(payload);
+            WebView.CoreWebView2?.PostWebMessageAsJson(json);
+        }
+
+        private void PushEvent(string method, object? args = null)
+        {
+            // MCP mode (no WebView): events go through MCP log/progress notifications to avoid loss
+            var sink = McpEventSink;
+            if (sink != null)
+            {
+                try { sink(method, args); } catch { }
+                return;
+            }
+            Post(new { type = "event", method, args });
+        }
+
+        private object? Minimize()
+        {
+            WindowState = WindowState.Minimized;
+            return null;
+        }
+
+        private object? ToggleMaximize()
+        {
+            WindowState = WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized;
+            return null;
+        }
+
+        private object? CloseWindow()
+        {
+            Close();
+            return null;
+        }
+
+        // ─────────────────────────── Device detection / reboot ───────────────────────────
+
+        private static (string? Serial, string Transport) FirstAdbDevice(string adbOut)
+        {
+            foreach (var line in adbOut.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries))
+            {
+                var t = line.Trim();
+                if (t.StartsWith("List of devices", StringComparison.OrdinalIgnoreCase)) continue;
+                var parts = t.Split(new[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries);
+                if (parts.Length >= 2 && parts[1] == "device")
+                    return (parts[0], "ADB");
+            }
+            return (null, "");
+        }
+
+        private async Task<object> RefreshDeviceAsync()
+        {
+            if (!File.Exists(_adbExe))
+                return new
+                {
+                    connected = false, connectionType = "未连接", serial = "", deviceName = "未找到 platform-tools\\adb.exe",
+                    deviceCode = "", androidVersion = "", unlockStatus = "", versionInfo = "", kernelVersion = "",
+                    buildDate = "", abPartition = "-", cpuVendor = "", cpuCode = "", cpuName = "", os = "", selinux = "",
+                    batteryTemp = 0, storageUsedPercent = 0.0, storageUsed = "0.00GB", storageTotal = "0GB",
+                    memoryUsedPercent = 0.0, memoryUsed = "0.00GB", memoryTotal = "0GB"
+                };
+
+            var (serial, _) = FirstAdbDevice((await RunProcessAsync(_adbExe, "devices")).Out);
+            if (serial == null)
+                return BuildDevicePayload(null);
+
+            var props = new Dictionary<string, string>();
+            var keys = new[]
+            {
+                "ro.product.model", "ro.product.device", "ro.build.version.release",
+                "ro.build.version.incremental", "ro.build.version.release_or_codename",
+                "ro.build.date", "ro.boot.slot_suffix", "ro.hardware", "ro.board.platform",
+                "ro.product.cpu.abilist", "ro.boot.selinux", "ro.boot.flash.locked",
+                "ro.kernel.version"
+            };
+            var (allCode, allOut, _) = await RunProcessAsync(_adbExe, $"-s {serial} shell getprop");
+            if (allCode == 0)
+            {
+                foreach (var line in allOut.Split('\n'))
+                {
+                    var m = System.Text.RegularExpressions.Regex.Match(line, @"\[(?<key>[^\]]+)\]:\s*\[(?<value>.*)\]");
+                    if (m.Success) props[m.Groups["key"].Value] = m.Groups["value"].Value.Trim();
+                }
+            }
+            else
+            {
+                foreach (var k in keys)
+                {
+                    var (code, out_, _) = await RunProcessAsync(_adbExe, $"-s {serial} shell getprop {k}");
+                    if (code == 0) props[k] = out_.Trim();
+                }
+            }
+
+            var (memCode, memOut, _) = await RunProcessAsync(_adbExe, $"-s {serial} shell cat /proc/meminfo");
+            double memTotalGb = 0, memFreeGb = 0;
+            if (memCode == 0)
+            {
+                foreach (var line in memOut.Split('\n'))
+                {
+                    var m = System.Text.RegularExpressions.Regex.Match(line, @"MemTotal:\s*(\d+)");
+                    if (m.Success) memTotalGb = long.Parse(m.Groups[1].Value) / 1024.0 / 1024.0;
+                    m = System.Text.RegularExpressions.Regex.Match(line, @"MemAvailable:\s*(\d+)");
+                    if (m.Success) memFreeGb = long.Parse(m.Groups[1].Value) / 1024.0 / 1024.0;
+                }
+            }
+            var memUsedPercent = memTotalGb > 0 ? Math.Max(0, (memTotalGb - memFreeGb) / memTotalGb * 100) : 0;
+
+            var (batCode, batOut, _) = await RunProcessAsync(_adbExe, $"-s {serial} shell dumpsys battery");
+            double temp = 0;
+            if (batCode == 0)
+            {
+                var m = System.Text.RegularExpressions.Regex.Match(batOut, @"temperature:\s*(\d+)");
+                if (m.Success) temp = int.Parse(m.Groups[1].Value) / 10.0;
+            }
+
+            // ── Real storage: adb shell df /data ──
+            double storageUsedPercent = 0, storageUsedGb = 0, storageTotalGb = 0;
+            try
+            {
+                var (dfCode, dfOut, _) = await RunProcessAsync(_adbExe, $"-s {serial} shell df /data");
+                if (dfCode == 0)
+                {
+                    foreach (var line in dfOut.Split('\n'))
+                    {
+                        var t = line.Trim();
+                        if (!t.StartsWith("/")) continue;
+                        var cols = t.Split(new[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries);
+                        if (cols.Length < 6) continue;
+                        // Columns: filesystem size used avail use% mount
+                        if (long.TryParse(cols[1], out var blocks1k) && blocks1k > 0 &&
+                            long.TryParse(cols[2], out var used1k) &&
+                            double.TryParse(cols[4].TrimEnd('%'), out var usePct))
+                        {
+                            storageTotalGb = blocks1k / 1024.0 / 1024.0;
+                            storageUsedGb = used1k / 1024.0 / 1024.0;
+                            storageUsedPercent = Math.Clamp(usePct, 0, 100);
+                            break;
+                        }
+                    }
+                }
+            }
+            catch { /* Keep 0 placeholders on parse failure*/ }
+
+            // ── Real CPU: ro.board.platform → cpuCode; /proc/cpuinfo Hardware → cpuName; vendor inferred from platform ──
+            var cpuCode = props.GetValueOrDefault("ro.board.platform", "");
+            var cpuName = "";
+            try
+            {
+                var (ciCode, ciOut, _) = await RunProcessAsync(_adbExe, $"-s {serial} shell cat /proc/cpuinfo");
+                if (ciCode == 0)
+                {
+                    var hm = System.Text.RegularExpressions.Regex.Match(ciOut, @"Hardware\s*:\s*(.+)");
+                    if (hm.Success) cpuName = hm.Groups[1].Value.Trim();
+                    else
+                    {
+                        var nm = System.Text.RegularExpressions.Regex.Match(ciOut, @"model name\s*:\s*(.+)");
+                        if (nm.Success) cpuName = nm.Groups[1].Value.Trim();
+                    }
+                }
+            }
+            catch { }
+            var cpuVendor = "";
+            if (cpuCode.Contains("qcom", StringComparison.OrdinalIgnoreCase) ||
+                cpuCode.StartsWith("msm") || System.Text.RegularExpressions.Regex.IsMatch(cpuCode, @"sm\d+"))
+                cpuVendor = "Qualcomm";
+            else if (cpuCode.StartsWith("mt", StringComparison.OrdinalIgnoreCase) ||
+                     cpuCode.Contains("mtk", StringComparison.OrdinalIgnoreCase))
+                cpuVendor = "MediaTek";
+
+            var kernelVersion = props.GetValueOrDefault("ro.kernel.version", "");
+            if (string.IsNullOrWhiteSpace(kernelVersion))
+            {
+                var (kc, ko, _) = await RunProcessAsync(_adbExe, $"-s {serial} shell uname -r");
+                if (kc == 0) kernelVersion = ko.Trim();
+            }
+
+            return BuildDevicePayload(new
+            {
+                serial,
+                model = props.GetValueOrDefault("ro.product.model"),
+                device = props.GetValueOrDefault("ro.product.device"),
+                android = props.GetValueOrDefault("ro.build.version.release"),
+                unlock = props.GetValueOrDefault("ro.boot.flash.locked", "") == "1" ? "已锁定" : (props.ContainsKey("ro.boot.flash.locked") ? "已解锁" : ""),
+                version = props.GetValueOrDefault("ro.build.version.incremental"),
+                kernel = kernelVersion,
+                buildDate = props.GetValueOrDefault("ro.build.date", ""),
+                abSlot = props.GetValueOrDefault("ro.boot.slot_suffix", ""),
+                selinux = props.GetValueOrDefault("ro.boot.selinux", ""),
+                temp,
+                memTotalGb,
+                memUsedPercent,
+                storageUsedPercent,
+                storageUsedGb,
+                storageTotalGb,
+                cpuVendor,
+                cpuCode,
+                cpuName
+            });
+        }
+
+        private static object BuildDevicePayload(dynamic? d)
+        {
+            if (d == null)
+                return new
+                {
+                    connected = false, connectionType = "未连接", serial = "", deviceName = "", deviceCode = "",
+                    androidVersion = "", unlockStatus = "", versionInfo = "", kernelVersion = "", buildDate = "",
+                    abPartition = "-", cpuVendor = "", cpuCode = "", cpuName = "", os = "", selinux = "",
+                    batteryTemp = 0, storageUsedPercent = 0.0, storageUsed = "0.00GB", storageTotal = "0GB",
+                    memoryUsedPercent = 0.0, memoryUsed = "0.00GB", memoryTotal = "0GB"
+                };
+            string gb(double v) => $"{v:0.00}GB";
+            string OrEmpty(object? v) => v == null ? "" : v.ToString() ?? "";
+            double OrDouble(object? v, double def = 0) => v is double x ? x : def;
+            return new
+            {
+                connected = true,
+                connectionType = "ADB",
+                serial = (string)d.serial,
+                deviceName = (string)d.model,
+                deviceCode = (string)d.device,
+                androidVersion = (string)d.android,
+                unlockStatus = (string)d.unlock,
+                versionInfo = (string)d.version,
+                kernelVersion = (string)d.kernel,
+                buildDate = (string)d.buildDate,
+                abPartition = string.IsNullOrEmpty((string)d.abSlot) ? "-" : (string)d.abSlot,
+                cpuVendor = OrEmpty(d.cpuVendor),
+                cpuCode = OrEmpty(d.cpuCode),
+                cpuName = OrEmpty(d.cpuName),
+                os = "Android",
+                selinux = (string)d.selinux,
+                batteryTemp = (double)d.temp,
+                storageUsedPercent = OrDouble(d.storageUsedPercent),
+                storageUsed = gb(OrDouble(d.storageUsedGb)),
+                storageTotal = gb(OrDouble(d.storageTotalGb)),
+                memoryUsedPercent = (double)d.memUsedPercent,
+                memoryUsed = gb((double)d.memTotalGb * ((double)d.memUsedPercent / 100.0)),
+                memoryTotal = gb((double)d.memTotalGb)
+            };
+        }
+
+        private async Task<object> RebootAsync(JsonElement args)
+        {
+            var mode = args.GetProperty("mode").GetString() ?? "system";
+            var normalized = VioletToolBox.Core.RebootModes.Normalize(mode);
+            await DeviceOperationGate.WaitAsync();
+            try
+            {
+                var serial = await RequireSingleAdbSerialAsync();
+                var cmd = normalized == "edl" ? "reboot edl" : $"reboot {normalized}";
+                var (code, out_, err) = await RunProcessAsync(_adbExe, $"-s {serial} {cmd}");
+                if (code != 0 && !string.IsNullOrWhiteSpace(err)) throw new InvalidOperationException(err.Trim());
+                return new { ok = true, mode = normalized };
+            }
+            finally
+            {
+                DeviceOperationGate.Release();
+            }
+        }
+
+        // ─────────────────────────── File dialogs ───────────────────────────
+
+        private object? PickFile(JsonElement args)
+        {
+            var title = args.GetProperty("title").GetString() ?? "选择文件";
+            var filter = args.GetProperty("filter").GetString() ?? "所有文件 (*.*)|*.*";
+            var dlg = new Microsoft.Win32.OpenFileDialog { Title = title, Filter = filter, Multiselect = false };
+            return dlg.ShowDialog(this) == true ? new { path = dlg.FileName } : null;
+        }
+
+        private object? PickFiles(JsonElement args)
+        {
+            var title = args.GetProperty("title").GetString() ?? "选择文件";
+            var filter = args.GetProperty("filter").GetString() ?? "所有文件 (*.*)|*.*";
+            var dlg = new Microsoft.Win32.OpenFileDialog { Title = title, Filter = filter, Multiselect = true };
+            return dlg.ShowDialog(this) == true ? new { paths = dlg.FileNames } : null;
+        }
+
+        private object? PickFolder(JsonElement args)
+        {
+            var title = args.GetProperty("title").GetString() ?? "选择文件夹";
+            using var dlg = new System.Windows.Forms.FolderBrowserDialog { Description = title, UseDescriptionForTitle = true };
+            return dlg.ShowDialog() == System.Windows.Forms.DialogResult.OK ? new { path = dlg.SelectedPath } : null;
+        }
+
+        // ─────────────────────────── Command execution ───────────────────────────
+
+        private async Task<object> ExecAsync(JsonElement args)
+        {
+            var cmd = args.GetProperty("cmd").GetString() ?? "";
+            var cmdArgs = args.GetProperty("args").EnumerateArray().Select(x => x.GetString() ?? "").ToArray();
+            var cwd = args.TryGetProperty("cwd", out var cwdEl) && cwdEl.ValueKind == JsonValueKind.String ? cwdEl.GetString() : null;
+            var exe = ResolveAllowedExecutable(cmd);
+            GuardExecCommand(exe, cmdArgs, args);
+            var safeCwd = NormalizeWorkingDirectory(cwd);
+            var serialize = ShouldSerializeDeviceCommand(exe, cmdArgs);
+            if (serialize) await DeviceOperationGate.WaitAsync();
+            try
+            {
+                var timeoutSeconds = serialize ? 1800 : 60;
+                var (code, out_, err) = await RunProcessWithArgsAsync(exe, cmdArgs, safeCwd, timeoutSeconds);
+                return new { code, @out = out_, err };
+            }
+            finally
+            {
+                if (serialize) DeviceOperationGate.Release();
+            }
+        }
+
+        private static string ResolveAllowedExecutable(string file)
+        {
+            if (string.IsNullOrWhiteSpace(file))
+                throw new InvalidOperationException("缺少可执行文件名");
+
+            var name = Path.GetFileName(file);
+            if (!AllowedExecutables.Contains(name))
+                throw new InvalidOperationException($"不允许执行该程序: {name}");
+
+            if (name.Equals("explorer.exe", StringComparison.OrdinalIgnoreCase))
+            {
+                var explorer = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe");
+                if (File.Exists(explorer)) return explorer;
+            }
+
+            if (name.Equals("taskkill.exe", StringComparison.OrdinalIgnoreCase))
+            {
+                var taskkill = Path.Combine(Environment.SystemDirectory, "taskkill.exe");
+                if (File.Exists(taskkill)) return taskkill;
+            }
+
+            var full = Path.IsPathRooted(file)
+                ? Path.GetFullPath(file)
+                : Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, file));
+
+            var baseDir = Path.GetFullPath(AppContext.BaseDirectory);
+            var baseWithSeparator = baseDir.EndsWith(Path.DirectorySeparatorChar)
+                ? baseDir
+                : baseDir + Path.DirectorySeparatorChar;
+
+            if (!full.StartsWith(baseWithSeparator, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException($"可执行文件必须位于程序目录内: {file}");
+            if (!File.Exists(full))
+                throw new InvalidOperationException($"可执行文件不存在: {file}");
+
+            return full;
+        }
+
+        private async Task<(int Code, string Out, string Err)> RunProcessAsync(string file, string arguments, string? cwd = null, int timeoutSeconds = 0, CancellationToken cancellationToken = default)
+        {
+            var psi = new ProcessStartInfo(file, arguments)
+            {
+                UseShellExecute = false,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                CreateNoWindow = true,
+                StandardOutputEncoding = Encoding.UTF8,
+                StandardErrorEncoding = Encoding.UTF8
+            };
+            if (!string.IsNullOrEmpty(cwd)) psi.WorkingDirectory = cwd;
+            return await RunProcessCoreAsync(psi, timeoutSeconds, cancellationToken);
+        }
+
+        private async Task<(int Code, string Out, string Err)> RunProcessWithArgsAsync(
+            string file, IReadOnlyList<string> arguments, string? cwd = null, int timeoutSeconds = 0,
+            CancellationToken cancellationToken = default)
+        {
+            var psi = new ProcessStartInfo(file)
+            {
+                UseShellExecute = false,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                CreateNoWindow = true,
+                StandardOutputEncoding = Encoding.UTF8,
+                StandardErrorEncoding = Encoding.UTF8
+            };
+            foreach (var argument in arguments)
+                psi.ArgumentList.Add(argument);
+            if (!string.IsNullOrEmpty(cwd)) psi.WorkingDirectory = cwd;
+            return await RunProcessCoreAsync(psi, timeoutSeconds, cancellationToken);
+        }
+
+        private static async Task<(int Code, string Out, string Err)> RunProcessCoreAsync(
+            ProcessStartInfo psi, int timeoutSeconds, CancellationToken cancellationToken = default)
+        {
+            using var p = Process.Start(psi);
+            if (p is null) return (-1, "", "进程启动失败");
+
+            RunningProcesses[p.Id] = p;
+            try
+            {
+                var outTask = VioletToolBox.Core.BoundedProcessOutput.ReadAsync(p.StandardOutput);
+                var errTask = VioletToolBox.Core.BoundedProcessOutput.ReadAsync(p.StandardError);
+                var waitTask = p.WaitForExitAsync(cancellationToken);
+
+                if (timeoutSeconds > 0)
+                {
+                    using var delayCts = new CancellationTokenSource();
+                    var delayTask = Task.Delay(TimeSpan.FromSeconds(timeoutSeconds), delayCts.Token);
+                    var completed = await Task.WhenAny(waitTask, delayTask);
+                    if (completed == delayTask)
+                    {
+                        try { p.Kill(entireProcessTree: true); } catch { }
+                        var exited = p.WaitForExit(3000);
+                        var (stdout, stderr) = await ReadProcessOutputBoundedAsync(outTask, errTask);
+                        var exitNote = exited
+                            ? $"进程超时({timeoutSeconds}s)已终止"
+                            : $"进程超时({timeoutSeconds}s)，终止后 3 秒内仍未退出，已放弃等待输出流";
+                        return (-1, stdout, stderr + $"\n[VioletToolBox] {exitNote}: {Path.GetFileName(psi.FileName)}");
+                    }
+                    delayCts.Cancel();
+                }
+
+                try
+                {
+                    await waitTask;
+                }
+                catch (OperationCanceledException)
+                {
+                    try { p.Kill(entireProcessTree: true); } catch { }
+                    var exited = p.WaitForExit(3000);
+                    if (!exited)
+                    {
+                        var (stdout, stderr) = await ReadProcessOutputBoundedAsync(outTask, errTask);
+                        throw new InvalidOperationException(
+                            $"进程取消后 3 秒内未退出，已放弃等待输出流: {Path.GetFileName(psi.FileName)}\n{stdout}\n{stderr}");
+                    }
+                    await ReadProcessOutputBoundedAsync(outTask, errTask);
+                    throw;
+                }
+                var (finalOut, finalErr) = await ReadProcessOutputBoundedAsync(outTask, errTask);
+                return (p.ExitCode, finalOut, finalErr);
+            }
+            finally
+            {
+                RunningProcesses.TryRemove(p.Id, out _);
+            }
+        }
+
+        /// <summary>
+        /// Drains stdout/stderr only for a bounded time. A process that ignores Kill would
+        /// otherwise keep these ReadToEnd tasks pending forever.
+        /// </summary>
+        private static async Task<(string Stdout, string Stderr)> ReadProcessOutputBoundedAsync(
+            Task<string> stdoutTask,
+            Task<string> stderrTask)
+        {
+            try
+            {
+                await Task.WhenAll(stdoutTask, stderrTask).WaitAsync(TimeSpan.FromSeconds(2));
+                return (await stdoutTask, await stderrTask);
+            }
+            catch (TimeoutException)
+            {
+                return ("", "[VioletToolBox] 输出流未在 2 秒内关闭，已放弃等待");
+            }
+        }
+
+        // ─────────────────────────── EDL / Firehose ───────────────────────────
+
+        private async Task<object> DetectEdlPortAsync()
+        {
+            var bin = FindToolsDir();
+            if (bin == null) return new { port = (string?)null, error = "未找到 Tools 目录（fh_loader.exe / lsusb.exe）" };
+            var ports = await DetectEdlPortsAsync();
+            if (ports.Count == 0)
+                return new { port = (string?)null, error = (string?)"未检测到 9008 端口，请确认设备处于 EDL 模式" };
+            if (ports.Count > 1)
+                return new
+                {
+                    port = (string?)null,
+                    error = (string?)($"检测到多个 9008 端口（{string.Join(", ", ports)}），请断开多余设备后重试")
+                };
+            return new { port = (string?)ports[0], error = (string?)null };
+        }
+
+        private string? FindToolsDir()
+        {
+            if (_toolsDir != null) return _toolsDir;
+            var dir = AppDomain.CurrentDomain.BaseDirectory;
+            for (int i = 0; i < 6; i++)
+            {
+                var c = Path.Combine(dir, "Tools");
+                if (Directory.Exists(c) && File.Exists(Path.Combine(c, "fh_loader.exe")))
+                {
+                    _toolsDir = Path.GetFullPath(c);
+                    return _toolsDir;
+                }
+                var p = Directory.GetParent(dir);
+                if (p == null) break;
+                dir = p.FullName;
+            }
+            return null;
+        }
+
+        private async Task<object> EnterFirehoseAsync(JsonElement args)
+        {
+            var port = args.GetProperty("port").GetString() ?? "";
+            var devprg = args.GetProperty("devprg").GetString() ?? "";
+            var digest = args.TryGetProperty("digest", out var dg) ? dg.GetString() : null;
+            var requireDigest = args.TryGetProperty("requireDigest", out var rd) ? rd.GetBoolean() : true;
+            var verify = args.TryGetProperty("verify", out var vf) ? vf.GetBoolean() : true;
+            if (string.IsNullOrEmpty(port)) throw new InvalidOperationException("缺少 9008 端口");
+            port = NormalizeEdlPort(port);
+            devprg = BridgePathPolicy.EnsureRegularFile(devprg, "devprg");
+            if (requireDigest)
+                digest = BridgePathPolicy.EnsureRegularFile(digest, "digest");
+
+            var svc = new EdlService(
+                line => PushEventSafe("log", new { channel = "edl", level = "info", message = line }),
+                percent => PushEventSafe("progress", new { percent }));
+            var storage = (args.TryGetProperty("storage", out var st) && st.ValueKind == JsonValueKind.String
+                ? st.GetString() ?? "ufs"
+                : "ufs").ToLowerInvariant();
+            if (storage is not ("ufs" or "emmc"))
+                throw new InvalidOperationException("storage 仅支持 ufs 或 emmc");
+            svc.StorageType = storage;
+
+            await DeviceOperationGate.WaitAsync();
+            try
+            {
+                PushEvent("log", new { channel = "edl", level = "info", message = $"发送编程器 {Path.GetFileName(devprg)} 到 {port} ..." });
+                var ok = await svc.SendProgrammerAsync(port, devprg);
+                if (!ok)
+                {
+                    PushEvent("log", new { channel = "edl", level = "error", message = "QSaharaServer 发送编程器失败" });
+                    throw new InvalidOperationException("发送编程器失败");
+                }
+                PushEvent("log", new { channel = "edl", level = "success", message = "编程器已加载" });
+
+                if (!string.IsNullOrEmpty(digest) && File.Exists(digest))
+                {
+                    PushEvent("log", new { channel = "edl", level = "info", message = "发送摘要 ..." });
+                    if (!await svc.SendDigestsAsync(port, digest))
+                    {
+                        PushEvent("log", new { channel = "edl", level = "error", message = "发送摘要失败" });
+                        throw new InvalidOperationException("发送摘要失败");
+                    }
+                }
+
+                if (verify)
+                {
+                    PushEvent("log", new { channel = "edl", level = "info", message = "校验连接 ..." });
+                    if (!await svc.SendVerifyAsync(port))
+                    {
+                        PushEvent("log", new { channel = "edl", level = "error", message = "Firehose 连接校验失败" });
+                        throw new InvalidOperationException("Firehose 连接校验失败");
+                    }
+
+                    PushEvent("log", new { channel = "edl", level = "info", message = "初始化 SHA256 ..." });
+                    if (!await svc.SendSha256InitAsync(port))
+                    {
+                        PushEvent("log", new { channel = "edl", level = "error", message = "Firehose SHA256 初始化失败" });
+                        throw new InvalidOperationException("Firehose SHA256 初始化失败");
+                    }
+                }
+
+                PushEvent("log", new { channel = "edl", level = "info", message = $"配置存储 ({storage}) ..." });
+                if (!await svc.ConfigureAsync(port))
+                {
+                    PushEvent("log", new { channel = "edl", level = "error", message = "Firehose 存储配置失败" });
+                    throw new InvalidOperationException("Firehose 存储配置失败");
+                }
+
+                PushEvent("log", new { channel = "edl", level = "success", message = "Firehose 会话建立完成" });
+                return new { ok = true };
+            }
+            finally
+            {
+                DeviceOperationGate.Release();
+            }
+        }
+
+        private static object ParseRawProgramXml(JsonElement args)
+        {
+            // Accept one file (file/path, legacy callers) or a same-directory batch
+            // (paths), which is how Oplus packages split partitions across multiple
+            // rawprogram XML files.
+            var paths = new List<string>();
+            if (args.TryGetProperty("paths", out var pa) && pa.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var item in pa.EnumerateArray())
+                {
+                    if (item.ValueKind != JsonValueKind.String) continue;
+                    var value = item.GetString();
+                    if (!string.IsNullOrWhiteSpace(value) && File.Exists(value))
+                        paths.Add(value);
+                }
+            }
+
+            if (paths.Count == 0)
+            {
+                string? path = null;
+                if (args.TryGetProperty("file", out var f) && f.ValueKind == JsonValueKind.String)
+                    path = f.GetString();
+                else if (args.TryGetProperty("path", out var p) && p.ValueKind == JsonValueKind.String)
+                    path = p.GetString();
+                if (!string.IsNullOrEmpty(path) && File.Exists(path))
+                    paths.Add(path);
+            }
+
+            var list = new List<object>();
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var path in paths)
+            {
+                var doc = System.Xml.Linq.XDocument.Load(path);
+                foreach (var prg in doc.Descendants("program"))
+                {
+                    var name = (string?)prg.Attribute("label") ?? "";
+                    var lun = (string?)prg.Attribute("physical_partition_number") ?? "";
+                    if (!seen.Add($"{lun}|{name}")) continue;
+
+                    var startText = (string?)prg.Attribute("start_sector") ?? "";
+                    var numText = (string?)prg.Attribute("num_partition_sectors") ?? "";
+                    var sectorSize = 4096UL;
+                    if (!ulong.TryParse((string?)prg.Attribute("SECTOR_SIZE_IN_BYTES"), out sectorSize) || sectorSize == 0) sectorSize = 4096UL;
+
+                    var endText = "";
+                    var sizeText = "";
+                    if (ulong.TryParse(startText, out var first) && ulong.TryParse(numText, out var sectors) && sectors > 0)
+                    {
+                        endText = (first + sectors - 1).ToString();
+                        sizeText = (sectors * sectorSize).ToString();
+                    }
+
+                    list.Add(new
+                    {
+                        name,
+                        lun,
+                        start = startText,
+                        end = endText,
+                        size = sizeText,
+                        file = (string?)prg.Attribute("filename") ?? ""
+                    });
+                }
+            }
+            return list;
+        }
+    }
+}

@@ -1,0 +1,55 @@
+using System;
+using System.Text.Json;
+using System.Threading.Tasks;
+
+namespace WpfApp1.MCP;
+
+/// <summary>
+/// Testable bridge-invocation pipeline shared by the stdio host and the test
+/// suite. The chain is: consent gate → schema-driven argument filtering →
+/// bridge delegate. The host supplies the real <see cref="WebUIWindow"/> bridge;
+/// tests supply a fake delegate so the filtering contract can be exercised
+/// without starting the MCP transport.
+/// </summary>
+internal static class McpInvocation
+{
+    /// <summary>Bridge method contract mirroring <see cref="WebUIWindow.InvokeBridgeAsync"/>.</summary>
+    public delegate Task<object?> BridgeInvoke(string method, JsonElement args);
+
+    /// <summary>
+    /// Runs one filtered bridge call. Returns a rejected-consent envelope when the
+    /// disclaimer record is absent; otherwise forwards the filtered arguments to
+    /// <paramref name="bridge"/> and wraps a null result in <c>{ ok = true }</c>.
+    /// </summary>
+    public static async Task<object> InvokeAsync(
+        string toolName,
+        string bridgeMethod,
+        string schemaJson,
+        JsonElement arguments,
+        BridgeInvoke bridge,
+        bool consentAccepted)
+    {
+        // Defense in depth: the stdio host already refuses to start without
+        // consent, but a long-lived process must not outlive a revoked record.
+        if (!consentAccepted)
+        {
+            return new
+            {
+                ok = false,
+                error = "免责声明尚未同意，工具调用已被拦截。请先启动图形界面并同意免责声明。"
+            };
+        }
+
+        var filtered = McpArgumentFilter.Filter(arguments, schemaJson);
+        if (filtered.DroppedKeys.Count > 0)
+        {
+            // Diagnostics go to stderr so stdout keeps carrying the JSON-RPC stream.
+            Console.Error.WriteLine(
+                $"[mcp] tool '{toolName}': dropped undeclared argument key(s): " +
+                string.Join(", ", filtered.DroppedKeys));
+        }
+
+        object? result = await bridge(bridgeMethod, filtered.Arguments);
+        return result ?? new { ok = true };
+    }
+}
