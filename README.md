@@ -1,75 +1,90 @@
 # 紫罗兰工具箱
 
-Android 刷写与维修工具
-Windows 10/11 x64
-版本 3.2.320
+Windows 10/11 x64 上的 Android 设备刷写与维修工具。把 Fastboot、ADB、TWRP、高通 EDL 9008、OFP/OPS/Payload 解包、Super 修复、模块安装、投屏和 MCP 接入整合进一个桌面界面。
 
-Fastboot、ADB、TWRP、EDL 9008、OFP/OPS/Payload 解包、Super 修复、模块安装、投屏、MCP 接入
+当前版本：3.2.321
 
 ## 功能
 
-- 基本刷入 / 可视刷写 / 欧加线刷 / 欧加 EDL / 通用 EDL
-- Fastboot 分区读写 / TWRP 刷写与备份 / GPT 槽位
-- OFP/OPS 解包 / Payload 解包 / Super 合并 / 脱机修补
-- 小米、欧加整包机型绑定 / 解锁态 / anti 校验
-- ADB 应用管理 / 文件传输 / 备份恢复 / 投屏
-- 模块专区 / 断点续传 / 下载专区 / ColorOS 降级
-- MCP stdio 服务，76 个桥接工具
+| 分类 | 能力 |
+|---|---|
+| 刷写 | 基本刷入、可视刷写（ADB / Fastboot 分区工作区）、欧加线刷、欧加 EDL、通用 EDL |
+| 分区与系统 | Fastboot 分区读写、TWRP 刷写与备份、GPT 槽位、分区备份与恢复 |
+| 固件处理 | OFP/OPS 解包、Payload 解包、Super 合并、脱机修补 |
+| 设备管理 | ADB 应用管理、文件传输、投屏、模块专区、下载专区、ColorOS 降级 |
+| 自动化 | 内置 MCP stdio 服务，可通过外部 Agent 调用设备操作 |
 
-## 安全
+可视刷写页面通过 ADB 或 Fastboot 读取设备当前分区表，支持分区回读、选定分区写入 / 擦除，以及 GPT 与 rawprogram XML 导出。写入前会重新读取设备分区表并核对序列号，避免把一台设备的分区数据写到另一台设备。
 
-写入、擦除、格式化、GPT、Super 操作前先读 [docs/DEVICE-SAFETY.md](docs/DEVICE-SAFETY.md)
-关键分区、未知分区写擦拒绝
-`persist`、`sns`、`secdata` 擦除拒绝
-LUN0 格式化拒绝
-破坏性操作需要确认词，后端 `RequireConfirm` 再校验
-EDL `patch*.xml` 仍由 `fh_loader` 直接执行，未逐条语义校验，只用原厂包
-设备侧行为未实测，本机测试不等于真机验收
-刷机有风险，操作前备份数据并确认固件与机型匹配
+## 下载与安装
 
-## 环境
+从 [GitHub Releases](https://github.com/XiaoHuang-DEV/VioletToolBox-Plus/releases) 下载 `VioletToolBox-3.2.321-x64-Setup.exe`。
 
-Windows 10/11 x64
-Microsoft Edge WebView2 Runtime
-安装包自带 .NET 运行时，源码运行需要 .NET 10 SDK、Node.js 22
-高通 9008 驱动按机型自备
-`vendor` 含 adb、fastboot、fh_loader、QSaharaServer、scrcpy
+运行环境：
 
-## 构建
+- Windows 10/11 x64
+- Microsoft Edge WebView2 Runtime
+- 高通 9008 驱动按机型自备
+- 安装包自带 .NET 运行时；从源码运行需要 .NET 10 SDK 与 Node.js 22
+
+发布包只包含程序运行所需的文件，不包含源码、文档、测试、构建缓存或仓库元数据。固件与 ROM 不在仓库和安装包内提供。
+
+## 安全边界
+
+写入、擦除、格式化和 GPT / Super 操作前，请先读 [设备写入安全](docs/DEVICE-SAFETY.md)。
+
+- 关键分区与未知分区的写入、擦除默认拒绝
+- `persist`、`sns`、`secdata` 擦除拒绝；LUN0 格式化拒绝
+- 破坏性操作需要确认词，后端会再校验一次
+- 欧加 EDL 进入 Firehose 必须同时提供编程器、摘要和签名文件
+- EDL 的 `patch*.xml` 由 `fh_loader` 直接执行，未做逐条语义校验；只使用原厂包
+- 设备侧行为未在本项目中完成真机验证，本机测试与构建结果不等同真机验收
+
+刷机有风险。操作前请备份数据，并确认固件、机型与设备状态匹配。
+
+## 从源码构建
 
 ```powershell
 npm ci --prefix frontend
 dotnet build VioletToolBox.sln -c Release
 ```
 
-主产物 `src\bin\Release\net10.0-windows\win-x64\VioletToolBox.exe`
-首次构建会自动装前端依赖并执行 `npm run build`
+主产物位于 `src\bin\Release\net10.0-windows\win-x64\VioletToolBox.exe`。首次构建时，项目会自动安装前端依赖并执行 `npm run build`。
 
 ## 测试
 
 ```powershell
 dotnet test tests\VioletToolBox.Tests\VioletToolBox.Tests.csproj -c Release
-npm --prefix frontend run lint
-npm --prefix frontend test
+cd frontend
+npm run lint
+npx tsc --noEmit
+npm test
+npm run build
 ```
 
-后端 688 项，前端 43 项，lint 通过
-
-## 安装包
+## 打包发布
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File installer\build-installer.ps1
 ```
 
-输出 `dist\installer\VioletToolBox-3.2.320-x64-Setup.exe`
-安装包只收运行文件，排除 PDB、XML、设计器程序集、调试器文件、非中文资源、未使用的 vendor 脚本
-安装包放在 GitHub Releases，`dist` 不进仓库
+输出 `dist\installer\VioletToolBox-3.2.321-x64-Setup.exe`。打包脚本只读取 `dist\publish` 发布目录，不从仓库根目录取文件；发布前会清理 PDB、XML、源码、项目文件、多架构运行时、非中文语言资源与未使用的 vendor 脚本，并校验发布目录中不存在仓库目录或构建缓存。
+
+发布包规则与验收步骤见 [docs/PACKAGING.md](docs/PACKAGING.md)。
 
 ## 文档
 
-[设备安全](docs/DEVICE-SAFETY.md) / [架构](docs/ARCHITECTURE.md) / [MCP](docs/MCP.md) / [UI](docs/UI.md) / [目录](docs/PROJECT_LAYOUT.md) / [变更日志](CHANGELOG.md)
+- [安装与打包](docs/PACKAGING.md)
+- [设备写入安全](docs/DEVICE-SAFETY.md)
+- [可视刷写](docs/VISUAL-FLASH.md)
+- [架构](docs/ARCHITECTURE.md)
+- [MCP](docs/MCP.md)
+- [WebUI](docs/UI.md)
+- [项目目录](docs/PROJECT_LAYOUT.md)
+- [参与开发](CONTRIBUTING.md)
 
 ## 许可
 
-GPL-3.0，见 [LICENSE](LICENSE)
-第三方组件与高通工具限制见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)
+GPL-3.0，见 [LICENSE](LICENSE)。随包第三方组件与高通工具的重分发限制见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
+
+本项目使用生成式人工智能辅助开发。代码经过构建、静态检查和自动化测试，但不构成对设备兼容性或刷写结果的保证。

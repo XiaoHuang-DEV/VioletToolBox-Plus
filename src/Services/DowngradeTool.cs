@@ -27,6 +27,7 @@ using Org.BouncyCastle.Asn1.X509;
 using Org.BouncyCastle.Asn1.X9;
 using Org.BouncyCastle.Asn1.Sec;
 using VioletToolBox.Core;
+using WpfApp1;
 
 namespace SmartTool
 {
@@ -1097,15 +1098,43 @@ rwIDAQAB
             CancellationToken cancellationToken)
         {
             string partialFile = localFile + ".partial";
-            using var httpClient = new HttpClient
+            using var handler = new HttpClientHandler { AllowAutoRedirect = false };
+            using var httpClient = new HttpClient(handler)
             {
                 Timeout = TimeSpan.FromSeconds(60)
             };
-            using HttpResponseMessage response = await httpClient.GetAsync(
-                url,
-                HttpCompletionOption.ResponseHeadersRead,
-                cancellationToken);
-            response.EnsureSuccessStatusCode();
+
+            var originalUri = new Uri(url);
+            var currentUri = originalUri;
+            HttpResponseMessage response;
+            for (var hop = 0; ; hop++)
+            {
+                using var request = new HttpRequestMessage(HttpMethod.Get, currentUri);
+                var hopResponse = await httpClient.SendAsync(
+                    request,
+                    HttpCompletionOption.ResponseHeadersRead,
+                    cancellationToken);
+
+                if (IsRedirectStatusCode(hopResponse.StatusCode))
+                {
+                    hopResponse.Dispose();
+                    if (!RedirectPolicy.IsRedirectHopAllowed(hop))
+                    {
+                        throw new InvalidOperationException(
+                            $"重定向链超过 {RedirectPolicy.MaxRedirectHops} 跳，已拒绝");
+                    }
+
+                    var location = hopResponse.Headers.Location
+                        ?? throw new InvalidOperationException(
+                            $"服务器返回 {(int)hopResponse.StatusCode} 跳转但缺少 Location 头，已拒绝");
+                    currentUri = RedirectPolicy.ResolveAndValidate(originalUri, currentUri, location);
+                    continue;
+                }
+
+                hopResponse.EnsureSuccessStatusCode();
+                response = hopResponse;
+                break;
+            }
 
             long effectiveTotalSize =
                 response.Content.Headers.ContentLength.GetValueOrDefault(totalSize);
@@ -1184,6 +1213,13 @@ rwIDAQAB
                 throw;
             }
         }
+
+        private static bool IsRedirectStatusCode(HttpStatusCode statusCode) =>
+            statusCode is HttpStatusCode.MovedPermanently
+                or HttpStatusCode.Found
+                or HttpStatusCode.SeeOther
+                or HttpStatusCode.TemporaryRedirect
+                or HttpStatusCode.PermanentRedirect;
 
         private static void TryDeleteAria2ControlFile(string localFile)
         {

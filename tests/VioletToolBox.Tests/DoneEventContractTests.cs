@@ -29,6 +29,7 @@ public sealed class DoneEventContractTests
         DoneEventContract.OperationTransfer,
         DoneEventContract.OperationEdl,
         DoneEventContract.OperationDowngrade,
+        DoneEventContract.OperationVisualFlash,
     };
 
     [Theory]

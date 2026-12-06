@@ -6,7 +6,7 @@
  * of locking the UI indefinitely.
  */
 
-export type DoneCategory = "edl" | "ouga" | "module" | "payload" | "repair" | "default";
+export type DoneCategory = "edl" | "ouga" | "module" | "payload" | "repair" | "vf" | "default";
 
 export const DONE_TIMEOUT_MS: Record<DoneCategory, number> = {
   edl: 20 * 60_000,
@@ -14,6 +14,7 @@ export const DONE_TIMEOUT_MS: Record<DoneCategory, number> = {
   module: 10 * 60_000,
   payload: 10 * 60_000,
   repair: 10 * 60_000,
+  vf: 20 * 60_000,
   default: 5 * 60_000,
 };
 
@@ -30,6 +31,7 @@ export const OPERATION = {
   basic: "basic",
   payload: "payload",
   module: "module",
+  vf: "vf",
 } as const;
 
 /**
@@ -163,6 +165,8 @@ export class DoneBuffer<T extends DoneIdentity> {
 export interface DoneWatchdog {
   /** Cancel the watchdog after the operation finished normally. */
   clear: () => void;
+  /** Restart the budget after observed progress, so long writes are not killed. */
+  bump: () => void;
 }
 
 // Registry of watchdogs still armed. Pages clear their own watchdog when the
@@ -172,22 +176,30 @@ const activeWatchdogs = new Set<DoneWatchdog>();
 
 function armWatchdog(budgetMs: number, onTimeout: () => void): DoneWatchdog {
   let settled = false;
-  const timer = setTimeout(() => {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const arm = () => {
     if (settled) return;
-    settled = true;
-    activeWatchdogs.delete(watchdog);
-    onTimeout();
-  }, budgetMs);
-
+    if (timer !== undefined) clearTimeout(timer);
+    timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      activeWatchdogs.delete(watchdog);
+      onTimeout();
+    }, budgetMs);
+  };
   const watchdog: DoneWatchdog = {
     clear() {
       if (settled) return;
       settled = true;
-      clearTimeout(timer);
+      if (timer !== undefined) clearTimeout(timer);
       activeWatchdogs.delete(watchdog);
+    },
+    bump() {
+      arm();
     },
   };
   activeWatchdogs.add(watchdog);
+  arm();
   return watchdog;
 }
 

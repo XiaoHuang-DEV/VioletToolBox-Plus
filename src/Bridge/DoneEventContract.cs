@@ -22,6 +22,7 @@ internal static class DoneEventContract
     public const string OperationTransfer = "transfer";
     public const string OperationEdl = "edl";
     public const string OperationDowngrade = "downgrade";
+    public const string OperationVisualFlash = "vf";
 
     /// <summary>All known channel-level operation tags, in registry order.</summary>
     public static readonly IReadOnlyCollection<string> KnownOperations = new[]
@@ -35,6 +36,7 @@ internal static class DoneEventContract
         OperationTransfer,
         OperationEdl,
         OperationDowngrade,
+        OperationVisualFlash,
     };
 
     /// <summary>UTC timestamp formatted as an ISO-8601 round-trip string (ends with Z).</summary>

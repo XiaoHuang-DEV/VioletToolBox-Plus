@@ -71,6 +71,61 @@ export interface McpToolsResult {
  * as the task is queued; completion is reported later through the `twrp.done`
  * event matched by `operationId`.
  */
+
+export type VfMode = "adb" | "fastboot" | "none";
+
+export interface VfDevice {
+  ok: boolean;
+  mode: VfMode;
+  serial: string;
+  product: string;
+  model?: string;
+  slot?: string;
+  unlocked?: string;
+  message?: string;
+}
+
+export interface VfPartition {
+  name: string;
+  lun: number;
+  firstLba: number;
+  lastLba: number;
+  sizeBytes: number;
+  sectorSize: number;
+  size: string;
+  start: string;
+  end: string;
+  writable: boolean;
+  erasable: boolean;
+  blockName: string;
+  file: string;
+}
+
+export interface VfTableResult {
+  ok: boolean;
+  mode: "adb" | "fastboot";
+  serial: string;
+  product: string;
+  partitions: VfPartition[];
+}
+
+export interface VfStartResult {
+  ok: boolean;
+  operationId?: number;
+}
+
+export interface VfDoneEvent {
+  ok: boolean;
+  operation?: string;
+  subOperation?: string;
+  operationId?: number;
+  epoch?: string;
+  error?: string;
+  outputDir?: string;
+  files?: string[];
+  xmlFiles?: string[];
+}
+
 export interface TwrpStartResult {
   ok: boolean;
   operationId?: number;
@@ -184,6 +239,31 @@ export const api = {
     ),
 
   // ── Visual flash / EDL ──
+  vfDetect: () => invoke<VfDevice>("vf.detect"),
+  vfReadTable: (mode: VfMode) => invoke<VfTableResult>("vf.readTable", { mode }),
+  vfReadPartitions: (args: {
+    destDir: string;
+    extension: "img" | "bin";
+    exportXml: boolean;
+    serial?: string;
+    partitions: VfPartition[];
+  }) => invoke<VfStartResult>("vf.readPartitions", args),
+  vfBackupGpt: (args: { destDir: string; exportXml: boolean; serial?: string }) =>
+    invoke<VfStartResult>("vf.backupGpt", args),
+  vfWriteSelected: (args: {
+    mode: "adb" | "fastboot";
+    partitions: VfPartition[];
+    reboot: boolean;
+    confirm: string;
+    serial?: string;
+  }) => invoke<VfStartResult>("vf.writeSelected", args),
+  vfEraseSelected: (args: {
+    mode: "adb" | "fastboot";
+    partitions: VfPartition[];
+    confirm: string;
+    serial?: string;
+  }) => invoke<VfStartResult>("vf.eraseSelected", args),
+  vfStop: () => invoke<{ ok: boolean; cancelled: boolean }>("vf.stop"),
   vfLoadRomFolder: (dir: string) =>
     invoke<{
       romPath: string;
@@ -216,6 +296,7 @@ export const api = {
     imagesPath?: string;
     xmls?: { name: string; path: string }[];
     options: { protectLun5: boolean; skipPatch?: boolean; autoReboot: boolean };
+    expectedProduct?: string;
     storage?: "ufs" | "emmc";
     confirm: string;
   }) => invoke("edl.flashSelected", args),
@@ -226,8 +307,10 @@ export const api = {
     storage?: "ufs" | "emmc";
   }) => invoke("edl.erasePartitions", args),
   edlFlashRom: (args: {
+    port?: string;
     devprg: string;
     digest: string;
+    sig?: string;
     requireDigest?: boolean;
     verify?: boolean;
     storage?: string;

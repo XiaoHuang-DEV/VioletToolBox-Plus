@@ -79,9 +79,8 @@ namespace WpfApp1
                 throw new InvalidOperationException("解密失败（旧解密器返回空目录）");
 
             LogEvent("edl", "success", $"解密完成: {extractPath}");
-            await MergeEdlSuperImagesBridge(extractPath);
-
             var imagesPath = FindEdlImagesFolderBridge(extractPath) ?? extractPath;
+            await MergeEdlSuperImagesBridge(extractPath, imagesPath);
 
             var xmlFiles = new List<object>();
             foreach (var xml in Directory.EnumerateFiles(imagesPath, "*.xml", SearchOption.AllDirectories))
@@ -102,17 +101,29 @@ namespace WpfApp1
             };
         }
 
-        /// <summary>Merges segmented super images by renaming super.N.* segments and combining them with simg2img.</summary>
-        private async Task MergeEdlSuperImagesBridge(string extractPath)
+        /// <summary>
+        /// Merges segmented super images. A failed merge is fatal: the old super.img is
+        /// removed first and a partial output is deleted, so a stale or truncated image
+        /// can never be flashed as if the merge had succeeded.
+        /// </summary>
+        private async Task MergeEdlSuperImagesBridge(string extractPath, string? imagesPath = null)
         {
             try
             {
-                var superFiles = Directory.GetFiles(extractPath, "super.*.img")
-                    .Where(f => Regex.IsMatch(Path.GetFileName(f), @"^super\.\d+\.[a-fA-F0-9]+\.img$"))
+                var searchRoots = new[] { extractPath, imagesPath }
+                    .Where(p => !string.IsNullOrWhiteSpace(p) && Directory.Exists(p))
+                    .Select(p => Path.GetFullPath(p!))
+                    .Distinct(StringComparer.OrdinalIgnoreCase)
+                    .ToList();
+                var superFiles = searchRoots
+                    .SelectMany(root => Directory.GetFiles(root, "super*.img")
+                        .Where(f => Regex.IsMatch(Path.GetFileName(f), @"^super\.?\d+(?:\.[a-fA-F0-9]+)?\.img$")))
+                    .Distinct(StringComparer.OrdinalIgnoreCase)
                     .OrderBy(f =>
                     {
-                        var m = Regex.Match(Path.GetFileName(f), @"^super\.(\d+)\.");
-                        return m.Success ? int.Parse(m.Groups[1].Value) : int.MaxValue;
+                        var m = Regex.Match(Path.GetFileName(f), @"^super\.?(\d+)");
+                        if (!m.Success) return int.MaxValue;
+                        return int.TryParse(m.Groups[1].Value, out var index) ? index : int.MaxValue;
                     })
                     .ToList();
 
@@ -122,13 +133,39 @@ namespace WpfApp1
                     return;
                 }
 
+                // Missing or duplicated segment numbers would be concatenated into a
+                // plausible-looking but corrupt super image. Fail before touching output.
+                var segmentIndexes = superFiles
+                    .Select(f => Regex.Match(Path.GetFileName(f), @"^super\.?(\d+)"))
+                    .Where(m => m.Success)
+                    .Select(m => int.Parse(m.Groups[1].Value))
+                    .OrderBy(i => i)
+                    .ToList();
+                if (segmentIndexes.Count != superFiles.Count ||
+                    segmentIndexes[0] != 0 ||
+                    segmentIndexes.Distinct().Count() != segmentIndexes.Count ||
+                    segmentIndexes[segmentIndexes.Count - 1] != segmentIndexes.Count - 1)
+                {
+                    throw new InvalidOperationException(
+                        "super 分段编号不连续或有重复，已拒绝合并：" + string.Join(", ", segmentIndexes));
+                }
+
+                var toolsDir = FindToolsDir();
+                if (toolsDir == null)
+                    throw new InvalidOperationException("未找到 Tools 目录，无法合并 super 分段镜像。");
+                var simg2imgPath = Path.Combine(toolsDir, "simg2img.exe");
+                if (!File.Exists(simg2imgPath))
+                    throw new InvalidOperationException("simg2img.exe 不存在，无法合并 super 分段镜像。");
+
+                var workDir = imagesPath ?? extractPath;
                 LogEvent("edl", "info", $"找到 {superFiles.Count} 个 super 分段镜像");
                 var renamedFiles = new List<string>();
                 for (int i = 0; i < superFiles.Count; i++)
                 {
-                    var newName = Path.Combine(extractPath, $"super{i}.img");
-                    if (File.Exists(newName) && newName != superFiles[i]) File.Delete(newName);
-                    if (superFiles[i] != newName)
+                    var newName = Path.Combine(workDir, $"super{i}.img");
+                    if (File.Exists(newName) && !string.Equals(newName, superFiles[i], StringComparison.OrdinalIgnoreCase))
+                        File.Delete(newName);
+                    if (!string.Equals(superFiles[i], newName, StringComparison.OrdinalIgnoreCase))
                     {
                         File.Move(superFiles[i], newName);
                         LogEvent("edl", "info", $"重命名 {Path.GetFileName(superFiles[i])} -> super{i}.img");
@@ -136,25 +173,29 @@ namespace WpfApp1
                     renamedFiles.Add(newName);
                 }
 
-                var toolsDir = FindToolsDir();
-                if (toolsDir == null) { LogEvent("edl", "warn", "未找到 Tools 目录，跳过 super 合并"); return; }
-                var simg2imgPath = Path.Combine(toolsDir, "simg2img.exe");
-                if (!File.Exists(simg2imgPath)) { LogEvent("edl", "warn", "simg2img.exe 不存在，跳过 super 合并"); return; }
-
-                var superOutputPath = Path.Combine(extractPath, "super.img");
-                if (File.Exists(superOutputPath)) { LogEvent("edl", "info", "super.img 已存在，跳过合并"); return; }
+                var superOutputPath = Path.Combine(workDir, "super.img");
+                // A pre-existing super.img must never survive a failed re-merge.
+                if (File.Exists(superOutputPath))
+                {
+                    File.Delete(superOutputPath);
+                    LogEvent("edl", "info", "已删除旧的 super.img，准备重新合并");
+                }
 
                 var args = string.Join(" ", renamedFiles.Select(f => $"\"{f}\"")) + $" \"{superOutputPath}\"";
                 LogEvent("edl", "info", "使用 simg2img 合并 super 镜像...");
-                var (code, out_, err) = await RunProcessAsync(simg2imgPath, args, extractPath);
-                if (code != 0 || !File.Exists(superOutputPath))
-                    LogEvent("edl", "warn", $"super 合并未完成（exit={code}）{TruncateBridge(err, 200)}");
-                else
-                    LogEvent("edl", "success", "super.img 合并完成");
+                var (code, out_, err) = await RunProcessAsync(simg2imgPath, args, workDir);
+                if (code != 0 || !File.Exists(superOutputPath) || new FileInfo(superOutputPath).Length == 0)
+                {
+                    try { if (File.Exists(superOutputPath)) File.Delete(superOutputPath); } catch { }
+                    throw new InvalidOperationException(
+                        $"super 合并失败（exit={code}）{TruncateBridge(err, 200)}");
+                }
+                LogEvent("edl", "success", "super.img 合并完成");
             }
             catch (Exception ex)
             {
-                LogEvent("edl", "warn", "super 合并异常: " + ex.Message);
+                LogEvent("edl", "error", "super 合并失败: " + ex.Message);
+                throw;
             }
         }
 
@@ -409,9 +450,10 @@ namespace WpfApp1
         private object RepairStop()
         {
             try { _repairCts?.Cancel(); } catch { }
+            // Only the repair link's fastboot children are stopped here. A global
+            // KillAll would also terminate EDL, payload, or transfer processes owned by
+            // another operation that is still running.
             FastbootService.KillAllProcesses();
-            KillTrackedProcesses();
-            ProcessRunner.KillAll();
             return new { ok = true };
         }
 
@@ -1643,7 +1685,7 @@ namespace WpfApp1
         private object UpgradeCheckImpl()
         {
             // Legacy code has no online update endpoint: report local version info honestly
-            return new { hasUpdate = false, version = "3.2.320", error = "在线检查通道未配置" };
+            return new { hasUpdate = false, version = "3.2.321", error = "在线检查通道未配置" };
         }
 
         // ════════════════════════ 8. contacts.exportVcf ════════════════════════

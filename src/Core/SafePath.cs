@@ -2,6 +2,7 @@ using System;
 using System.Buffers;
 using System.IO;
 using System.Linq;
+using System.Runtime.InteropServices;
 
 namespace VioletToolBox.Core;
 
@@ -27,6 +28,56 @@ internal static class SafePath
         "Startup",
         "Programs",
     };
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern int GetLongPathNameW(string shortPath, char[] longPath, int bufferLength);
+
+    // Resolves any 8.3 short-name aliases to their long form before blacklist prefix
+    // matching. A not-yet-created output path has no on-disk alias, so the walk falls
+    // back to expanding the longest existing ancestor and keeps the missing tail as
+    // supplied. Returns an empty string when no existing ancestor can be expanded.
+    private static string TryExpandLongPath(string path)
+    {
+        var expanded = ExpandSingle(path);
+        if (!string.IsNullOrEmpty(expanded))
+        {
+            return expanded;
+        }
+
+        var parent = Path.GetDirectoryName(path);
+        while (!string.IsNullOrEmpty(parent))
+        {
+            var parentExpanded = ExpandSingle(parent);
+            if (!string.IsNullOrEmpty(parentExpanded))
+            {
+                return Path.Combine(parentExpanded, Path.GetFileName(path));
+            }
+            parent = Path.GetDirectoryName(parent);
+        }
+
+        return string.Empty;
+    }
+
+    private static string ExpandSingle(string path)
+    {
+        const int initialCapacity = 260;
+        var buffer = new char[initialCapacity];
+        int required = GetLongPathNameW(path, buffer, buffer.Length);
+        if (required <= 0)
+        {
+            return string.Empty;
+        }
+        if (required > buffer.Length)
+        {
+            buffer = new char[required];
+            required = GetLongPathNameW(path, buffer, buffer.Length);
+            if (required <= 0)
+            {
+                return string.Empty;
+            }
+        }
+        return new string(buffer, 0, required);
+    }
 
     /// <summary>
     /// Validate a user-supplied output directory. The caller may choose any writable
@@ -131,7 +182,16 @@ internal static class SafePath
 
     private static bool IsSensitivePath(string fullPath)
     {
-        var normalized = Path.TrimEndingDirectorySeparator(fullPath);
+        // Resolve 8.3 short-name aliases to their long form before prefix matching;
+        // otherwise a short-name alias could spoof a sensitive directory.
+        var expanded = TryExpandLongPath(fullPath);
+        if (string.IsNullOrWhiteSpace(expanded))
+        {
+            // Fail closed: an unexpandable path cannot be proven outside the sensitive roots.
+            return true;
+        }
+
+        var normalized = Path.TrimEndingDirectorySeparator(expanded);
         var baseDir = Path.TrimEndingDirectorySeparator(Path.GetFullPath(AppContext.BaseDirectory));
         if (IsSameOrUnder(normalized, baseDir)) return true;
 

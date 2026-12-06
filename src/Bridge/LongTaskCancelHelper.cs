@@ -39,6 +39,9 @@ internal static class LongTaskCancelHelper
         return Outcome.SignalSent;
     }
 
+    private static readonly object _activeTasksGate = new();
+    private static readonly HashSet<Task> _activeDetachedTasks = new();
+
     /// <summary>
     /// Schedules a detached long-task body on the thread pool without handing the
     /// slot token to the scheduler. Passing an already-cancelled token to
@@ -48,7 +51,59 @@ internal static class LongTaskCancelHelper
     /// cancellation checks; the scheduler token stays <see cref="CancellationToken.None"/>.
     /// </summary>
     internal static Task RunDetachedBodyAsync(Func<CancellationToken, Task> body, CancellationToken cancellationToken)
-        => Task.Run(() => body(cancellationToken), CancellationToken.None);
+    {
+        Task detached = Task.Run(() => body(cancellationToken), CancellationToken.None);
+        lock (_activeTasksGate)
+        {
+            _activeDetachedTasks.Add(detached);
+        }
+        _ = detached.ContinueWith(static completed =>
+        {
+            lock (_activeTasksGate)
+            {
+                _activeDetachedTasks.Remove(completed);
+            }
+        }, CancellationToken.None, TaskContinuationOptions.None, TaskScheduler.Default);
+        return detached;
+    }
+
+    /// <summary>
+    /// Snapshot of currently registered detached bodies, used only by tests to
+    /// observe registration/cleanup behavior without a real device.
+    /// </summary>
+    internal static int ActiveDetachedTaskCount
+    {
+        get { lock (_activeTasksGate) return _activeDetachedTasks.Count; }
+    }
+
+    /// <summary>
+    /// Waits for registered detached bodies to finish, up to <paramref name="timeout"/>.
+    /// Tasks still running after the timeout are left alone; a faulted body must
+    /// not block shutdown, so this method never propagates body exceptions.
+    /// </summary>
+    internal static async Task WaitForActiveDetachedTasksAsync(TimeSpan timeout)
+    {
+        Task[] snapshot;
+        lock (_activeTasksGate)
+        {
+            snapshot = _activeDetachedTasks.ToArray();
+        }
+
+        if (snapshot.Length == 0)
+        {
+            return;
+        }
+
+        try
+        {
+            await Task.WhenAll(snapshot).WaitAsync(timeout).ConfigureAwait(false);
+        }
+        catch (Exception)
+        {
+            // Leftover or faulted detached bodies are cleaned up by the tracked
+            // process/CTS shutdown path; do not hold up close.
+        }
+    }
 }
 
 /// <summary>

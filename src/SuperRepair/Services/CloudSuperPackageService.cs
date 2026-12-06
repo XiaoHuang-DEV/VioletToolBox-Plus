@@ -358,9 +358,10 @@ public sealed class CloudSuperPackageService
             return;
         }
 
-        var consumed = new List<string> { FileNameOf(versionInfoEntry) };
-        consumed.AddRange(definitions.Select(FileNameOf));
-        consumed.AddRange(metadataEntries.Select(FileNameOf));
+        var consumedEntries = new List<ZipStoredEntryLocator.ZipEntryInfo> { versionInfoEntry };
+        consumedEntries.AddRange(definitions);
+        consumedEntries.AddRange(metadataEntries);
+        var consumed = consumedEntries.Select(FileNameOf).ToList();
 
         var parsedEntries = new List<ManifestEntry>();
         string firstManifestName = manifests[0].Name;
@@ -391,6 +392,15 @@ public sealed class CloudSuperPackageService
         {
             progress?.Invoke($"⚠ 清单 {firstManifestName} 未覆盖本次消费的条目：{string.Join("、", report.MissingFiles)}");
         }
+
+        var verified = new List<CloudEntryCandidate>(consumedEntries.Count);
+        foreach (ZipStoredEntryLocator.ZipEntryInfo entry in consumedEntries)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            string sha256 = await ComputeEntrySha256Async(source, entry, cancellationToken).ConfigureAwait(false);
+            verified.Add(new CloudEntryCandidate(entry.Name, 0, entry.UncompressedSize, sha256));
+        }
+        CloudEntryIntegrity.VerifyManifestHashes(parsedEntries, verified);
     }
 
     private static async Task<IReadOnlyList<ManifestEntry>> ReadManifestEntriesAsync(

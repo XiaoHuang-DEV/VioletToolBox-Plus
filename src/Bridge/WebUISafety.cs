@@ -83,6 +83,10 @@ namespace WpfApp1
             "--product", "--socket", "--sync-timeout", "--commandline"
         };
 
+        /// <summary>True when a partition is in the shared critical list (warning gate for whole packages).</summary>
+        internal static bool IsCriticalPartition(string partition) =>
+            CriticalPartitionsBlock.Contains(PartitionBaseName(partition));
+
         /// <summary>Partition write gate: critical partitions rejected; writable partitions go through the caller's unified FLASH-BOOT confirmation.</summary>
         internal static void GuardPartitionWrite(string partition)
         {
@@ -840,6 +844,13 @@ namespace WpfApp1
             var hasPackage = packageIds.Count > 0;
             var hasExpected = expectedCode.Length > 0;
 
+            if (hasExpected)
+            {
+                var declared = expectedProduct?.Trim() ?? "";
+                if (!ExpectedProductPattern.IsMatch(declared))
+                    throw new InvalidOperationException($"expectedProduct 机型代号非法: {declared}");
+            }
+
             // Tier A: both anchors report a project code; compare them strongly.
             if (hasDevice && hasPackage && !packageIds.Any(id => ProjectCodeMatches(id, deviceCode)))
                 throw new InvalidOperationException(
@@ -883,8 +894,14 @@ namespace WpfApp1
         {
             if (string.Equals(packageCode, deviceCode, StringComparison.Ordinal)) return true;
             // Device codes may carry a vendor letter prefix in front of the numeric project;
-            // when the package code is purely numeric, match the trailing digit run.
-            if (packageCode.All(char.IsAsciiDigit) && deviceCode.EndsWith(packageCode, StringComparison.Ordinal)) return true;
+            // when the package code is purely numeric, match only a suffix that starts at a
+            // non-digit boundary, so project 10 cannot match device 110.
+            if (packageCode.All(char.IsAsciiDigit) && deviceCode.EndsWith(packageCode, StringComparison.Ordinal))
+            {
+                var prefixIndex = deviceCode.Length - packageCode.Length;
+                if (prefixIndex == 0 || !char.IsAsciiDigit(deviceCode[prefixIndex - 1]))
+                    return true;
+            }
             return false;
         }
 

@@ -2,7 +2,7 @@
 ; Build with installer\build-installer.ps1, which runs dotnet publish first.
 
 #define AppName "紫罗兰工具箱"
-#define AppVersion "3.2.320"
+#define AppVersion "3.2.321"
 #define AppExe "VioletToolBox.exe"
 
 [Setup]
@@ -32,8 +32,8 @@ SetupLogging=yes
 CloseApplications=yes
 RestartApplications=no
 AppMutex=VioletToolBox.SingleInstance
-VersionInfoVersion=3.2.320.0
-VersionInfoProductVersion=3.2.320
+VersionInfoVersion=3.2.321.0
+VersionInfoProductVersion=3.2.321
 VersionInfoDescription={#AppName} 安装程序
 VersionInfoCompany={#AppName}
 
@@ -44,7 +44,7 @@ Name: "chs"; MessagesFile: "ChineseSimplified.isl"
 Name: "desktopicon"; Description: "创建桌面快捷方式"; GroupDescription: "附加任务:"
 
 [Files]
-Source: "..\dist\publish\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs; Excludes: "*.pdb"
+Source: "..\dist\publish\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs; Excludes: "*.pdb,*.xml,*.cs,*.csproj,*.sln,*.map,*.lib,*.exp,*.ilk,*.md,runtimes\win-x86\*,runtimes\win-arm64\*,runtimes\win-arm\*"
 Source: "..\LICENSE"; DestDir: "{app}"; DestName: "LICENSE.txt"; Flags: ignoreversion
 Source: "..\THIRD_PARTY_NOTICES.md"; DestDir: "{app}"; Flags: ignoreversion
 

@@ -110,7 +110,10 @@ namespace WpfApp1
                     commandCts = CancellationTokenSource.CreateLinkedTokenSource(slotToken);
                     commandCts.CancelAfter(OperationCtsSlot.StandaloneCommandTimeout);
                 }
-                _basicCommandCts = commandCts;
+                lock (_longTaskCtsGate)
+                {
+                    _basicCommandCts = commandCts;
+                }
                 var serial = await RequireSingleAdbSerialAsync();
                 LogEvent("basic", "info", $"adb({serial}): {command}");
                 string adbArgs;
@@ -128,7 +131,10 @@ namespace WpfApp1
             }
             finally
             {
-                if (ReferenceEquals(_basicCommandCts, commandCts)) _basicCommandCts = null;
+                lock (_longTaskCtsGate)
+                {
+                    if (ReferenceEquals(_basicCommandCts, commandCts)) _basicCommandCts = null;
+                }
                 commandCts?.Dispose();
                 if (gateAcquired) DeviceOperationGate.Release();
             }
@@ -182,7 +188,11 @@ namespace WpfApp1
         // ═══════════ 4. basic.stop: cancel the current basic long-running task ═══════════
         private object BasicStop()
         {
-            var commandCts = _basicCommandCts;
+            CancellationTokenSource? commandCts;
+            lock (_longTaskCtsGate)
+            {
+                commandCts = _basicCommandCts;
+            }
             if (!_basicCts.HasActive && commandCts == null)
                 return new { ok = false, error = "没有正在执行的基础任务" };
             _basicCts.CancelActive();

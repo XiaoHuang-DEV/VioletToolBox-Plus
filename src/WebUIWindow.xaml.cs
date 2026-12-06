@@ -61,12 +61,21 @@ namespace WpfApp1
 
             foreach (var cts in new[]
                      {
-                         _edlCts, _basicCts.Current, _payloadCts, _moduleCts.Current,
+                         _edlCts, _basicCts.Current, _vfCts.Current, _payloadCts, _moduleCts.Current,
                          _ougaCts, _transferCts, _repairCts, _downgradeCts
                      })
             {
                 try { cts?.Cancel(); } catch { }
             }
+
+            // Best-effort: give detached bodies a short window to wrap up; shutdown
+            // must not wait on them past the timeout.
+            try
+            {
+                LongTaskCancelHelper.WaitForActiveDetachedTasksAsync(TimeSpan.FromSeconds(3))
+                    .GetAwaiter().GetResult();
+            }
+            catch { }
 
             KillTrackedProcesses();
             ProcessRunner.KillAll();
@@ -608,7 +617,14 @@ namespace WpfApp1
                     "ouga.flashStart" => OugaFlashStartImpl(args),
                     "ouga.cancel" => OugaCancel(),
                     // ── Visible flashing ──
-                    "vf.loadRomFolder" => VfLoadRomFolder(args),
+                    "vf.detect" => await VfDetectAsync(),
+                    "vf.readTable" => await VfReadTableAsync(args),
+                    "vf.readPartitions" => await VfReadPartitionsAsync(args),
+                    "vf.backupGpt" => await VfBackupGptAsync(args),
+                    "vf.writeSelected" => VfWriteSelected(args),
+                    "vf.eraseSelected" => VfEraseSelected(args),
+                    "vf.stop" => VfStop(),
+                    "vf.loadRomFolder" => await VfLoadRomFolder(args),
                     "vf.loadRomFile" => await VfLoadRomFileImpl(args),
                     "edl.readTable" => await EdlReadTableAsync(args),
                     "edl.backupPartitions" => await EdlBackupPartitions(args),
@@ -1051,36 +1067,43 @@ namespace WpfApp1
             return await RunProcessCoreAsync(psi, timeoutSeconds, cancellationToken);
         }
 
+        // Watchdog backstop for callers that pass timeoutSeconds: 0. The dd
+        // write/erase paths suppress cancellation, so this timer is their only
+        // safeguard against a hung child; one hour is kept generous to avoid
+        // killing a normal large-partition flash mid-write.
+        private const int DefaultUnboundedTimeoutSeconds = 3600;
+
         private static async Task<(int Code, string Out, string Err)> RunProcessCoreAsync(
             ProcessStartInfo psi, int timeoutSeconds, CancellationToken cancellationToken = default)
         {
             using var p = Process.Start(psi);
             if (p is null) return (-1, "", "进程启动失败");
 
+            var effectiveTimeoutSeconds = timeoutSeconds <= 0
+                ? DefaultUnboundedTimeoutSeconds
+                : timeoutSeconds;
+
             RunningProcesses[p.Id] = p;
             try
             {
-                var outTask = VioletToolBox.Core.BoundedProcessOutput.ReadAsync(p.StandardOutput);
-                var errTask = VioletToolBox.Core.BoundedProcessOutput.ReadAsync(p.StandardError);
+                var outTask = VioletToolBox.Core.BoundedProcessOutput.ReadAsync(p.StandardOutput, cancellationToken: cancellationToken);
+                var errTask = VioletToolBox.Core.BoundedProcessOutput.ReadAsync(p.StandardError, cancellationToken: cancellationToken);
                 var waitTask = p.WaitForExitAsync(cancellationToken);
 
-                if (timeoutSeconds > 0)
+                using var delayCts = new CancellationTokenSource();
+                var delayTask = Task.Delay(TimeSpan.FromSeconds(effectiveTimeoutSeconds), delayCts.Token);
+                var completed = await Task.WhenAny(waitTask, delayTask);
+                if (completed == delayTask)
                 {
-                    using var delayCts = new CancellationTokenSource();
-                    var delayTask = Task.Delay(TimeSpan.FromSeconds(timeoutSeconds), delayCts.Token);
-                    var completed = await Task.WhenAny(waitTask, delayTask);
-                    if (completed == delayTask)
-                    {
-                        try { p.Kill(entireProcessTree: true); } catch { }
-                        var exited = p.WaitForExit(3000);
-                        var (stdout, stderr) = await ReadProcessOutputBoundedAsync(outTask, errTask);
-                        var exitNote = exited
-                            ? $"进程超时({timeoutSeconds}s)已终止"
-                            : $"进程超时({timeoutSeconds}s)，终止后 3 秒内仍未退出，已放弃等待输出流";
-                        return (-1, stdout, stderr + $"\n[VioletToolBox] {exitNote}: {Path.GetFileName(psi.FileName)}");
-                    }
-                    delayCts.Cancel();
+                    try { p.Kill(entireProcessTree: true); } catch { }
+                    var exited = p.WaitForExit(3000);
+                    var (stdout, stderr) = await ReadProcessOutputBoundedAsync(outTask, errTask);
+                    var exitNote = exited
+                        ? $"进程超时({effectiveTimeoutSeconds}s)已终止"
+                        : $"进程超时({effectiveTimeoutSeconds}s)，终止后 3 秒内仍未退出，已放弃等待输出流";
+                    return (-1, stdout, stderr + $"\n[VioletToolBox] {exitNote}: {Path.GetFileName(psi.FileName)}");
                 }
+                delayCts.Cancel();
 
                 try
                 {
@@ -1169,29 +1192,46 @@ namespace WpfApp1
             var port = args.GetProperty("port").GetString() ?? "";
             var devprg = args.GetProperty("devprg").GetString() ?? "";
             var digest = args.TryGetProperty("digest", out var dg) ? dg.GetString() : null;
+            var sig = args.TryGetProperty("sig", out var sg) ? sg.GetString() : null;
             var requireDigest = args.TryGetProperty("requireDigest", out var rd) ? rd.GetBoolean() : true;
             var verify = args.TryGetProperty("verify", out var vf) ? vf.GetBoolean() : true;
             if (string.IsNullOrEmpty(port)) throw new InvalidOperationException("缺少 9008 端口");
-            port = NormalizeEdlPort(port);
+            port = await ResolveEdlPortAsync(port);
             devprg = BridgePathPolicy.EnsureRegularFile(devprg, "devprg");
             if (requireDigest)
+            {
                 digest = BridgePathPolicy.EnsureRegularFile(digest, "digest");
+                sig = BridgePathPolicy.EnsureRegularFile(sig, "sig");
+            }
 
-            var svc = new EdlService(
-                line => PushEventSafe("log", new { channel = "edl", level = "info", message = line }),
-                percent => PushEventSafe("progress", new { percent }));
             var storage = (args.TryGetProperty("storage", out var st) && st.ValueKind == JsonValueKind.String
                 ? st.GetString() ?? "ufs"
                 : "ufs").ToLowerInvariant();
             if (storage is not ("ufs" or "emmc"))
                 throw new InvalidOperationException("storage 仅支持 ufs 或 emmc");
+
+            var cts = new CancellationTokenSource();
+            lock (_longTaskCtsGate)
+            {
+                _firehoseCts?.Cancel();
+                _firehoseCts = cts;
+            }
+            var ct = cts.Token;
+            var gateAcquired = false;
+
+            var svc = new EdlService(
+                line => PushEventSafe("log", new { channel = "edl", level = "info", message = line }),
+                percent => PushEventSafe("progress", new { percent }));
             svc.StorageType = storage;
 
-            await DeviceOperationGate.WaitAsync();
             try
             {
+                await DeviceOperationGate.WaitAsync(ct);
+                gateAcquired = true;
+                using var ownerScope = ProcessRunner.WithOwner("edl");
+                ct.ThrowIfCancellationRequested();
                 PushEvent("log", new { channel = "edl", level = "info", message = $"发送编程器 {Path.GetFileName(devprg)} 到 {port} ..." });
-                var ok = await svc.SendProgrammerAsync(port, devprg);
+                var ok = await svc.SendProgrammerAsync(port, devprg, ct);
                 if (!ok)
                 {
                     PushEvent("log", new { channel = "edl", level = "error", message = "QSaharaServer 发送编程器失败" });
@@ -1202,7 +1242,7 @@ namespace WpfApp1
                 if (!string.IsNullOrEmpty(digest) && File.Exists(digest))
                 {
                     PushEvent("log", new { channel = "edl", level = "info", message = "发送摘要 ..." });
-                    if (!await svc.SendDigestsAsync(port, digest))
+                    if (!await svc.SendDigestsAsync(port, digest, ct))
                     {
                         PushEvent("log", new { channel = "edl", level = "error", message = "发送摘要失败" });
                         throw new InvalidOperationException("发送摘要失败");
@@ -1212,14 +1252,27 @@ namespace WpfApp1
                 if (verify)
                 {
                     PushEvent("log", new { channel = "edl", level = "info", message = "校验连接 ..." });
-                    if (!await svc.SendVerifyAsync(port))
+                    if (!await svc.SendVerifyAsync(port, ct))
                     {
                         PushEvent("log", new { channel = "edl", level = "error", message = "Firehose 连接校验失败" });
                         throw new InvalidOperationException("Firehose 连接校验失败");
                     }
+                }
 
+                if (!string.IsNullOrEmpty(sig) && File.Exists(sig))
+                {
+                    PushEvent("log", new { channel = "edl", level = "info", message = "发送签名表 ..." });
+                    if (!await svc.SendSignatureAsync(port, sig, ct))
+                    {
+                        PushEvent("log", new { channel = "edl", level = "error", message = "发送签名表失败" });
+                        throw new InvalidOperationException("发送签名表失败");
+                    }
+                }
+
+                if (verify)
+                {
                     PushEvent("log", new { channel = "edl", level = "info", message = "初始化 SHA256 ..." });
-                    if (!await svc.SendSha256InitAsync(port))
+                    if (!await svc.SendSha256InitAsync(port, ct))
                     {
                         PushEvent("log", new { channel = "edl", level = "error", message = "Firehose SHA256 初始化失败" });
                         throw new InvalidOperationException("Firehose SHA256 初始化失败");
@@ -1227,18 +1280,29 @@ namespace WpfApp1
                 }
 
                 PushEvent("log", new { channel = "edl", level = "info", message = $"配置存储 ({storage}) ..." });
-                if (!await svc.ConfigureAsync(port))
+                if (!await svc.ConfigureAsync(port, ct))
                 {
                     PushEvent("log", new { channel = "edl", level = "error", message = "Firehose 存储配置失败" });
                     throw new InvalidOperationException("Firehose 存储配置失败");
                 }
 
+                _edlSession.Mark(port);
                 PushEvent("log", new { channel = "edl", level = "success", message = "Firehose 会话建立完成" });
                 return new { ok = true };
             }
+            catch
+            {
+                _edlSession.Clear();
+                throw;
+            }
             finally
             {
-                DeviceOperationGate.Release();
+                if (gateAcquired) DeviceOperationGate.Release();
+                lock (_longTaskCtsGate)
+                {
+                    if (ReferenceEquals(_firehoseCts, cts)) _firehoseCts = null;
+                }
+                try { cts.Dispose(); } catch { }
             }
         }
 

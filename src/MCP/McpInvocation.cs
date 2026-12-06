@@ -40,7 +40,17 @@ internal static class McpInvocation
             };
         }
 
-        var filtered = McpArgumentFilter.Filter(arguments, schemaJson);
+        FilteredArguments filtered;
+        try
+        {
+            filtered = McpArgumentFilter.Filter(arguments, schemaJson);
+        }
+        catch (Exception ex)
+        {
+            Console.Error.WriteLine($"[mcp] tool '{toolName}': argument validation rejected: {ex.Message}");
+            return new { ok = false, error = $"参数校验失败：{ex.Message}" };
+        }
+
         if (filtered.DroppedKeys.Count > 0)
         {
             // Diagnostics go to stderr so stdout keeps carrying the JSON-RPC stream.

@@ -108,6 +108,9 @@ namespace WpfApp1
             return new { ok = true, operationId };
         }
 
+        internal static bool HasPackageGpt(List<string> xmlPaths) =>
+            CollectGptPrograms(xmlPaths).Count > 0;
+
         private static List<GptTableValidator.GptProgramDescriptor> CollectGptPrograms(List<string> xmlPaths)
         {
             var programs = new List<GptTableValidator.GptProgramDescriptor>();
@@ -128,10 +131,27 @@ namespace WpfApp1
                                 Regex.IsMatch(fileName, @"gpt_(main|backup)|^gptmain", RegexOptions.IgnoreCase);
                     if (!isGpt) continue;
 
-                    if (!int.TryParse((string?)program.Attribute("physical_partition_number"), out var lun)) lun = 0;
-                    if (!ulong.TryParse((string?)program.Attribute("start_sector"), out var startSector)) startSector = 0;
-                    if (!ulong.TryParse((string?)program.Attribute("num_partition_sectors"), out var numSectors)) numSectors = 0;
+                    var ppnText = (string?)program.Attribute("physical_partition_number");
+                    var startText = (string?)program.Attribute("start_sector");
+                    var countText = (string?)program.Attribute("num_partition_sectors");
+                    if (string.IsNullOrWhiteSpace(ppnText) || !int.TryParse(ppnText, out var lun))
+                    {
+                        if (!string.IsNullOrWhiteSpace(ppnText))
+                            throw new InvalidOperationException(
+                                $"GPT 条目 {label} 的 physical_partition_number 非法：{ppnText}");
+                        lun = 0;
+                    }
+                    if (string.IsNullOrWhiteSpace(startText) || !ulong.TryParse(startText, out var startSector))
+                    {
+                        if (!string.IsNullOrWhiteSpace(startText))
+                            throw new InvalidOperationException($"GPT 条目 {label} 的 start_sector 非法：{startText}");
+                        startSector = 0;
+                    }
+                    if (string.IsNullOrWhiteSpace(countText) || !ulong.TryParse(countText, out var numSectors) || numSectors == 0)
+                        throw new InvalidOperationException(
+                            $"GPT 条目 {label} 缺少有效的 num_partition_sectors：{countText}");
                     var isPrimary = label.Equals("PrimaryGPT", StringComparison.OrdinalIgnoreCase) ||
+                                    label.StartsWith("gpt_main", StringComparison.OrdinalIgnoreCase) ||
                                     fileName.StartsWith("gpt_main", StringComparison.OrdinalIgnoreCase) ||
                                     fileName.StartsWith("gptmain", StringComparison.OrdinalIgnoreCase);
 
@@ -161,7 +181,128 @@ namespace WpfApp1
 
             if (resolved == null)
                 throw new InvalidOperationException($"未找到 LUN{lun} {(primary ? "主" : "备")} GPT 候选镜像。");
+
+            // A GPT table is a few megabytes at most. Bound the read before allocating so
+            // a mis-pointed multi-gigabyte image cannot exhaust memory in the validator.
+            const long maxGptImageBytes = 64L * 1024 * 1024;
+            var length = new FileInfo(resolved).Length;
+            if (length <= 0 || length > maxGptImageBytes)
+                throw new InvalidOperationException(
+                    $"GPT 候选镜像大小异常：{Path.GetFileName(resolved)}（{length:N0} bytes，上限 {maxGptImageBytes:N0}）。");
             return await File.ReadAllBytesAsync(resolved);
+        }
+
+        /// <summary>
+        /// Writes the package's primary/backup GPT pair through the same validated GPT-only
+        /// XML path used by the explicit GPT repair page. The candidate pair is checked for
+        /// CRC, internal primary/backup consistency, and rawprogram range agreement; it is not
+        /// compared against the old live table because a full package may intentionally change
+        /// the partition layout. The caller re-reads the live table afterwards and validates
+        /// every normal partition against the new table.
+        /// </summary>
+        private async Task WritePackageGptAsync(
+            EdlService svc,
+            string port,
+            string rwmode,
+            List<string> xmlPaths,
+            IReadOnlyList<PartitionEntry> xmlParts,
+            string imagesPath,
+            int sectorSize,
+            CancellationToken ct)
+        {
+            var candidates = CollectGptPrograms(xmlPaths);
+            if (candidates.Count == 0) return;
+
+            if (!GptTableValidator.ValidateProgramSet(candidates, out var setError))
+                throw new InvalidOperationException(setError);
+
+            if (string.IsNullOrWhiteSpace(imagesPath) || !Directory.Exists(imagesPath))
+                throw new InvalidOperationException("固件包含 GPT 条目，但缺少有效的镜像目录，已拒绝写入 GPT。");
+
+            var candidateTables = new List<(int Lun, GptCandidateTable Table)>();
+            foreach (var group in candidates.GroupBy(c => c.Lun))
+            {
+                ct.ThrowIfCancellationRequested();
+                var lun = group.Key;
+                var programs = group.ToList();
+                var primaryProgram = programs.FirstOrDefault(p => p.IsPrimary);
+                var backupProgram = programs.FirstOrDefault(p => !p.IsPrimary);
+                if (primaryProgram == null || backupProgram == null)
+                    throw new InvalidOperationException($"LUN{lun} 缺少主或备 GPT 候选镜像，已拒绝写入。");
+
+                var primaryBytes = await ReadCandidateImageAsync(imagesPath, primaryProgram, lun, true);
+                var backupBytes = await ReadCandidateImageAsync(imagesPath, backupProgram, lun, false);
+
+                if (!GptTableValidator.TryParseImage(primaryBytes, sectorSize, out var primary, out var primaryError))
+                    throw new InvalidOperationException($"LUN{lun} 主 GPT 校验失败：{primaryError}");
+                if (!GptTableValidator.TryParseImage(backupBytes, sectorSize, out var backup, out var backupError))
+                    throw new InvalidOperationException($"LUN{lun} 备 GPT 校验失败：{backupError}");
+                if (!GptTableValidator.ValidateCandidatePair(lun, primary!, backup!, out var pairError))
+                    throw new InvalidOperationException($"LUN{lun} 候选 GPT 主备不一致：{pairError}");
+                if (!GptTableValidator.ValidateProgramRange(primary!, true, lun, primaryProgram.StartSector, primaryProgram.NumSectors, out var primaryRangeError))
+                    throw new InvalidOperationException($"LUN{lun} 主 GPT 程序范围校验失败：{primaryRangeError}");
+                if (!GptTableValidator.ValidateProgramRange(backup!, false, lun, backupProgram.StartSector, backupProgram.NumSectors, out var backupRangeError))
+                    throw new InvalidOperationException($"LUN{lun} 备 GPT 程序范围校验失败：{backupRangeError}");
+                candidateTables.Add((lun, primary!));
+            }
+
+            // Validate every rawprogram partition against the candidate table before the
+            // first GPT sector is written. Otherwise a package whose GPT and rawprogram
+            // disagree would only fail after the old table was already overwritten.
+            ValidateXmlPartsAgainstCandidateGpt(xmlParts, candidateTables);
+
+            var tempDir = Path.Combine(Path.GetTempPath(), "vtb_flash_gpt_" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(tempDir);
+            try
+            {
+                var written = 0;
+                foreach (var xml in xmlPaths)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    var output = BuildGptOnlyXml(xml, tempDir);
+                    if (output == null) continue;
+                    var ok = await svc.WritePatchXmlAsync(port, output, rwmode, imagesPath, ct);
+                    if (!ok)
+                        throw new InvalidOperationException($"GPT 写入失败：{Path.GetFileName(xml)}");
+                    written++;
+                }
+                if (written == 0)
+                    throw new InvalidOperationException("固件包含 GPT 条目，但没有生成可写入的 GPT XML。");
+                LogEvent("edl", "success", $"GPT 写入完成（{written} 个 XML）。");
+            }
+            finally
+            {
+                try { Directory.Delete(tempDir, true); } catch { }
+            }
+        }
+
+        private static void ValidateXmlPartsAgainstCandidateGpt(
+            IReadOnlyList<PartitionEntry> xmlParts,
+            IReadOnlyList<(int Lun, GptCandidateTable Table)> candidateTables)
+        {
+            var candidateLuns = candidateTables.Select(pair => pair.Lun).ToHashSet();
+            var entries = new Dictionary<string, GptCandidateEntry>(StringComparer.OrdinalIgnoreCase);
+            foreach (var (lun, table) in candidateTables)
+            {
+                foreach (var entry in table.Entries)
+                    entries[$"{lun}:{entry.Label}"] = entry;
+            }
+
+            foreach (var part in xmlParts)
+            {
+                // A package may update only one LUN's table; partitions on other LUNs
+                // remain governed by the existing table and must not be rejected here.
+                if (!candidateLuns.Contains(part.Lun)) continue;
+                if (!entries.TryGetValue($"{part.Lun}:{part.Name}", out var candidate))
+                    throw new InvalidOperationException(
+                        $"rawprogram 分区 {part.Lun}:{part.Name} 不在包内新 GPT 中，已在写入 GPT 前拒绝。");
+                if (part.FirstLBA != candidate.FirstLba)
+                    throw new InvalidOperationException(
+                        $"rawprogram 分区 {part.Name} 起始 LBA {part.FirstLBA} 与新 GPT {candidate.FirstLba} 不一致，已拒绝。");
+                if (part.LastLBA > candidate.LastLba)
+                    throw new InvalidOperationException(
+                        $"rawprogram 分区 {part.Name} 结束 LBA {part.LastLBA} 超出新 GPT 容量 {candidate.LastLba}，已拒绝。");
+            }
         }
 
         private static async Task<Guid?> TryReadDeviceDiskGuidAsync(
@@ -280,7 +421,7 @@ namespace WpfApp1
                     return label.Contains("GPT", StringComparison.OrdinalIgnoreCase) ||
                            Regex.IsMatch(
                                fileName,
-                               @"gpt_(main|backup)",
+                               @"gpt_(main|backup)|^gptmain",
                                RegexOptions.IgnoreCase);
                 })
                 .Select(program => new XElement(program))

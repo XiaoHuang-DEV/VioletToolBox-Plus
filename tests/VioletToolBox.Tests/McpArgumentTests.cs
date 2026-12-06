@@ -75,32 +75,55 @@ public sealed class McpArgumentTests
     }
 
     [Fact]
-    public void NonObjectArgs_PassedThrough()
+    public void NonObjectArgs_Rejected()
     {
-        var result = McpArgumentFilter.Filter(Parse("[1,2,3]"), ClosedSchema);
-
-        Assert.Equal(JsonValueKind.Array, result.Arguments.ValueKind);
-        Assert.Empty(result.DroppedKeys);
+        Assert.Throws<InvalidOperationException>(
+            () => McpArgumentFilter.Filter(Parse("[1,2,3]"), ClosedSchema));
     }
 
     [Fact]
-    public void OpenSchema_AdditionalPropertiesTrue_PassedThrough()
+    public void OpenSchema_AdditionalPropertiesTrue_Rejected()
     {
         const string openSchema =
             @"{""type"":""object"",""properties"":{""cmd"":{""type"":""string""}},""additionalProperties"":true}";
 
-        var result = McpArgumentFilter.Filter(Parse(@"{""cmd"":""adb"",""extra"":""x""}"), openSchema);
-
-        Assert.Equal(2, Properties(result.Arguments).Count);
-        Assert.Empty(result.DroppedKeys);
+        Assert.Throws<InvalidOperationException>(
+            () => McpArgumentFilter.Filter(Parse(@"{""cmd"":""adb"",""extra"":""x""}"), openSchema));
     }
 
     [Fact]
-    public void InvalidSchema_PassedThrough()
+    public void InvalidSchema_Rejected()
     {
-        var result = McpArgumentFilter.Filter(Parse(@"{""cmd"":""adb""}"), "{not-json");
+        Assert.Throws<InvalidOperationException>(
+            () => McpArgumentFilter.Filter(Parse(@"{""cmd"":""adb""}"), "{not-json"));
+    }
 
-        Assert.True(Properties(result.Arguments).ContainsKey("cmd"));
+    [Fact]
+    public void WrongPropertyType_Rejected()
+    {
+        Assert.Throws<InvalidOperationException>(
+            () => McpArgumentFilter.Filter(Parse(@"{""cmd"":123}"), ClosedSchema));
+    }
+
+    [Fact]
+    public void EnumOutOfRange_Rejected()
+    {
+        const string enumSchema =
+            @"{""properties"":{""mode"":{""type"":""string"",""enum"":[""a"",""b""]}}}";
+
+        Assert.Throws<InvalidOperationException>(
+            () => McpArgumentFilter.Filter(Parse(@"{""mode"":""c""}"), enumSchema));
+    }
+
+    [Fact]
+    public void ValidArguments_PassFilter()
+    {
+        var result = McpArgumentFilter.Filter(Parse(@"{""cmd"":""adb"",""mode"":""system""}"), ClosedSchema);
+
+        var kept = Properties(result.Arguments);
+        Assert.Equal(2, kept.Count);
+        Assert.Equal("adb", kept["cmd"].GetString());
+        Assert.Equal("system", kept["mode"].GetString());
         Assert.Empty(result.DroppedKeys);
     }
 

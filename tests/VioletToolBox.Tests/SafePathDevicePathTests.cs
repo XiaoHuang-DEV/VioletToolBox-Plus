@@ -32,6 +32,12 @@ public sealed class SafePathDevicePathTests
     [Fact]
     public void ValidateOutputDirectory_AcceptsExtendedLengthPrefix()
     {
+        if (!OperatingSystem.IsWindows())
+        {
+            // Extended-length Windows paths cannot be validated on a non-Windows host; covered by the Windows run.
+            return;
+        }
+
         // \\?\ keeps the existing extended-length semantics and must not be rejected as a device path.
         var result = SafePath.ValidateUserOutputDirectory(@"\\?\C:\Temp\safe-device-check");
         Assert.Equal(@"C:\Temp\safe-device-check", result, StringComparer.OrdinalIgnoreCase);

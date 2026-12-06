@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Text;
 using OplusEdlTool.Services;
+using Payload_Dumper_C_.Core;
 using Xunit;
 
 namespace VioletToolBox.Tests;
@@ -174,6 +175,7 @@ public sealed class R3P2GptParserFuzzTests
         var data = new byte[entryOffset + entryBytes];
         var header = new byte[92];
         Encoding.ASCII.GetBytes("EFI PART").CopyTo(header, 0);
+        BitConverter.GetBytes((uint)92).CopyTo(header, 12);
         BitConverter.GetBytes(2UL).CopyTo(header, 72);
         BitConverter.GetBytes(entryCount).CopyTo(header, 80);
         BitConverter.GetBytes(entrySize).CopyTo(header, 84);
@@ -186,6 +188,12 @@ public sealed class R3P2GptParserFuzzTests
         var name = Encoding.Unicode.GetBytes(label);
         name.CopyTo(entry, 56);
         entry.CopyTo(data, entryOffset);
+
+        BitConverter.GetBytes(Crc32.Compute(new ReadOnlySpan<byte>(data, entryOffset, entryBytes)))
+            .CopyTo(data, sectorSize + 88);
+        var headerCopy = new ReadOnlySpan<byte>(data, sectorSize, 92).ToArray();
+        BitConverter.GetBytes(0u).CopyTo(headerCopy, 16);
+        BitConverter.GetBytes(Crc32.Compute(headerCopy)).CopyTo(data, sectorSize + 16);
         return data;
     }
 
