@@ -17,24 +17,71 @@ namespace OplusEdlTool.Services
         private static readonly TimeSpan DefaultTimeout = TimeSpan.FromMinutes(45);
 
         public static bool VerboseLogging { get; set; } = false;
-        private static readonly ConcurrentDictionary<Guid, Process> RunningProcesses = new();
 
+        private sealed record TrackedProcess(Process Process, string Owner);
+
+        private static readonly ConcurrentDictionary<Guid, TrackedProcess> RunningProcesses = new();
+        private static readonly AsyncLocal<string?> CurrentOwner = new();
+
+        /// <summary>
+        /// Marks every child process started inside the returned scope as belonging to
+        /// <paramref name="owner"/>. Stop handlers can then terminate only their own
+        /// channel instead of every process in the application.
+        /// </summary>
+        public static IDisposable WithOwner(string owner)
+        {
+            var previous = CurrentOwner.Value;
+            CurrentOwner.Value = owner;
+            return new OwnerScope(previous);
+        }
+
+        private sealed class OwnerScope : IDisposable
+        {
+            private readonly string? _previous;
+            private bool _disposed;
+
+            public OwnerScope(string? previous) => _previous = previous;
+
+            public void Dispose()
+            {
+                if (_disposed) return;
+                _disposed = true;
+                CurrentOwner.Value = _previous;
+            }
+        }
+
+        /// <summary>Terminates every tracked child process. Used only during application shutdown.</summary>
         public static void KillAll()
         {
             foreach (var entry in RunningProcesses)
             {
-                try
+                KillEntry(entry.Value);
+            }
+        }
+
+        /// <summary>Terminates only child processes started under <paramref name="owner"/>.</summary>
+        public static void KillAllOwned(string owner)
+        {
+            foreach (var entry in RunningProcesses)
+            {
+                if (string.Equals(entry.Value.Owner, owner, StringComparison.Ordinal))
+                    KillEntry(entry.Value);
+            }
+        }
+
+        private static void KillEntry(TrackedProcess tracked)
+        {
+            try
+            {
+                if (!tracked.Process.HasExited)
                 {
-                    if (!entry.Value.HasExited)
-                    {
-                        entry.Value.Kill(entireProcessTree: true);
-                        entry.Value.WaitForExit(3000);
-                    }
+                    tracked.Process.Kill(entireProcessTree: true);
+                    tracked.Process.WaitForExit(3000);
                 }
-                catch
-                {
-                    // Process may already be gone.
-                }
+            }
+            catch
+            {
+                // Process may already be gone.
             }
         }
 
@@ -98,6 +145,7 @@ namespace OplusEdlTool.Services
             CancellationToken cancellationToken)
         {
             using var p = new Process { StartInfo = psi };
+            var owner = CurrentOwner.Value ?? "global";
             var sb = new StringBuilder();
             var sbLock = new object();
 
@@ -174,7 +222,7 @@ namespace OplusEdlTool.Services
             p.Exited += (_, _) => RunningProcesses.TryRemove(runId, out _);
             try
             {
-                RunningProcesses[runId] = p;
+                RunningProcesses[runId] = new TrackedProcess(p, owner);
                 p.Start();
                 started = true;
                 traceMonitorTask = MonitorPortTraceAsync(ParseLine, Append, cts.Token);

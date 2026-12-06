@@ -66,7 +66,7 @@ namespace OplusEdlTool.Services
             {
                 return new RomPackageInfo(
                     RomPackageKind.OfficialSfp,
-                    $"{VersionInfoName} + {ChecksumManifestName} 校验通过, {ProjectConfigName}{DescribeProjectIds(ReadPackageProjectIds(root))}");
+                    $"{VersionInfoName} + {ChecksumManifestName} 标记完整（清单未逐文件校验）, {ProjectConfigName}{DescribeProjectIds(ReadPackageProjectIds(root))}");
             }
 
             if (hasVersionInfo || hasChecksumManifest)

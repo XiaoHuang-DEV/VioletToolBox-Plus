@@ -208,6 +208,8 @@ namespace OplusEdlTool.Services
 
             var rawByName = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             var rawDir = Path.Combine(imagesDir, "violet_super_raw_" + Guid.NewGuid().ToString("N"));
+            var outputPath = Path.Combine(imagesDir, "super.img");
+            var completed = false;
             Directory.CreateDirectory(rawDir);
             var partitionsWithPath = config.Partitions.Where(p => !string.IsNullOrEmpty(p.Path)).ToList();
             int totalPartitions = partitionsWithPath.Count;
@@ -246,13 +248,14 @@ namespace OplusEdlTool.Services
 
                     var success = await RunProcessAsync(localSimg2img, new[] { imgPath, rawPath }, rawDir, _cts.Token);
                     
-                    if (success && File.Exists(rawPath))
+                    if (success && File.Exists(rawPath) && new FileInfo(rawPath).Length > 0)
                     {
                         rawByName[partition.Name] = rawPath;
                         _onLog?.Invoke($"Converted: {imgFileName} -> {rawFileName}");
                     }
                     else
                     {
+                        try { if (File.Exists(rawPath)) File.Delete(rawPath); } catch { }
                         _onLog?.Invoke($"Failed to convert: {imgFileName}, aborting merge");
                         return false;
                     }
@@ -269,23 +272,32 @@ namespace OplusEdlTool.Services
                 _onLog?.Invoke("Stage 2: Merging raw files to super.img...");
                 _onProgress?.Invoke(50);
 
-                var outputPath = Path.Combine(imagesDir, "super.img");
+                // Never let a stale output be mistaken for the result of this merge.
+                try { if (File.Exists(outputPath)) File.Delete(outputPath); }
+                catch (Exception ex)
+                {
+                    _onLog?.Invoke($"Failed to remove stale super.img: {ex.Message}");
+                    return false;
+                }
+
                 var lpmakeArgs = BuildLpmakeArgs(config, rawByName, outputPath);
 
                 _onLog?.Invoke($"Running lpmake with {rawByName.Count} partitions...");
                 var mergeSuccess = await RunProcessAsync(localLpmake, lpmakeArgs, imagesDir, _cts.Token);
 
-                if (mergeSuccess && File.Exists(outputPath))
+                if (mergeSuccess && File.Exists(outputPath) && new FileInfo(outputPath).Length > 0)
                 {
                     var fileInfo = new FileInfo(outputPath);
                     var sizeGB = fileInfo.Length / (1024.0 * 1024.0 * 1024.0);
                     _onLog?.Invoke($"Super merge completed! Size: {sizeGB:F2} GB");
                     _onLog?.Invoke($"Output: {outputPath}");
                     _onProgress?.Invoke(100);
+                    completed = true;
                     return true;
                 }
                 else
                 {
+                    try { if (File.Exists(outputPath)) File.Delete(outputPath); } catch { }
                     _onLog?.Invoke("lpmake failed to create super.img");
                     return false;
                 }
@@ -294,6 +306,7 @@ namespace OplusEdlTool.Services
             {
                 try
                 {
+                    if (!completed && File.Exists(outputPath)) File.Delete(outputPath);
                     if (Directory.Exists(rawDir)) Directory.Delete(rawDir, true);
                     if (File.Exists(localSimg2img)) File.Delete(localSimg2img);
                     if (File.Exists(localLpmake)) File.Delete(localLpmake);

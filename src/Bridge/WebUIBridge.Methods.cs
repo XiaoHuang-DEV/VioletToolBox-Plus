@@ -76,6 +76,8 @@ namespace WpfApp1
         private static readonly ConcurrentDictionary<Guid, Process> DownloadProcesses = new();
         // ── EDL long-task cancellation ──
         private CancellationTokenSource? _edlCts;
+        private CancellationTokenSource? _firehoseCts;
+        private readonly EdlSessionRegistry _edlSession = new();
         private CancellationTokenSource? _downgradeCts;
         private CancellationTokenSource? _mirrorCts;
         private readonly object _mirrorGate = new();
@@ -100,11 +102,16 @@ namespace WpfApp1
         // another caller installing a replacement source.
         private static readonly object _longTaskCtsGate = new();
 
-        private CancellationTokenSource RegisterLongTaskCts(ref CancellationTokenSource? slot)
+        private CancellationTokenSource RegisterLongTaskCts(ref CancellationTokenSource? slot, bool rejectIfActive = false)
         {
             var cts = new CancellationTokenSource();
             lock (_longTaskCtsGate)
             {
+                if (rejectIfActive && slot != null)
+                {
+                    cts.Dispose();
+                    throw new InvalidOperationException("已有任务正在执行，请等待完成或先停止后再提交。");
+                }
                 var previous = slot;
                 slot = cts;
                 if (previous != null)
@@ -941,7 +948,7 @@ namespace WpfApp1
 
         // ════════════════════════ Visible flashing / EDL ════════════════════════
 
-        private object VfLoadRomFolder(JsonElement args)
+        private async Task<object> VfLoadRomFolder(JsonElement args)
         {
             var dir = Str(args, "dir");
             if (string.IsNullOrEmpty(dir) || !Directory.Exists(dir))
@@ -950,6 +957,7 @@ namespace WpfApp1
             // Handle the common images subdirectory layout
             var subImages = Path.Combine(dir, "images");
             if (Directory.Exists(subImages)) imagesDir = subImages;
+            await MergeEdlSuperImagesBridge(dir, imagesDir);
 
             var xmlFiles = new List<object>();
             foreach (var xml in Directory.EnumerateFiles(dir, "*.xml", SearchOption.AllDirectories))
@@ -970,10 +978,11 @@ namespace WpfApp1
             var port = await ResolveEdlPortAsync(Str(args, "port"));
             var storage = StorageArg(args);
             // Register this short read-table pass in the shared EDL stop slot so an
-            // edl.stop request cancels it directly; the source is released in the
-            // finally block below. ProcessRunner.KillAll remains the outer fallback.
-            var cts = RegisterLongTaskCts(ref _edlCts);
+            // edl.stop request cancels it directly; ProcessRunner.KillAllOwned("edl")
+            // is the outer fallback and never touches another channel's children.
+            var cts = RegisterLongTaskCts(ref _edlCts, rejectIfActive: true);
             var ct = cts.Token;
+            using var ownerScope = ProcessRunner.WithOwner("edl");
             var gateAcquired = false;
             try
             {
@@ -985,6 +994,7 @@ namespace WpfApp1
                 svc.StorageType = storage;
                 if (!await svc.ConfigureAsync(port, ct))
                     throw new InvalidOperationException("Firehose 存储配置失败。");
+                _edlSession.Mark(port);
                 var (rwmode, _) = await svc.TestRwModeAsync(port, ct);
                 var entries = await svc.ReadPartitionTableAsync(port, rwmode, ct);
                 if (entries == null || entries.Count == 0)
@@ -1027,15 +1037,33 @@ namespace WpfApp1
 
         private async Task<string> ResolveEdlPortAsync(string? port)
         {
-            if (!string.IsNullOrWhiteSpace(port)) return NormalizeEdlPort(port);
-            var detected = await DetectEdlPortsAsync();
-            var ports = detected.Select(NormalizeEdlPort).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
-            if (ports.Count == 0)
+            if (!string.IsNullOrWhiteSpace(port))
+            {
+                var requested = NormalizeEdlPort(port);
+                // A Firehose session keeps the same COM number but the device is no
+                // longer in Sahara, so a fresh lsusb scan can miss it. Trust the
+                // session registry for that exact port; otherwise re-probe before
+                // every task so a stale UI snapshot cannot target a different phone.
+                if (_edlSession.IsActive(requested)) return requested;
+
+                var detected = await DetectEdlPortsAsync();
+                var available = detected.Select(NormalizeEdlPort).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+                if (!available.Contains(requested, StringComparer.OrdinalIgnoreCase))
+                    throw new InvalidOperationException(
+                        $"端口 {requested} 已不在当前 9008 设备列表中（当前：{string.Join(", ", available)}），请重新检测端口。");
+                return requested;
+            }
+
+            var portsNow = (await DetectEdlPortsAsync())
+                .Select(NormalizeEdlPort)
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToList();
+            if (portsNow.Count == 0)
                 throw new InvalidOperationException("未检测到 9008 端口，请确认设备处于 EDL 模式并连接 USB。");
-            if (ports.Count > 1)
+            if (portsNow.Count > 1)
                 throw new InvalidOperationException(
-                    $"检测到多个 9008 端口（{string.Join(", ", ports)}），请显式选择目标端口，拒绝盲操作。");
-            return ports[0];
+                    $"检测到多个 9008 端口（{string.Join(", ", portsNow)}），请显式选择目标端口，拒绝盲操作。");
+            return portsNow[0];
         }
 
         private static List<PartitionEntry> ParsePartitionsArg(JsonElement args, int maxLun)
@@ -1105,6 +1133,17 @@ namespace WpfApp1
 
         private static int MaxLunForStorage(string storage) =>
             storage == "emmc" ? EdlPartitionRules.MaxEmmcLun : EdlPartitionRules.MaxUfsLun;
+
+        private static bool IsGptPartitionName(string? name)
+        {
+            if (string.IsNullOrWhiteSpace(name)) return false;
+            var trimmed = name.Trim();
+            return trimmed.Equals("gpt", StringComparison.OrdinalIgnoreCase) ||
+                   trimmed.StartsWith("primarygpt", StringComparison.OrdinalIgnoreCase) ||
+                   trimmed.StartsWith("backupgpt", StringComparison.OrdinalIgnoreCase) ||
+                   trimmed.StartsWith("gpt_main", StringComparison.OrdinalIgnoreCase) ||
+                   trimmed.StartsWith("gpt_backup", StringComparison.OrdinalIgnoreCase);
+        }
 
         private static ulong RequiredUlong(JsonElement item, string field, string partitionName)
         {
@@ -1181,13 +1220,14 @@ namespace WpfApp1
 
         private long EdlLongTaskAsyncCore(string port, Func<EdlService, string, CancellationToken, Task> body, string storage)
         {
-            var cts = RegisterLongTaskCts(ref _edlCts);
+            var cts = RegisterLongTaskCts(ref _edlCts, rejectIfActive: true);
             var ct = cts.Token;
             var operationId = NextLongOperationId();
             var edlTail = DoneEventContract.Tail(DoneEventContract.OperationEdl);
             _ = LongTaskCancelHelper.RunDetachedBodyAsync(async ct =>
             {
                 EdlCurrentToken.Value = ct;
+                using var ownerScope = ProcessRunner.WithOwner("edl");
                 var gateAcquired = false;
                 try
                 {
@@ -1201,6 +1241,7 @@ namespace WpfApp1
                     svc.StorageType = storage;
                     if (!await svc.ConfigureAsync(port, ct))
                         throw new InvalidOperationException("Firehose 存储配置失败。");
+                    _edlSession.Mark(port);
                     var (rwmode, _) = await svc.TestRwModeAsync(port, ct);
                     await body(svc, rwmode, ct);
                     LogEvent("edl", "success", "操作完成");
@@ -1208,11 +1249,13 @@ namespace WpfApp1
                 }
                 catch (OperationCanceledException)
                 {
+                    _edlSession.Clear();
                     LogEvent("edl", "warn", "操作已取消");
                     PushEventSafe("edl.done", new { ok = false, error = "操作已取消", operationId, operation = edlTail.Operation, epoch = edlTail.Epoch });
                 }
                 catch (Exception ex)
                 {
+                    _edlSession.Clear();
                     LogEvent("edl", "error", "操作失败: " + ex);
                     PushEventSafe("edl.done", new { ok = false, error = BridgeErrorText.Sanitize(ex.Message), operationId, operation = edlTail.Operation, epoch = edlTail.Epoch });
                 }
@@ -1240,6 +1283,22 @@ namespace WpfApp1
             var operationId = EdlLongTaskAsync(port, async (svc, rwmode, ct) =>
             {
                 Directory.CreateDirectory(destDir);
+                long requiredBytes = 0;
+                foreach (var part in parts)
+                {
+                    if (part.SizeBytes > (ulong)(long.MaxValue - requiredBytes))
+                        throw new InvalidOperationException("备份总大小超出支持范围，已拒绝。");
+                    requiredBytes += (long)part.SizeBytes;
+                }
+                var root = Path.GetPathRoot(Path.GetFullPath(destDir)) ?? string.Empty;
+                if (!string.IsNullOrEmpty(root))
+                {
+                    var available = new DriveInfo(root).AvailableFreeSpace;
+                    // Keep headroom for filesystem metadata and the XML export.
+                    if (available < requiredBytes + 256L * 1024 * 1024)
+                        throw new InvalidOperationException(
+                            $"备份目录空间不足：需要约 {requiredBytes + 256L * 1024 * 1024:N0} bytes，可用 {available:N0} bytes。");
+                }
                 var preExistingBackup = new HashSet<string>(
                     Directory.EnumerateFiles(destDir), StringComparer.OrdinalIgnoreCase);
                 var exported = new List<(PartitionEntry part, string file)>();
@@ -1301,10 +1360,21 @@ namespace WpfApp1
             var autoReboot = BoolArgOrOptions(args, "autoReboot", false);
             var imagesPath = Str(args, "imagesPath", "");
             var storage = StorageArg(args);
+            var expectedProduct = Str(args, "expectedProduct", "");
             var parts = ParsePartitionsArg(args, MaxLunForStorage(storage));
             var files = ParsePartitionFiles(args);
             // Safety gate: writing critical partitions is rejected outright (dynamic partitions/GPT/modem cannot be flashed alone)
             foreach (var part in parts) GuardPartitionWrite(part.Name);
+            var selectedPackageRoot = imagesPath;
+            if (string.IsNullOrWhiteSpace(selectedPackageRoot))
+            {
+                var firstFile = files.Values.FirstOrDefault(v => !string.IsNullOrWhiteSpace(v));
+                if (!string.IsNullOrWhiteSpace(firstFile) && Path.IsPathRooted(firstFile))
+                    selectedPackageRoot = Path.GetDirectoryName(firstFile) ?? string.Empty;
+            }
+            if (!string.IsNullOrWhiteSpace(selectedPackageRoot) &&
+                FirmwareIntegrityVerifier.HasManifest(selectedPackageRoot))
+                VerifyPackageIntegrity(selectedPackageRoot);
             RequireConfirm(args, "FLASH-BOOT");
             var operationId = EdlLongTaskAsync(port, async (svc, rwmode, ct) =>
             {
@@ -1312,6 +1382,44 @@ namespace WpfApp1
                 if (table == null || table.Count == 0)
                     throw new InvalidOperationException("无法读取设备 GPT，已拒绝按调用方提供的 LBA 盲刷。");
                 ValidatePartitionsAgainstDevice(parts, table);
+
+                var flashNames = parts.Select(p => p.Name).ToList();
+                if (EdlPackageRequiresProductBinding(flashNames))
+                {
+                    var packageRoot = imagesPath;
+                    if (string.IsNullOrWhiteSpace(packageRoot))
+                    {
+                        // "Flash selected" normally receives no imagesPath; derive the package
+                        // root from the chosen image so Projectconfig.mk can still anchor the check.
+                        var firstFile = files.Values.FirstOrDefault(v => !string.IsNullOrWhiteSpace(v));
+                        if (!string.IsNullOrWhiteSpace(firstFile) && Path.IsPathRooted(firstFile))
+                            packageRoot = Path.GetDirectoryName(firstFile) ?? string.Empty;
+                    }
+                    var packageProjectIds = FirmwarePackageClassifier.ReadPackageProjectIds(packageRoot);
+                    string? deviceProject = null;
+                    var deviceReadSucceeded = true;
+                    try
+                    {
+                        var versionService = new EdlVersionInfoService(svc, port, rwmode,
+                            (level, message) => LogEvent("edl", level, message));
+                        var buildProp = await versionService.ReadAsync(ct);
+                        deviceProject = buildProp.Get("ro.separate.soft", "ro.vendor.product.oem");
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        throw;
+                    }
+                    catch (Exception ex)
+                    {
+                        deviceReadSucceeded = false;
+                        LogEvent("edl", "warn", $"读取设备机型/项目号失败：{ex.Message}");
+                    }
+
+                    VerifyEdlPackageProduct(flashNames, packageProjectIds, deviceReadSucceeded, deviceProject,
+                        expectedProduct, out var humanResponsible);
+                    if (humanResponsible)
+                        LogEvent("edl", "warn", "人工担责路径：设备机型不可读，按显式声明 expectedProduct 放行引导分区写入。");
+                }
 
                 int eligible = 0, flashed = 0, failed = 0;
                 foreach (var part in parts)
@@ -1349,6 +1457,7 @@ namespace WpfApp1
                     LogEvent("edl", "info", "刷后自动重启设备...");
                     if (!await svc.ResetDeviceAsync(port, ct))
                         throw new InvalidOperationException("设备复位命令失败，无法确认设备已重启。");
+                    _edlSession.Clear();
                 }
             }, storage);
             return new { ok = true, operationId };
@@ -1388,22 +1497,44 @@ namespace WpfApp1
             EdlCurrentToken.Value.ThrowIfCancellationRequested();
         }
 
+        private void VerifyPackageIntegrity(string packageRoot)
+        {
+            var integrity = FirmwareIntegrityVerifier.Verify(packageRoot);
+            if (!integrity.Ok)
+            {
+                var detail = string.Join("；", integrity.Errors.Take(10));
+                throw new InvalidOperationException(
+                    $"固件清单校验失败：{integrity.Errors.Count} 项错误（共 {integrity.Entries} 条）。{detail}");
+            }
+            LogEvent("edl", "success", $"固件清单校验通过：{integrity.Verified}/{integrity.Entries} 个文件。");
+        }
+
         private object EdlFlashRom(JsonElement args)
         {
             var devprg = Str(args, "devprg");
             var digest = Str(args, "digest");
+            var sig = Str(args, "sig");
             var requireDigest = Bool(args, "requireDigest", true);
             var verify = Bool(args, "verify", true);
             devprg = BridgePathPolicy.EnsureRegularFile(devprg, "devprg");
             if (requireDigest)
+            {
                 digest = BridgePathPolicy.EnsureRegularFile(digest, "digest");
+                sig = BridgePathPolicy.EnsureRegularFile(sig, "sig");
+            }
             // Safety gate: full-package flashing overwrites all partitions (including GPT/boot); confirm word FLASH-ROM is required.
             RequireConfirm(args, "FLASH-ROM");
             var protectLun5 = BoolArgOrOptions(args, "protectLun5", false);
             var skipPatch = BoolArgOrOptions(args, "skipPatch", false);
             var autoReboot = BoolArgOrOptions(args, "autoReboot", false);
             var storage = StorageArg(args);
-            var parts = ParsePartitionsArg(args, MaxLunForStorage(storage));
+            var parsedParts = ParsePartitionsArg(args, MaxLunForStorage(storage));
+            // GPT rows are applied by the dedicated package-GPT writer. Leaving them in
+            // the normal partition list would make the post-GPT live-table check fail
+            // after the table was already replaced.
+            var parts = parsedParts
+                .Where(part => !IsGptPartitionName(part.Name))
+                .ToList();
             var files = ParsePartitionFiles(args);
             var imagesPath = Str(args, "imagesPath", "");
             var expectedProduct = Str(args, "expectedProduct", "");
@@ -1428,8 +1559,19 @@ namespace WpfApp1
                     }
                 }
             }
+            if (string.IsNullOrWhiteSpace(imagesPath) && xmls.Count > 0)
+                imagesPath = Path.GetDirectoryName(xmls[0]) ?? imagesPath;
             if (!skipPatch && xmls.Count > 0 && !Directory.Exists(imagesPath))
                 throw new InvalidOperationException("已提供 rawprogram XML，但缺少有效的镜像目录，拒绝继续。");
+
+            // Verify the package manifest after the images directory is resolved (including
+            // the XML-directory fallback), so MCP callers without imagesPath still get the
+            // same fail-closed checksum gate.
+            var packageRoot = !string.IsNullOrWhiteSpace(imagesPath)
+                ? imagesPath
+                : Path.GetDirectoryName(devprg) ?? string.Empty;
+            if (FirmwareIntegrityVerifier.HasManifest(packageRoot))
+                VerifyPackageIntegrity(packageRoot);
 
             // Validate rawprogram XML ranges against the live GPT before writing; otherwise the
             // XML-only path could still bypass the explicit partition validation below.
@@ -1439,15 +1581,33 @@ namespace WpfApp1
             {
                 foreach (var info in xmlReader.ReadPartitionXmlInfo(xml))
                 {
+                    // GPT rows are written by the dedicated package-GPT writer, regardless
+                    // of whether the XML labels them PrimaryGPT/BackupGPT or gpt_main*/gpt_backup*.
+                    if (IsGptPartitionName(info.label) ||
+                        Regex.IsMatch(info.filename ?? "", @"gpt_(main|backup)|^gptmain", RegexOptions.IgnoreCase))
+                        continue;
                     if (string.IsNullOrWhiteSpace(info.label) || info.numPartitionSectors == 0)
                         throw new InvalidOperationException($"rawprogram XML 分区条目缺少 label 或 num_partition_sectors: {xml}");
-                    var sectorSize = info.sectorSize > 0 ? info.sectorSize : 512UL;
+                    if (info.sectorSize == 0)
+                        throw new InvalidOperationException($"rawprogram XML 缺少 SECTOR_SIZE_IN_BYTES，无法确定分区尺寸，已拒绝: {xml}");
+                    var sectorSize = info.sectorSize;
                     var firstLba = info.startSector;
                     var lastLbaOrNull = EdlBounds.TryLastLba(firstLba, info.numPartitionSectors);
                     if (lastLbaOrNull is null)
                         throw new InvalidOperationException($"分区 {info.label} 的 LBA 范围超出无符号整数上限，已拒绝。");
                     var lastLba = lastLbaOrNull.Value;
                     var sizeBytes = checked(info.numPartitionSectors * sectorSize);
+                    if (!string.IsNullOrWhiteSpace(info.filename))
+                    {
+                        var resolvedImage = ResolvePartitionFilePath(info.filename, imagesPath);
+                        if (resolvedImage == null)
+                            throw new InvalidOperationException(
+                                $"rawprogram XML 引用的镜像不存在：{info.label} <- {info.filename}，已拒绝继续。");
+                        var actualBytes = (ulong)new FileInfo(resolvedImage).Length;
+                        if (actualBytes > sizeBytes)
+                            throw new InvalidOperationException(
+                                $"rawprogram XML 声明的分区容量小于实际镜像：{info.label} 声明 {sizeBytes:N0} bytes，镜像 {actualBytes:N0} bytes。");
+                    }
                     xmlParts.Add(new PartitionEntry
                     {
                         Name = SafePath.ValidatePartitionName(info.label),
@@ -1459,14 +1619,75 @@ namespace WpfApp1
                 }
             }
 
+            // Preflight patch XML: a package with no patch family is a normal no-patch
+            // package, while a partially missing family must fail before any write.
+            var applyPatch = !skipPatch && xmls.Count > 0;
+            var patchLabels = new List<string>();
+            if (applyPatch)
+            {
+                var patchPlan = xmlReader.InspectPatchXmls(xmls, imagesPath);
+                if (patchPlan.Total > 0 && patchPlan.Missing == patchPlan.Total)
+                {
+                    LogEvent("edl", "warn", $"未找到 patch XML（共 {patchPlan.Total} 个），按无补丁包继续。");
+                    applyPatch = false;
+                }
+                else if (patchPlan.Missing > 0)
+                {
+                    throw new InvalidOperationException(
+                        $"patch XML 不完整：缺失 {patchPlan.Missing}/{patchPlan.Total} 个，已在写入前拒绝。");
+                }
+                foreach (var patchPath in patchPlan.PatchPaths.Where(File.Exists))
+                    patchLabels.AddRange(xmlReader.ReadPatchXmlLabels(patchPath));
+            }
+            var flashPartitionNames = parts.Select(p => p.Name)
+                .Concat(xmlParts.Select(p => p.Name))
+                .Concat(patchLabels)
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToList();
+
+            // XML-only submissions were accepted by the UI but the write loop only
+            // consumes explicit partition rows. Reject them before any Firehose/GPT
+            // action instead of writing a new table and then failing with no data.
+            if (parts.Count == 0)
+                throw new InvalidOperationException(
+                    "未勾选任何带镜像的分区，仅凭 rawprogram XML 不会下发写盘；请先加载 XML 预览并勾选要刷入的分区。");
+
+            if (xmls.Count > 0 && HasPackageGpt(xmls))
+            {
+                var packageTargets = xmlParts.ToDictionary(
+                    part => $"{part.Lun}:{part.Name}", StringComparer.OrdinalIgnoreCase);
+                foreach (var part in parts)
+                {
+                    if (!packageTargets.TryGetValue($"{part.Lun}:{part.Name}", out var target))
+                        throw new InvalidOperationException(
+                            $"所选分区 {part.Lun}:{part.Name} 不在包内 rawprogram 中；含 GPT 的整包不允许混入表外分区，已在写入前拒绝。");
+                    if (part.FirstLBA != target.FirstLBA ||
+                        part.LastLBA != target.LastLBA ||
+                        part.SizeBytes != target.SizeBytes)
+                        throw new InvalidOperationException(
+                            $"所选分区 {part.Name} 的 LBA/容量与包内 rawprogram 不一致，已在写入 GPT 前拒绝。");
+                }
+            }
+
+            // Whole-package flashing intentionally covers boot/system partitions, so it
+            // cannot use GuardPartitionWrite's hard reject. Keep a shared-list warning as
+            // the second-line signal and leave the operation's FLASH-ROM confirmation intact.
+            var criticalTargets = flashPartitionNames
+                .Where(IsCriticalPartition)
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToList();
+            if (criticalTargets.Count > 0)
+                LogEvent("edl", "warn", $"整包将覆盖关键分区: {string.Join(", ", criticalTargets)}");
+
             // Cancel any running EDL task before replacing the shared cancellation source.
-            var cts = RegisterLongTaskCts(ref _edlCts);
+            var cts = RegisterLongTaskCts(ref _edlCts, rejectIfActive: true);
             var ct = cts.Token;
             var operationId = NextLongOperationId();
             var edlTail = DoneEventContract.Tail(DoneEventContract.OperationEdl);
             _ = LongTaskCancelHelper.RunDetachedBodyAsync(async ct =>
             {
                 EdlCurrentToken.Value = ct;
+                using var ownerScope = ProcessRunner.WithOwner("edl");
                 var gateAcquired = false;
                 IReadOnlyList<string> skippedRomPartitions = Array.Empty<string>();
                 try
@@ -1476,29 +1697,92 @@ namespace WpfApp1
                     gateAcquired = true;
 
                     // Auto-detect the 9008 port when the page does not pass a port
-                    var port = await ResolveEdlPortAsync(Str(args, "port"));
+                    var port = await ResolveEdlPortAsync(Str(args, "port", ""));
 
                     var svc = new EdlService(
                         line => LogEvent("edl", "info", line),
                         percent => PushEventSafe("progress", new { percent, operationId }));
                     svc.StorageType = storage;
-                    LogEvent("edl", "info", $"发送编程器 {Path.GetFileName(devprg)} ...");
-                    if (!await svc.SendProgrammerAsync(port, devprg, ct))
-                        throw new InvalidOperationException("发送编程器失败。");
-                    if (!string.IsNullOrEmpty(digest) && File.Exists(digest))
+
+                    var reuseSession = _edlSession.IsActive(port);
+                    if (reuseSession)
                     {
-                        LogEvent("edl", "info", "发送摘要 ...");
-                        if (!await svc.SendDigestsAsync(port, digest, ct))
-                            throw new InvalidOperationException("发送摘要失败。");
+                        LogEvent("edl", "info", $"复用已建立的 Firehose 会话（{port}），跳过重复发送编程器。");
                     }
-                    if (verify && !await svc.SendVerifyAsync(port, ct))
-                        throw new InvalidOperationException("Firehose 连接校验失败。");
-                    if (verify && !await svc.SendSha256InitAsync(port, ct))
-                        throw new InvalidOperationException("Firehose SHA256 初始化失败。");
+                    else
+                    {
+                        LogEvent("edl", "info", $"发送编程器 {Path.GetFileName(devprg)} ...");
+                        if (!await svc.SendProgrammerAsync(port, devprg, ct))
+                            throw new InvalidOperationException("发送编程器失败。");
+                        if (!string.IsNullOrEmpty(digest) && File.Exists(digest))
+                        {
+                            LogEvent("edl", "info", "发送摘要 ...");
+                            if (!await svc.SendDigestsAsync(port, digest, ct))
+                                throw new InvalidOperationException("发送摘要失败。");
+                        }
+                        if (verify && !await svc.SendVerifyAsync(port, ct))
+                            throw new InvalidOperationException("Firehose 连接校验失败。");
+                        if (!string.IsNullOrEmpty(sig) && File.Exists(sig))
+                        {
+                            LogEvent("edl", "info", "发送签名表 ...");
+                            if (!await svc.SendSignatureAsync(port, sig, ct))
+                                throw new InvalidOperationException("发送签名表失败。");
+                        }
+                        if (verify && !await svc.SendSha256InitAsync(port, ct))
+                            throw new InvalidOperationException("Firehose SHA256 初始化失败。");
+                    }
                     LogEvent("edl", "info", $"配置存储 ({storage}) ...");
                     if (!await svc.ConfigureAsync(port, ct))
-                        throw new InvalidOperationException("Firehose 存储配置失败。");
+                    {
+                        if (reuseSession) _edlSession.Clear();
+                        throw new InvalidOperationException(reuseSession
+                            ? "Firehose 会话已失效，请重新进入 Firehose 后再刷写。"
+                            : "Firehose 存储配置失败。");
+                    }
+                    _edlSession.Mark(port);
                     var (rwmode, _) = await svc.TestRwModeAsync(port, ct);
+
+                    // Model/project binding must be decided before writing GPT: a package
+                    // for another model must not get as far as a partition-table write.
+                    if (EdlPackageRequiresProductBinding(flashPartitionNames))
+                    {
+                        var productPackageRoot = !string.IsNullOrWhiteSpace(imagesPath)
+                            ? imagesPath
+                            : Path.GetDirectoryName(devprg) ?? string.Empty;
+                        var packageProjectIds = FirmwarePackageClassifier.ReadPackageProjectIds(productPackageRoot);
+                        string? deviceProject = null;
+                        var deviceReadSucceeded = true;
+                        try
+                        {
+                            var versionService = new EdlVersionInfoService(svc, port, rwmode,
+                                (level, message) => LogEvent("edl", level, message));
+                            var buildProp = await versionService.ReadAsync(ct);
+                            deviceProject = buildProp.Get("ro.separate.soft", "ro.vendor.product.oem");
+                        }
+                        catch (OperationCanceledException)
+                        {
+                            throw;
+                        }
+                        catch (Exception ex)
+                        {
+                            deviceReadSucceeded = false;
+                            LogEvent("edl", "warn", $"读取设备机型/项目号失败：{ex.Message}");
+                        }
+
+                        VerifyEdlPackageProduct(flashPartitionNames, packageProjectIds, deviceReadSucceeded,
+                            deviceProject, expectedProduct, out var humanResponsible);
+                        if (humanResponsible)
+                            LogEvent("edl", "warn", "人工担责路径：设备机型不可读，按显式声明 expectedProduct 放行引导分区写入。");
+                    }
+
+                    // Package GPT entries are written through a validated GPT-only XML before
+                    // the normal partitions. The table is re-read below, so every subsequent
+                    // LBA check runs against the new table rather than the old one.
+                    if (xmls.Count > 0)
+                    {
+                        var gptSectorSize = storage == "emmc" ? 512 : 4096;
+                        await WritePackageGptAsync(svc, port, rwmode, xmls, xmlParts, imagesPath, gptSectorSize, ct);
+                    }
 
                     if (parts.Count > 0 || xmlParts.Count > 0)
                     {
@@ -1528,53 +1812,6 @@ namespace WpfApp1
                         skippedRomPartitions = romPolicy.SkippedPartitions;
                         if (skippedRomPartitions.Count > 0)
                             LogEvent("edl", "warn", $"整包策略跳过受保护分区: {string.Join(", ", skippedRomPartitions)}");
-                    }
-
-                    // Product binding gate: boot-chain partitions carry model-specific firmware.
-                    // Read the device project code through the version-info seam and match it
-                    // against the package Projectconfig ids before any partition is written.
-                    // A pure data-only package carries no boot-chain target and is waived from
-                    // binding; the waiver is recorded in the log below.
-                    var flashPartitionNames = parts.Select(p => p.Name).Concat(xmlParts.Select(p => p.Name)).ToList();
-                    if (EdlPackageRequiresProductBinding(flashPartitionNames))
-                    {
-                        var packageRoot = !string.IsNullOrWhiteSpace(imagesPath)
-                            ? imagesPath
-                            : Path.GetDirectoryName(devprg) ?? string.Empty;
-                        var packageProjectIds = FirmwarePackageClassifier.ReadPackageProjectIds(packageRoot);
-
-                        string? deviceProject = null;
-                        var deviceReadSucceeded = true;
-                        try
-                        {
-                            var versionService = new EdlVersionInfoService(svc, port, rwmode,
-                                (level, message) => LogEvent("edl", level, message));
-                            var buildProp = await versionService.ReadAsync(ct);
-                            deviceProject = buildProp.Get("ro.separate.soft", "ro.vendor.product.oem");
-                        }
-                        catch (OperationCanceledException)
-                        {
-                            throw;
-                        }
-                        catch (Exception ex)
-                        {
-                            deviceReadSucceeded = false;
-                            LogEvent("edl", "warn", $"读取设备机型/项目号失败：{ex.Message}");
-                        }
-
-                        VerifyEdlPackageProduct(flashPartitionNames, packageProjectIds, deviceReadSucceeded, deviceProject,
-                            expectedProduct, out var humanResponsible);
-                        if (humanResponsible)
-                        {
-                            // Rescue path: device super/build.prop was unreadable; the explicit
-                            // declaration is the only anchor and the operator owns the decision.
-                            LogEvent("edl", "warn", "人工担责路径：设备机型不可读，按显式声明 expectedProduct 放行引导分区写入。");
-                        }
-                    }
-                    else
-                    {
-                        // Pure data-only package: no boot-chain firmware is touched, so product binding is waived.
-                        LogEvent("edl", "info", "本包仅含数据分区，豁免机型/项目号绑定校验。");
                     }
 
                     int eligible = 0, flashed = 0, failed = 0;
@@ -1614,11 +1851,11 @@ namespace WpfApp1
                     if (flashed == 0 || failed > 0)
                         throw new InvalidOperationException($"整包刷写未全部成功：成功 {flashed}，失败 {failed}。");
 
-                    if (!skipPatch && xmls.Count > 0)
+                    if (applyPatch)
                     {
                         LogEvent("edl", "info", $"应用 Patch XML（{xmls.Count} 个，镜像目录 {imagesPath}）...");
                         var patchResult = await svc.WritePatchXmlsAsync(port, xmls, imagesPath, rwmode, ct);
-                        if (patchResult.Failed > 0 || (patchResult.Total > 0 && patchResult.Missing == patchResult.Total))
+                        if (patchResult.Failed > 0)
                             throw new InvalidOperationException(
                                 $"Patch XML 应用失败：失败 {patchResult.Failed} 个，成功 {patchResult.Success} 个，缺失 {patchResult.Missing} 个（共 {patchResult.Total} 个）。");
                     }
@@ -1627,6 +1864,7 @@ namespace WpfApp1
                         LogEvent("edl", "info", "刷后自动重启设备...");
                         if (!await svc.ResetDeviceAsync(port, ct))
                             throw new InvalidOperationException("设备复位命令失败，无法确认设备已重启。");
+                        _edlSession.Clear();
                     }
                     LogEvent("edl", "success", "所有操作完成");
                     PushEventSafe("edl.done", new { ok = true, operationId, skipped = skippedRomPartitions.ToArray(), operation = edlTail.Operation, epoch = edlTail.Epoch });
@@ -1647,14 +1885,17 @@ namespace WpfApp1
                     ReleaseLongTaskCts(ref _edlCts, cts);
                 }
             }, ct);
-            return new { ok = true, operationId };
+            return new { ok = true, operationId, epoch = edlTail.Epoch };
         }
 
         private object EdlStop()
         {
             try { _edlCts?.Cancel(); } catch { }
-            KillTrackedProcesses();
-            ProcessRunner.KillAll();
+            try { _firehoseCts?.Cancel(); } catch { }
+            _edlSession.Clear();
+            // Scope the kill to EDL-owned children; another channel may be flashing
+            // or transferring at the same time.
+            ProcessRunner.KillAllOwned("edl");
             return new { ok = true };
         }
 

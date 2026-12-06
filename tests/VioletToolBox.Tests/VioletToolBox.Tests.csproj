@@ -16,6 +16,7 @@
     <Compile Include="..\..\src\Core\RebootModes.cs" Link="Core\RebootModes.cs" />
     <Compile Include="..\..\src\EdlCore\PartitionEntry.cs" Link="EdlCore\PartitionEntry.cs" />
     <Compile Include="..\..\src\EdlCore\GptParser.cs" Link="EdlCore\GptParser.cs" />
+    <Compile Include="..\..\src\EdlCore\FirmwareIntegrityVerifier.cs" Link="EdlCore\FirmwareIntegrityVerifier.cs" />
     <Compile Include="..\..\src\MCP\ToolRegistry.cs" Link="MCP\ToolRegistry.cs" />
     <Compile Include="..\..\src\Bridge\WebUISafety.cs" Link="Bridge\WebUISafety.cs" />
     <Compile Include="..\..\src\PayloadDumper\Core\IRandomAccessReader.cs" Link="Payload\IRandomAccessReader.cs" />
@@ -23,6 +24,8 @@
     <Compile Include="..\..\src\PayloadDumper\Core\Crc32.cs" Link="Payload\Crc32.cs" />
     <Compile Include="..\..\src\SuperRepair\CloudEntryIntegrity.cs" Link="SuperRepair\CloudEntryIntegrity.cs" />
     <Compile Include="..\..\src\Core\BoundedStreams.cs" Link="Core\BoundedStreams.cs" />
+    <Compile Include="..\..\src\Core\VisualFlashXml.cs" Link="Core\VisualFlashXml.cs" />
+    <Compile Include="..\..\src\Bridge\VisualFlashCompletion.cs" Link="Bridge\VisualFlashCompletion.cs" />
     <Compile Include="..\..\src\MCP\McpArgumentFilter.cs" Link="MCP\McpArgumentFilter.cs" />
     <Compile Include="..\..\src\MCP\ToolCatalogView.cs" Link="MCP\ToolCatalogView.cs" />
     <Compile Include="..\..\src\Bridge\OperationCtsSlot.cs" Link="Bridge\OperationCtsSlot.cs" />

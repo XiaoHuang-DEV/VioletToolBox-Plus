@@ -62,7 +62,8 @@ namespace OplusEdlTool.Services
 
                     if (parseResult.Status == GptParseStatus.Invalid)
                     {
-                        Log($"GPT image {gptFileName} is corrupt or unreadable; continuing without GPT partition mapping.");
+                        Log($"GPT image {gptFileName} is corrupt or unreadable; refusing to generate a rawprogram XML from an untrusted table.");
+                        return false;
                     }
                     else if (parseResult.Partitions.Count > 0)
                     {
@@ -207,8 +208,10 @@ namespace OplusEdlTool.Services
                     }
                     else
                     {
-                        Log($"Failed to process {Path.GetFileName(xmlPath)}, using original");
-                        normalXmlFiles.Add(xmlPath);
+                        // Sending the original XML after a failed rewrite would apply stale
+                        // start/size values from an untrusted GPT. Fail closed instead.
+                        throw new InvalidOperationException(
+                            $"Failed to process {Path.GetFileName(xmlPath)}; refusing to send the original XML.");
                     }
                 }
                 else

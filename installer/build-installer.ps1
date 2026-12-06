@@ -23,6 +23,67 @@ if (Get-Process VioletToolBox -ErrorAction SilentlyContinue) {
     throw "VioletToolBox is running. Close it before publishing so the executable is not locked."
 }
 
+$forbiddenRepoDirs = @(
+    "src",
+    "frontend",
+    "tests",
+    "docs",
+    "installer",
+    ".git",
+    ".github",
+    "node_modules"
+)
+
+$forbiddenFilePatterns = @(
+    "*.pdb",
+    "*.xml",
+    "*.cs",
+    "*.csproj",
+    "*.sln",
+    "*.map",
+    "*.lib",
+    "*.exp",
+    "*.ilk",
+    "*.user",
+    "*.suo",
+    "*.md"
+)
+
+function Assert-CleanPublishPayload {
+    param([Parameter(Mandatory = $true)][string]$Path)
+
+    $violations = [System.Collections.Generic.List[string]]::new()
+
+    foreach ($dir in $forbiddenRepoDirs) {
+        if (Test-Path -LiteralPath (Join-Path $Path $dir)) {
+            $violations.Add("repository directory: $dir")
+        }
+    }
+
+    foreach ($pattern in $forbiddenFilePatterns) {
+        Get-ChildItem -LiteralPath $Path -Recurse -File -Filter $pattern -ErrorAction SilentlyContinue |
+            ForEach-Object { $violations.Add("forbidden file: $($_.FullName.Substring($Path.Length + 1))") }
+    }
+
+    $requiredRuntimeFiles = @(
+        "VioletToolBox.exe",
+        "VioletToolBox.dll",
+        "WebUIDist\index.html",
+        "platform-tools\adb.exe",
+        "Tools\fh_loader.exe",
+        "Version.json"
+    )
+    foreach ($relative in $requiredRuntimeFiles) {
+        if (-not (Test-Path -LiteralPath (Join-Path $Path $relative))) {
+            $violations.Add("missing runtime file: $relative")
+        }
+    }
+
+    if ($violations.Count -gt 0) {
+        throw ("Publish payload is not release-clean:`n - " + ($violations -join "`n - "))
+    }
+}
+
 if (-not $SkipPublish) {
     if (Test-Path -LiteralPath $publishDir) {
         Remove-Item -LiteralPath $publishDir -Recurse -Force
@@ -34,51 +95,84 @@ if (-not $SkipPublish) {
     if ($LASTEXITCODE -ne 0) {
         throw "dotnet publish failed with exit code $LASTEXITCODE"
     }
+}
 
-    # Drop files that are not used by the running application. This keeps the
-    # installer focused on the runtime payload instead of shipping docs, PDBs,
-    # designer assemblies, debugger support, or unused vendor scripts.
-    $runtimeOnlyExcludes = @(
-        "*.pdb",
-        "*.xml",
-        "createdump.exe",
-        "mscordaccore*.dll",
-        "mscordbi.dll",
-        "Microsoft.DiaSymReader.Native.amd64.dll",
-        "System.Windows.Forms.Design.dll",
-        "System.Windows.Forms.Design.Editors.dll"
-    )
-    foreach ($pattern in $runtimeOnlyExcludes) {
-        Get-ChildItem -Path $publishDir -Recurse -File -Filter $pattern |
-            Remove-Item -Force
-    }
+if (-not (Test-Path -LiteralPath $publishDir)) {
+    throw "Publish directory not found: $publishDir. Run without -SkipPublish to create it."
+}
 
-    $vendorOnlyExcludes = @(
-        "platform-tools\source.properties",
-        "platform-tools\CMD.bat",
-        "platform-tools\ECHOC.exe",
-        "platform-tools\open_a_terminal_here.bat",
-        "platform-tools\scrcpy-console.bat",
-        "platform-tools\scrcpy-noconsole.vbs",
-        "exe\check.com",
-        "exe\fix_usb3.bat"
-    )
-    foreach ($relative in $vendorOnlyExcludes) {
-        $target = Join-Path $publishDir $relative
-        if (Test-Path -LiteralPath $target) {
-            Remove-Item -LiteralPath $target -Force
-        }
-    }
+# Prune a reused publish directory as well, so -SkipPublish cannot ship a
+# stale or contaminated payload from an earlier manual build.
+$runtimeOnlyExcludes = @(
+    "*.pdb",
+    "*.xml",
+    "*.cs",
+    "*.csproj",
+    "*.sln",
+    "*.map",
+    "*.lib",
+    "*.exp",
+    "*.ilk",
+    "*.user",
+    "*.suo",
+    "*.md",
+    "createdump.exe",
+    "mscordaccore*.dll",
+    "mscordbi.dll",
+    "Microsoft.DiaSymReader.Native.amd64.dll",
+    "System.Windows.Forms.Design.dll",
+    "System.Windows.Forms.Design.Editors.dll"
+)
+foreach ($pattern in $runtimeOnlyExcludes) {
+    Get-ChildItem -Path $publishDir -Recurse -File -Filter $pattern -ErrorAction SilentlyContinue |
+        Remove-Item -Force
+}
 
-    foreach ($locale in @("ru", "ja", "ko", "de", "pl", "fr", "it", "es", "pt-BR", "cs", "tr", "zh-Hant")) {
-        $target = Join-Path $publishDir $locale
-        if (Test-Path -LiteralPath $target) {
-            Remove-Item -LiteralPath $target -Recurse -Force
-        }
+# Never ship repository directories if a publish destination is mis-pointed.
+foreach ($dir in $forbiddenRepoDirs) {
+    $target = Join-Path $publishDir $dir
+    if (Test-Path -LiteralPath $target) {
+        Remove-Item -LiteralPath $target -Recurse -Force
     }
 }
 
+# x64 only; native WebView2 loaders for other architectures are dead weight.
+foreach ($relative in @("runtimes\win-x86", "runtimes\win-arm64", "runtimes\win-arm")) {
+    $target = Join-Path $publishDir $relative
+    if (Test-Path -LiteralPath $target) {
+        Remove-Item -LiteralPath $target -Recurse -Force
+    }
+}
+
+$vendorOnlyExcludes = @(
+    "platform-tools\source.properties",
+    "platform-tools\CMD.bat",
+    "platform-tools\ECHOC.exe",
+    "platform-tools\open_a_terminal_here.bat",
+    "platform-tools\scrcpy-console.bat",
+    "platform-tools\scrcpy-noconsole.vbs",
+    "exe\check.com",
+    "exe\fix_usb3.bat"
+)
+foreach ($relative in $vendorOnlyExcludes) {
+    $target = Join-Path $publishDir $relative
+    if (Test-Path -LiteralPath $target) {
+        Remove-Item -LiteralPath $target -Force
+    }
+}
+
+foreach ($locale in @("ru", "ja", "ko", "de", "pl", "fr", "it", "es", "pt-BR", "cs", "tr", "zh-Hant")) {
+    $target = Join-Path $publishDir $locale
+    if (Test-Path -LiteralPath $target) {
+        Remove-Item -LiteralPath $target -Recurse -Force
+    }
+}
+
+Assert-CleanPublishPayload -Path $publishDir
+
 New-Item -ItemType Directory -Force -Path $installerDir | Out-Null
+Get-ChildItem $installerDir -Filter "VioletToolBox-*-x64-Setup.exe" -File -ErrorAction SilentlyContinue |
+    Remove-Item -Force
 & $iscc "/Qp" $script
 if ($LASTEXITCODE -ne 0) {
     throw "Inno Setup compilation failed with exit code $LASTEXITCODE"
@@ -90,5 +184,21 @@ $setup = Get-ChildItem $installerDir -Filter "VioletToolBox-*-x64-Setup.exe" |
 if (-not $setup) {
     throw "Setup executable was not produced."
 }
+
+$payloadFiles = @(Get-ChildItem -LiteralPath $publishDir -Recurse -File)
+"Payload: {0} files, {1:N1} MB" -f $payloadFiles.Count, (($payloadFiles | Measure-Object Length -Sum).Sum / 1MB)
 "Setup: $($setup.FullName)"
 "Size : {0:N1} MB" -f ($setup.Length / 1MB)
+
+# Checksums cover both the setup executable and the exact runtime payload.
+$checksumLines = [System.Collections.Generic.List[string]]::new()
+$setupHash = (Get-FileHash -Path $setup.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+$checksumLines.Add("$setupHash  $($setup.Name)")
+foreach ($file in ($payloadFiles | Sort-Object FullName)) {
+    $relative = "../publish/" + $file.FullName.Substring($publishDir.Length + 1).Replace('\', '/')
+    $hash = (Get-FileHash -Path $file.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+    $checksumLines.Add("$hash  $relative")
+}
+$checksumPath = Join-Path $installerDir "SHA256SUMS.txt"
+Set-Content -LiteralPath $checksumPath -Value $checksumLines -Encoding ASCII
+"Checksums: $checksumPath"

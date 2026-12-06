@@ -14,6 +14,7 @@
 - GPT 写入前校验候选主/备 GPT 的 CRC、disk GUID、条目逐项与活表一致、头/条目落点与远端边界；任一不符拒绝
 - 整包刷写跳过 never-write 分区；容量表为空时引导类分区拒绝，纯数据分区在日志写明范围后放行
 - 欧加整包含 abl/xbl/tz/bootloader 等引导类时 `expectedProduct` 必填，刷前与 `getvar product` 比对
+- 欧加 EDL 进入 Firehose 必须同时提供编程器（devprg/melf）、摘要（digest）与签名（sig）三个文件，缺一拒绝；发送顺序为 programmer → digest → verify → sig → sha256init → configure
 - 小米整包 `expectedProduct` 必填，`getvar unlocked` 必须为 `unlocked: yes`，anti index 低于设备拒绝；包内无 anti 元数据时只有 `SKIP-ARB-CHECK` 强确认可放行
 - EDL 整包含引导分区时必须有机型锚点；设备 build.prop 不可读时用显式 `expectedProduct`，按人工担责路径记录；通用包无项目号也必须显式声明
 - TWRP `dd` 开始后屏蔽取消，`sync` 完成后取消才生效；取消不会造成半写

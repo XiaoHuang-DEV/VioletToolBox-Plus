@@ -120,7 +120,7 @@ public sealed class ToolRegistryContractTests
             },
             ["mirror_stop"] = Array.Empty<string>(),
             ["edl_detect"] = Array.Empty<string>(),
-            ["edl_enter_firehose"] = new[] { "port", "devprg", "digest", "storage", "requireDigest", "verify" },
+            ["edl_enter_firehose"] = new[] { "port", "devprg", "digest", "sig", "storage", "requireDigest", "verify" },
             ["edl_parse_xml"] = new[] { "file", "path", "paths" },
             ["edl_read_partition_table"] = new[] { "port", "storage" },
             ["edl_backup_partitions"] = new[] { "port", "partitions", "destDir", "exportXml", "storage" },
@@ -131,7 +131,7 @@ public sealed class ToolRegistryContractTests
             ["edl_erase_partitions"] = new[] { "port", "partitions", "confirm", "storage" },
             ["edl_flash_rom"] = new[]
             {
-                "devprg", "digest", "port", "partitions", "protectLun5", "skipPatch", "autoReboot",
+                "devprg", "digest", "sig", "port", "partitions", "protectLun5", "skipPatch", "autoReboot",
                 "requireDigest", "verify", "options", "xmls", "imagesPath", "expectedProduct", "storage", "confirm"
             },
             ["edl_stop"] = Array.Empty<string>(),

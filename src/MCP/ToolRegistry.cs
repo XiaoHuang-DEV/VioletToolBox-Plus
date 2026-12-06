@@ -248,16 +248,17 @@ namespace WpfApp1.MCP
                 Idempotent: true),
 
             Def("edl_enter_firehose",
-                "向 EDL 设备发送编程器建立 Firehose 会话。port 串口号（来自 edl_detect）；devprg 编程器文件路径（fh_loader 配套 .mbn）；digest 摘要文件路径（必选）。",
+                "向 EDL 设备发送编程器建立 Firehose 会话。port 串口号（来自 edl_detect）；devprg 编程器文件路径（fh_loader 配套 .mbn）；digest 摘要文件路径（必选）；sig 签名文件路径（欧加 Firehose 必选）。",
                 "edl.enterFirehose", @"{
                   ""type"":""object"",""properties"":{
                     ""port"":{""type"":""string"",""description"":""如 COM3""},
                     ""devprg"":{""type"":""string"",""description"":""设备编程器 .mbn 文件路径""},
                     ""digest"":{""type"":""string"",""description"":""摘要文件路径（必选）""},
+                    ""sig"":{""type"":""string"",""description"":""签名文件 Sig *.bin 路径（欧加 Firehose 必选）""},
                     ""storage"":{""type"":""string"",""enum"":[""ufs"",""emmc""],""default"":""ufs"",""description"":""存储类型，默认 ufs""},
-                    ""requireDigest"":{""type"":""boolean"",""default"":true,""description"":""是否强制校验摘要文件（默认 true）""},
-                    ""verify"":{""type"":""boolean"",""default"":true,""description"":""编程器加载后是否执行连接与 SHA256 校验（默认 true）""}},
-                  ""required"":[""port"",""devprg"",""digest""],""additionalProperties"":false}"),
+                    ""requireDigest"":{""type"":""boolean"",""enum"":[true],""default"":true,""description"":""MCP 固定要求摘要与签名文件；该开关仅供 GUI 兼容，不接受 false""},
+                    ""verify"":{""type"":""boolean"",""enum"":[true],""default"":true,""description"":""MCP 固定执行连接与 SHA256 校验；该开关仅供 GUI 兼容，不接受 false""}},
+                  ""required"":[""port"",""devprg"",""digest"",""sig""],""additionalProperties"":false}"),
 
             Def("edl_parse_xml",
                 "解析 rawprogram XML（file 或 paths，返回合并后的分区列表）。",
@@ -317,25 +318,26 @@ namespace WpfApp1.MCP
                 Destructive: true),
 
             Def("edl_flash_rom",
-                "整包刷写 ROM（firehose 全量刷写）。devprg 编程器路径；digest 摘要文件（必选）；partitions 分区对象数组 {name,lun,start,end,size,file}（name/lun/start/end/size 必填）；port 可选（缺省自动探测 9008）；protectLun5 可选：跳过 userdata；skipPatch 可选：跳过 Patch XML 阶段；autoReboot 可选：刷完自动复位；xmls 可选：Patch XML 文件路径数组；imagesPath 可选：镜像目录（skipPatch=false 且提供 xmls 时用于应用 Patch）。长任务：进度/完成走 log 事件，可用 edl_stop 中断。",
+                "整包刷写 ROM（firehose 全量刷写）。devprg 编程器路径；digest 摘要文件（必选）；sig 签名文件（欧加 Firehose 必选）；partitions 分区对象数组 {name,lun,start,end,size,file}（name/lun/start/end/size 必填）；port 可选（缺省自动探测 9008）；protectLun5 可选：跳过 userdata；skipPatch 可选：跳过 Patch XML 阶段；autoReboot 可选：刷完自动复位；xmls 可选：Patch XML 文件路径数组；imagesPath 可选：镜像目录（skipPatch=false 且提供 xmls 时用于应用 Patch）。长任务：进度/完成走 log 事件，可用 edl_stop 中断。",
                 "edl.flashRom", @"{
                   ""type"":""object"",""properties"":{
                     ""devprg"":{""type"":""string""},
                     ""digest"":{""type"":""string"",""description"":""摘要文件路径（必选）""},
+                    ""sig"":{""type"":""string"",""description"":""签名文件 Sig *.bin 路径（欧加 Firehose 必选）""},
                     ""port"":{""type"":""string"",""description"":""可选，缺省自动探测""},
                     ""partitions"":{""type"":""array"",""items"":" + PartitionItemWithFileJson + @",""description"":""分区对象数组，必须含 name/lun/start/end/size 和 file""},
                     ""protectLun5"":{""type"":""boolean"",""description"":""跳过 userdata 分区（保护数据）""},
                     ""skipPatch"":{""type"":""boolean"",""description"":""跳过 Patch XML 阶段""},
                     ""autoReboot"":{""type"":""boolean"",""description"":""刷完自动复位设备""},
-                    ""requireDigest"":{""type"":""boolean"",""default"":true,""description"":""是否强制校验摘要文件（默认 true）""},
-                    ""verify"":{""type"":""boolean"",""default"":true,""description"":""编程器加载后是否执行连接与 SHA256 校验（默认 true）""},
+                    ""requireDigest"":{""type"":""boolean"",""enum"":[true],""default"":true,""description"":""MCP 固定要求摘要文件；该开关仅供 GUI 兼容，不接受 false""},
+                    ""verify"":{""type"":""boolean"",""enum"":[true],""default"":true,""description"":""MCP 固定执行连接与 SHA256 校验；该开关仅供 GUI 兼容，不接受 false""},
                     ""options"":{""type"":""object"",""description"":""兼容前端嵌套选项：protectLun5 / skipPatch / autoReboot""},
                     ""xmls"":{""type"":""array"",""items"":{""type"":""string""},""description"":""Patch XML 文件路径""},
                     ""imagesPath"":{""type"":""string"",""description"":""镜像目录，应用 Patch 用""},
                     ""expectedProduct"":{""type"":""string"",""description"":""含引导分区且设备项目号不可读时必填，用于与设备/包内项目号比对""},
                     ""storage"":{""type"":""string"",""enum"":[""ufs"",""emmc""],""default"":""ufs""},
                     ""confirm"":{""type"":""string"",""const"":""FLASH-ROM"",""description"":""破坏性确认词，必须为 FLASH-ROM""}},
-                  ""required"":[""devprg"",""digest"",""partitions"",""confirm""],""additionalProperties"":false}",
+                  ""required"":[""devprg"",""digest"",""sig"",""partitions"",""confirm""],""additionalProperties"":false}",
                 Destructive: true),
 
             Def("edl_stop",

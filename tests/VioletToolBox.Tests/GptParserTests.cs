@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using OplusEdlTool.Services;
+using Payload_Dumper_C_.Core;
 using Xunit;
 
 namespace VioletToolBox.Tests;
@@ -107,10 +108,12 @@ public sealed class GptParserTests
         byte[] data = new byte[entryOffset + entryBytes];
         byte[] header = new byte[92];
         System.Text.Encoding.ASCII.GetBytes("EFI PART").CopyTo(header, 0);
+        BitConverter.GetBytes((uint)92).CopyTo(header, 12);
         BitConverter.GetBytes(2UL).CopyTo(header, 72);
         BitConverter.GetBytes(entryCount).CopyTo(header, 80);
         BitConverter.GetBytes(entrySize).CopyTo(header, 84);
         header.CopyTo(data, sectorSize);
+        WriteGptCrcs(data, sectorSize, entryOffset, entryBytes);
         return data;
     }
 
@@ -127,6 +130,7 @@ public sealed class GptParserTests
         byte[] data = new byte[entryOffset + entryBytes];
         byte[] header = new byte[92];
         System.Text.Encoding.ASCII.GetBytes("EFI PART").CopyTo(header, 0);
+        BitConverter.GetBytes((uint)92).CopyTo(header, 12);
         BitConverter.GetBytes(2UL).CopyTo(header, 72);
         BitConverter.GetBytes(entryCount).CopyTo(header, 80);
         BitConverter.GetBytes(entrySize).CopyTo(header, 84);
@@ -139,7 +143,17 @@ public sealed class GptParserTests
         byte[] name = System.Text.Encoding.Unicode.GetBytes(label);
         name.CopyTo(entry, 56);
         entry.CopyTo(data, entryOffset);
+        WriteGptCrcs(data, sectorSize, entryOffset, entryBytes);
         return data;
+    }
+
+    private static void WriteGptCrcs(byte[] data, int headerOffset, int entryOffset, int entryBytes)
+    {
+        BitConverter.GetBytes(Crc32.Compute(new ReadOnlySpan<byte>(data, entryOffset, entryBytes)))
+            .CopyTo(data, headerOffset + 88);
+        var headerCopy = new ReadOnlySpan<byte>(data, headerOffset, 92).ToArray();
+        BitConverter.GetBytes(0u).CopyTo(headerCopy, 16);
+        BitConverter.GetBytes(Crc32.Compute(headerCopy)).CopyTo(data, headerOffset + 16);
     }
 
     private sealed class TemporaryGptFile : IDisposable

@@ -1,48 +1,40 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Button,
   Card,
-  Chip,
-  Input,
-  Label,
-  ProgressBar,
-  Table,
-  TextField,
-  Tooltip,
   Checkbox,
+  Chip,
+  ProgressBar,
   SearchField,
+  Spinner,
+  Table,
 } from "@heroui/react";
-
-
+import type { Selection } from "@heroui/react";
 import {
-  FolderOpen,
-  FileBox,
-  FileText,
-  Cpu,
-  Upload,
-  Search,
   Database,
-  Save,
-  PenLine,
+  Download,
   Eraser,
+  FolderOpen,
+  HardDrive,
+  RefreshCw,
+  ShieldCheck,
   Square,
-  Play,
-  Trash2,
-  CheckSquare,
-  SquareDashed,
+  Upload,
+  Usb,
 } from "lucide-react";
 import { PageEmpty } from "../components/PageEmpty";
 import { SwitchOption } from "../components/Choice";
+import ConfirmDialog, { type ConfirmSpec } from "../components/ConfirmDialog";
 import { api, onHostEvent } from "../lib/api";
-import { clampPercent } from "../lib/percent";
+import type { VfDoneEvent, VfMode, VfPartition } from "../lib/api";
 import {
-  startDoneWatchdog,
   DoneBuffer,
   DONE_TIMEOUT_MESSAGE,
+  OPERATION,
+  startDoneWatchdog,
   type DoneWatchdog,
 } from "../lib/awaitDone";
-import { ougaRequiresProductBinding } from "../lib/ougaProductBinding";
-import ConfirmDialog, { ConfirmSpec } from "../components/ConfirmDialog";
+import { clampPercent } from "../lib/percent";
 
 interface LogLine {
   level: "info" | "success" | "warn" | "error";
@@ -50,760 +42,715 @@ interface LogLine {
   ts: number;
 }
 
-interface PartitionRow {
-  name: string;
-  lun: string;
-  start: string;
-  end: string;
-  size: string;
-  file: string;
+interface VfWaiter {
+  id: number;
+  epoch?: string;
+  resolve: (event: VfDoneEvent) => void;
+  reject: (error: Error) => void;
 }
 
-interface XmlFileItem {
-  name: string;
-  path: string;
-  selected: boolean;
-}
-
-interface EdlDoneEvent {
-  ok: boolean;
-  error?: string;
-  operationId?: number;
-}
+const rowKey = (part: VfPartition) => `${part.lun}:${part.name}`;
+const fileName = (path: string) => path.split(/[\\/]/).pop() || path;
 
 export default function VisualFlash() {
-  const [devprg, setDevprg] = useState("");
-  const [digest, setDigest] = useState("");
-
-  const [romPath, setRomPath] = useState("");
-  const [romKind, setRomKind] = useState<"unknown" | "official" | "thirdparty">("unknown");
-  const [xmlFiles, setXmlFiles] = useState<XmlFileItem[]>([]);
-  const [imagesPath, setImagesPath] = useState("");
-  const [expectedProduct, setExpectedProduct] = useState("");
-
-  const [port, setPort] = useState<string | null>(null);
-  const [portBusy, setPortBusy] = useState(false);
+  const [deviceMode, setDeviceMode] = useState<VfMode>("none");
+  const [serial, setSerial] = useState("");
+  const [product, setProduct] = useState("");
+  const [slot, setSlot] = useState("");
+  const [unlocked, setUnlocked] = useState("");
+  const [detecting, setDetecting] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [progress, setProgress] = useState(0);
-  const [confirmState, setConfirmState] = useState<ConfirmSpec | null>(null);
+  const [partitions, setPartitions] = useState<VfPartition[]>([]);
+  const [selectedKeys, setSelectedKeys] = useState<Selection>(new Set());
   const [search, setSearch] = useState("");
-  const [partitions, setPartitions] = useState<PartitionRow[]>([]);
-  const [selectedKeys, setSelectedKeys] = useState<Set<string>>(new Set());
   const [logs, setLogs] = useState<LogLine[]>([]);
-  const logRef = useRef<HTMLDivElement>(null);
-  const edlDoneRef = useRef<{ id: number; resolve: (ev: EdlDoneEvent) => void } | null>(null);
-  const edlDoneBufferRef = useRef<DoneBuffer<EdlDoneEvent>>(new DoneBuffer());
+  const [progress, setProgress] = useState(0);
+  const [outputDir, setOutputDir] = useState("");
+  const [xmlFiles, setXmlFiles] = useState<string[]>([]);
+  const [extension, setExtension] = useState<"img" | "bin">("img");
+  const [exportXml, setExportXml] = useState(true);
+  const [autoReboot, setAutoReboot] = useState(false);
+  const [confirmState, setConfirmState] = useState<ConfirmSpec | null>(null);
 
-  const [opts, setOpts] = useState({
-    protectLun5: true,
-    skipPatch: false,
-    autoReboot: false,
-    exportXml: false,
-  });
+  const logRef = useRef<HTMLDivElement>(null);
+  const waiterRef = useRef<VfWaiter | null>(null);
+  const doneBufferRef = useRef(new DoneBuffer<VfDoneEvent>());
+  const activeOperationRef = useRef<number | null>(null);
+  const watchdogRef = useRef<DoneWatchdog | null>(null);
 
   const pushLog = useCallback((level: LogLine["level"], text: string) => {
-    setLogs((l) => [...l.slice(-499), { level, text, ts: Date.now() }]);
+    setLogs((current) => [...current.slice(-499), { level, text, ts: Date.now() }]);
   }, []);
 
-  const runEdlTask = useCallback(
-    async (startText: string, successText: string, submit: () => Promise<unknown>) => {
-      setBusy(true);
-      pushLog("info", startText);
-      let resolveDone!: (ev: EdlDoneEvent) => void;
-      let rejectDone!: (err: Error) => void;
-      const done = new Promise<EdlDoneEvent>((resolve, reject) => {
-        resolveDone = resolve;
-        rejectDone = reject;
-      });
-      let operationId: number | undefined;
-      let watchdog: DoneWatchdog | undefined;
-      try {
-        const ack = (await submit()) as { operationId?: number } | undefined;
-        operationId = ack?.operationId;
-        if (typeof operationId !== "number") {
-          throw new Error("后端未返回任务标识，无法确认完成状态");
-        }
-        const buffered = edlDoneBufferRef.current.take({ operationId });
-        // Drop leftovers from the superseded task before waiting on this one.
-        edlDoneBufferRef.current.clear();
-        if (buffered) {
-          resolveDone(buffered);
-        } else {
-          edlDoneRef.current = { id: operationId, resolve: resolveDone };
-          watchdog = startDoneWatchdog("edl", () => {
-            pushLog("warn", DONE_TIMEOUT_MESSAGE);
-            void api.edlStop().catch(() => undefined);
-            rejectDone(new Error(DONE_TIMEOUT_MESSAGE));
-          });
-        }
-        const result = await done;
-        if (!result.ok) throw new Error(result.error || "后台任务失败");
-        pushLog("success", successText);
-      } catch (e) {
-        pushLog("error", `${successText.replace(/完成$/, "")}失败：${(e as Error).message}`);
-      } finally {
-        watchdog?.clear();
-        if (operationId !== undefined) {
-          edlDoneBufferRef.current.remove({ operationId });
-          if (edlDoneRef.current?.id === operationId) edlDoneRef.current = null;
-        }
-        setBusy(false);
-      }
-    },
-    [pushLog]
-  );
+  const stopWatchdog = useCallback(() => {
+    watchdogRef.current?.clear();
+    watchdogRef.current = null;
+  }, []);
 
   useEffect(() => {
     logRef.current?.scrollTo({ top: logRef.current.scrollHeight });
   }, [logs]);
 
+  useEffect(() => () => {
+    stopWatchdog();
+    waiterRef.current?.reject(new Error("页面已离开，任务状态未确认"));
+    waiterRef.current = null;
+  }, [stopWatchdog]);
+
+  const handleDone = useCallback((event: VfDoneEvent) => {
+    stopWatchdog();
+    activeOperationRef.current = null;
+    setBusy(false);
+    if (!event.ok) {
+      if (event.error === "已取消") pushLog("warn", "可视刷写任务已取消");
+      else pushLog("error", `可视刷写失败：${event.error || "未知错误"}`);
+      return;
+    }
+    if (event.subOperation === "read") {
+      pushLog("success", `回读完成${event.files?.length ? `，共 ${event.files.length} 个文件` : ""}`);
+    } else if (event.subOperation === "backup-gpt") {
+      pushLog("success", "GPT 备份完成");
+    } else if (event.subOperation === "write") {
+      pushLog("success", "选定分区写入完成");
+    } else if (event.subOperation === "erase") {
+      pushLog("success", "选定分区擦除完成");
+    } else {
+      pushLog("success", "操作完成");
+    }
+    if (event.outputDir) {
+      setOutputDir(event.outputDir);
+      pushLog("info", `输出目录：${event.outputDir}`);
+    }
+    if (event.xmlFiles?.length) {
+      setXmlFiles(event.xmlFiles);
+      pushLog("info", `已生成 XML：${event.xmlFiles.map(fileName).join("、")}`);
+    }
+    setProgress(100);
+  }, [pushLog, stopWatchdog]);
+
+  const runVfTask = useCallback(async (
+    action: () => Promise<{ ok: boolean; operationId?: number }>,
+    successLabel: string
+  ) => {
+    if (busy) return;
+    setBusy(true);
+    setProgress(0);
+    setOutputDir("");
+    setXmlFiles([]);
+    let operationId: number | undefined;
+    let watchdog: DoneWatchdog | undefined;
+    try {
+      pushLog("info", `${successLabel}：提交任务...`);
+      const ack = await action();
+      operationId = ack?.operationId;
+      if (!ack?.ok || typeof operationId !== "number") {
+        throw new Error("后端未返回任务标识，无法确认完成状态");
+      }
+
+      const identity = { operation: OPERATION.vf, operationId };
+      activeOperationRef.current = operationId;
+      const buffered = doneBufferRef.current.take(identity);
+      if (buffered) {
+        handleDone(buffered);
+        return;
+      }
+
+      const done = new Promise<VfDoneEvent>((resolveDone, rejectDone) => {
+        waiterRef.current = { id: operationId as number, resolve: resolveDone, reject: rejectDone };
+      });
+      watchdog = startDoneWatchdog("vf", () => {
+        pushLog("warn", DONE_TIMEOUT_MESSAGE);
+        void api.vfStop().catch(() => undefined);
+        const waiter = waiterRef.current;
+        waiterRef.current = null;
+        waiter?.reject(new Error(DONE_TIMEOUT_MESSAGE));
+        setBusy(false);
+        activeOperationRef.current = null;
+      });
+      watchdogRef.current = watchdog;
+      const event = await done;
+      handleDone(event);
+    } catch (error) {
+      stopWatchdog();
+      setBusy(false);
+      activeOperationRef.current = null;
+      pushLog("error", `${successLabel}失败：${(error as Error).message}`);
+    } finally {
+      watchdog?.clear();
+      if (watchdogRef.current === watchdog) watchdogRef.current = null;
+      if (operationId !== undefined) {
+        doneBufferRef.current.remove({ operation: OPERATION.vf, operationId });
+        if (waiterRef.current?.id === operationId) waiterRef.current = null;
+      }
+      setBusy(false);
+    }
+  }, [busy, handleDone, pushLog, stopWatchdog]);
+
   useEffect(() => {
-    return onHostEvent((ev) => {
-      if (ev.method === "log") {
-        const e = ev.args as { level?: string; message?: string; channel?: string };
-        if (e?.channel === "edl" || !e?.channel) {
-          pushLog((e.level as LogLine["level"]) || "info", e.message || "");
+    return onHostEvent((event) => {
+      if (event.method === "log") {
+        const payload = event.args as { level?: string; message?: string; channel?: string } | null | undefined;
+        if (payload?.channel === "vf") {
+          pushLog((payload.level as LogLine["level"]) || "info", payload.message || "");
         }
-      }
-      if (ev.method === "progress") {
-        const p = ev.args as { percent?: number };
-        if (typeof p?.percent === "number") setProgress(clampPercent(p.percent));
-      }
-      if (ev.method === "edl.done") {
-        const result = ev.args as EdlDoneEvent;
+      } else if (event.method === "progress") {
+        const payload = event.args as { percent?: number; operationId?: number } | null | undefined;
+        if (typeof payload?.operationId === "number" &&
+            activeOperationRef.current !== null &&
+            payload.operationId !== activeOperationRef.current) {
+          return;
+        }
+        if (typeof payload?.percent === "number") {
+          setProgress(clampPercent(payload.percent));
+          watchdogRef.current?.bump();
+        }
+      } else if (event.method === "vf.done") {
+        const result = event.args as VfDoneEvent;
         if (typeof result.operationId !== "number") return;
-        if (edlDoneRef.current?.id === result.operationId) {
-          const resolve = edlDoneRef.current.resolve;
-          edlDoneRef.current = null;
-          resolve(result);
+        const current = waiterRef.current;
+        const epochMatches = !current?.epoch || !result.epoch || current.epoch === result.epoch;
+        if (current?.id === result.operationId && epochMatches) {
+          waiterRef.current = null;
+          current.resolve(result);
         } else {
-          edlDoneBufferRef.current.store(result);
+          doneBufferRef.current.store(result);
         }
       }
     });
   }, [pushLog]);
 
-  const pickFile = async (
-    setter: (v: string) => void,
-    title: string,
-    filter: string
-  ) => {
-    const r = await api.filePick(title, filter);
-    if (r?.path) setter(r.path);
-  };
+  const resetTable = useCallback(() => {
+    setPartitions([]);
+    setSelectedKeys(new Set());
+    setProgress(0);
+    setOutputDir("");
+    setXmlFiles([]);
+  }, []);
 
-  const requirePort = (): string | null => {
-    if (!port) {
-      pushLog("warn", "请先检测 9008 端口");
-      return null;
-    }
-    return port;
-  };
-
-  // ---------- Port detection (header status group) ----------
-  const detectPort = async () => {
-    setPortBusy(true);
-    pushLog("info", "正在检测 9008 端口...");
+  const refreshDevice = useCallback(async () => {
+    setDetecting(true);
     try {
-      const r = await api.invoke<{ port: string | null; error?: string } | null>("edl.detect");
-      if (r?.port) {
-        setPort(r.port);
-        pushLog("success", `检测到 9008 端口：${r.port}`);
-      } else {
-        setPort(null);
-        pushLog("warn", r?.error || "未检测到 9008 端口");
-      }
-    } catch (e) {
-      pushLog("error", `检测失败：${(e as Error).message}`);
+      const result = await api.vfDetect();
+      const nextMode = result.mode;
+      if (nextMode !== deviceMode || (result.serial || "") !== serial) resetTable();
+      setDeviceMode(nextMode);
+      setSerial(result.serial || "");
+      setProduct(result.product || result.model || "");
+      setSlot(result.slot || "");
+      setUnlocked(result.unlocked || "");
+      if (nextMode === "none") pushLog("warn", result.message || "未检测到设备");
+      else pushLog("success", `${nextMode === "adb" ? "ADB" : "Fastboot"} 设备已连接：${result.serial}${result.product ? ` / ${result.product}` : ""}`);
+    } catch (error) {
+      pushLog("error", `设备检测失败：${(error as Error).message}`);
+    } finally {
+      setDetecting(false);
     }
-    setPortBusy(false);
-  };
+  }, [deviceMode, pushLog, resetTable, serial]);
 
-  // ---------- Enter Firehose (left side column primary button) ----------
-  const enterFirehose = async () => {
-    if (!requirePort()) return;
-    if (!devprg) {
-      pushLog("warn", "请先选择设备编程器 devprg*.mbn 文件");
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    void refreshDevice();
+    // Detection only runs on mount; the refresh button handles later reconnects.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const filtered = useMemo(() => {
+    const query = search.trim().toLowerCase();
+    if (!query) return partitions;
+    return partitions.filter((part) =>
+      part.name.toLowerCase().includes(query) ||
+      String(part.lun).includes(query) ||
+      part.size.toLowerCase().includes(query)
+    );
+  }, [partitions, search]);
+
+  const selectedRows = useCallback(() => {
+    const keys = selectedKeys === "all"
+      ? new Set(partitions.map(rowKey))
+      : new Set([...selectedKeys].map(String));
+    return partitions.filter((part) => keys.has(rowKey(part)));
+  }, [partitions, selectedKeys]);
+
+  const readTable = useCallback(async () => {
+    if (busy) return;
+    if (deviceMode === "none") {
+      pushLog("warn", "请先连接 ADB 或 Fastboot 设备");
       return;
     }
     setBusy(true);
     setProgress(0);
     try {
-      const r = await api.invoke<{ ok: boolean; error?: string }>("edl.enterFirehose", {
-        port,
-        devprg,
-        digest: digest || null,
-      });
-      if (r.ok) {
-        pushLog("success", "Firehose 会话已建立");
-      } else {
-        pushLog("error", r.error || "进入 Firehose 失败");
-      }
-    } catch (e) {
-      pushLog("error", `进入 Firehose 失败：${(e as Error).message}`);
+      pushLog("info", deviceMode === "adb" ? "读取 ADB 物理 GPT..." : "读取 Fastboot 分区表...");
+      const result = await api.vfReadTable(deviceMode);
+      setPartitions(result.partitions || []);
+      setSelectedKeys(new Set());
+      setSerial(result.serial || serial);
+      setProduct(result.product || product);
+      pushLog("success", `读取到 ${result.partitions?.length ?? 0} 个分区`);
+    } catch (error) {
+      pushLog("error", `读分区表失败：${(error as Error).message}`);
+    } finally {
+      setBusy(false);
     }
-    setBusy(false);
-  };
+  }, [busy, deviceMode, product, pushLog, serial]);
 
-  // ---------- ROM package loading ----------
-  const loadRomResult = (r: {
-    romPath: string;
-    imagesPath: string;
-    isThirdParty: boolean;
-    xmlFiles: { name: string; path: string }[];
-  }) => {
-    setRomPath(r.romPath);
-    setRomKind(r.isThirdParty ? "thirdparty" : "official");
-    setXmlFiles((r.xmlFiles || []).map((x) => ({ ...x, selected: false })));
-    setImagesPath(r.imagesPath || "");
-    pushLog(
-      "success",
-      `ROM 包已加载：${r.romPath}（${r.isThirdParty ? "第三方包" : "官方包"}，${r.xmlFiles?.length ?? 0} 个 rawprogram XML）`
+  const bindFile = useCallback(async (part: VfPartition) => {
+    const picked = await api.filePick(
+      `选择 ${part.name} 分区镜像`,
+      "镜像文件 (*.img;*.bin)|*.img;*.bin|所有文件 (*.*)|*.*"
     );
-  };
+    if (!picked?.path) return;
+    setPartitions((current) => current.map((item) =>
+      item.name === part.name && item.lun === part.lun ? { ...item, file: picked.path } : item
+    ));
+    setSelectedKeys((current) => {
+      const keys = current === "all" ? new Set(partitions.map(rowKey)) : new Set([...current].map(String));
+      keys.add(rowKey(part));
+      return keys;
+    });
+    pushLog("info", `${part.name} <- ${picked.path}`);
+  }, [partitions, pushLog]);
 
-  const pickRomFolder = async () => {
-    const r = await api.folderPick("选择 ROM 文件夹");
-    if (!r?.path) return;
-    setBusy(true);
-    pushLog("info", `正在识别 ROM 目录：${r.path} ...`);
-    try {
-      const res = await api.vfLoadRomFolder(r.path);
-      loadRomResult(res);
-      // The folder path always reports isThirdParty=false and classification is off, so official/third-party badges are hidden.
-      setRomKind("unknown");
-    } catch (e) {
-      pushLog("error", `ROM 目录识别失败：${(e as Error).message}`);
-    }
-    setBusy(false);
-  };
-
-  const pickRomFile = async () => {
-    const r = await api.filePick("选择 OFP 或 OPS 加密 ROM 文件", "ROM 文件 (*.ofp;*.ops)|*.ofp;*.ops|所有文件 (*.*)|*.*");
-    if (!r?.path) return;
-    setBusy(true);
-    pushLog("info", `正在解密解压 ROM 包：${r.path} ...`);
-    try {
-      const res = await api.vfLoadRomFile(r.path);
-      loadRomResult(res);
-    } catch (e) {
-      pushLog("error", `ROM 解密解压失败：${(e as Error).message}`);
-    }
-    setBusy(false);
-  };
-
-  const setXmlSelected = (path: string, selected: boolean) =>
-    setXmlFiles((xs) => xs.map((x) => (x.path === path ? { ...x, selected } : x)));
-
-  // ---------- Partition table preview ----------
-  const loadXmlPreview = async () => {
-    const r = await api.filePick("选择 rawprogram XML 文件", "XML 文件 (*.xml)|*.xml");
-    if (!r?.path) return;
-    pushLog("info", `解析分区表：${r.path}`);
-    try {
-      const parsed = await api.invoke<PartitionRow[]>("edl.parseXml", { path: r.path });
-      setPartitions(parsed || []);
-      setSelectedKeys(new Set());
-      pushLog("success", `解析到 ${parsed?.length ?? 0} 个分区`);
-    } catch (e) {
-      pushLog("error", `分区解析失败：${(e as Error).message}`);
-    }
-  };
-
-  const selectedPartitions = () => partitions.filter((p) => selectedKeys.has(p.name));
-
-  // ---------- Partition operations (real EdlService long tasks) ----------
-  const readTable = async () => {
-    const p = requirePort();
-    if (!p) return;
-    setBusy(true);
-    pushLog("info", "等待 EDL 端口，读取设备分区表...");
-    try {
-      const parts = await api.edlReadTable(p);
-      setPartitions(parts || []);
-      setSelectedKeys(new Set());
-      pushLog("success", `读取到 ${parts?.length ?? 0} 个分区`);
-    } catch (e) {
-      pushLog("error", `读取分区表失败：${(e as Error).message}`);
-    }
-    setBusy(false);
-  };
-
-  const backupSelected = async () => {
-    const p = requirePort();
-    if (!p) return;
-    const sel = selectedPartitions();
-    if (sel.length === 0) {
-      pushLog("warn", "未选择任何分区");
+  const readSelected = useCallback(async () => {
+    if (deviceMode !== "adb") {
+      pushLog("warn", "回读分区需要设备处于 ADB 模式，并已授予 root 权限");
       return;
     }
-    const dest = await api.folderPick("选择备份输出文件夹");
-    if (!dest?.path) return;
-    await runEdlTask(`开始备份 ${sel.length} 个选定分区 -> ${dest.path} ...`, "备份完成", () =>
-      api.edlBackupPartitions({
-        port: p,
-        partitions: sel,
-        destDir: dest.path,
-        exportXml: opts.exportXml,
-      })
-    );
-  };
-
-  const flashSelected = async () => {
-    const p = requirePort();
-    if (!p) return;
-    const sel = selectedPartitions();
-    if (sel.length === 0) {
-      pushLog("warn", "未选择任何分区");
+    const selected = selectedRows();
+    if (selected.length === 0) {
+      pushLog("warn", "请先勾选要回读的分区");
       return;
     }
-    // Destructive op: confirmation dialog (backend also gates confirm=FLASH-BOOT).
+    const folder = await api.folderPick("选择回读输出目录");
+    if (!folder?.path) return;
+    await runVfTask(
+      () => api.vfReadPartitions({
+        destDir: folder.path,
+        extension,
+        exportXml,
+        serial,
+        partitions: selected,
+      }),
+      `回读 ${selected.length} 个分区`
+    );
+  }, [deviceMode, exportXml, extension, pushLog, runVfTask, selectedRows, serial]);
+
+  const backupGpt = useCallback(async () => {
+    if (deviceMode !== "adb") {
+      pushLog("warn", "GPT 备份需要 ADB + root");
+      return;
+    }
+    const folder = await api.folderPick("选择 GPT 备份目录");
+    if (!folder?.path) return;
+    await runVfTask(
+      () => api.vfBackupGpt({ destDir: folder.path, exportXml, serial }),
+      "备份 GPT"
+    );
+  }, [deviceMode, exportXml, pushLog, runVfTask, serial]);
+
+  const writeSelected = useCallback(() => {
+    if (deviceMode === "none") {
+      pushLog("warn", "请先连接设备");
+      return;
+    }
+    const rows = selectedRows();
+    const targets = rows.filter((part) => part.file);
+    if (targets.length === 0) {
+      pushLog("warn", "请先勾选分区并绑定镜像文件");
+      return;
+    }
+    if (targets.length !== rows.length) {
+      pushLog("warn", `已忽略 ${rows.length - targets.length} 个没有镜像文件的分区`);
+    }
+    const blocked = targets.filter((part) => !part.writable);
+    if (blocked.length > 0) {
+      pushLog("error", `关键/未知分区不能写入：${blocked.map((part) => part.name).join("、")}`);
+      return;
+    }
     setConfirmState({
-      title: `刷入 ${sel.length} 个选定分区`,
+      title: `写入 ${targets.length} 个选定分区`,
       description:
-        `将向设备刷写以下分区镜像：\n${sel.slice(0, 8).map((x) => `  · ${x.name}`).join("\n")}${sel.length > 8 ? `\n  · ... 等共 ${sel.length} 个` : ""}\n\n` +
-        `⚠️ 刷写覆盖分区内容，镜像不匹配可能导致设备无法开机。\n关键分区已被工具锁定拒绝刷写。`,
+        `将依次用绑定镜像覆盖：${targets.slice(0, 6).map((part) => part.name).join("、")}${targets.length > 6 ? " 等" : ""}。\n\n` +
+        `⚠️ 镜像与分区不匹配可能导致设备无法开机；写入前会重新读取设备 GPT 并核对 LUN/LBA/容量。\n` +
+        `关键分区、未知分区和数据分区已被门禁拒绝。`,
       confirmText: "FLASH-BOOT",
-      action: () =>
-        runEdlTask(`开始刷写 ${sel.length} 个选定分区...`, "刷写完成", () =>
-          api.edlFlashSelected({
-            port: p,
-            partitions: sel,
-            imagesPath: imagesPath || undefined,
-            options: {
-              protectLun5: opts.protectLun5,
-              skipPatch: opts.skipPatch,
-              autoReboot: opts.autoReboot,
-            },
-            confirm: "FLASH-BOOT",
-          })
-        ),
+      confirmLabel: "确认写入",
+      action: () => void runVfTask(
+        () => api.vfWriteSelected({
+          mode: deviceMode === "adb" ? "adb" : "fastboot",
+          partitions: targets,
+          reboot: autoReboot,
+          confirm: "FLASH-BOOT",
+          serial,
+        }),
+        `写入 ${targets.length} 个分区`
+      ),
     });
-  };
+  }, [autoReboot, deviceMode, pushLog, runVfTask, selectedRows, serial]);
 
-  const eraseSelected = async () => {
-    const p = requirePort();
-    if (!p) return;
-    const sel = selectedPartitions();
-    if (sel.length === 0) {
-      pushLog("warn", "未选择任何分区");
+  const eraseSelected = useCallback(() => {
+    if (deviceMode === "none") {
+      pushLog("warn", "请先连接设备");
       return;
     }
-    // Destructive op: confirmation dialog (backend also gates confirm=ERASE; locked critical partitions are rejected).
+    const targets = selectedRows();
+    if (targets.length === 0) {
+      pushLog("warn", "请先勾选要擦除的分区");
+      return;
+    }
+    const blocked = targets.filter((part) => !part.erasable);
+    if (blocked.length > 0) {
+      pushLog("error", `关键/引导/未知分区不能擦除：${blocked.map((part) => part.name).join("、")}`);
+      return;
+    }
     setConfirmState({
-      title: `擦除 ${sel.length} 个选定分区`,
+      title: `擦除 ${targets.length} 个选定分区`,
       description:
-        `将擦除以下分区：\n${sel.slice(0, 8).map((x) => `  · ${x.name}`).join("\n")}${sel.length > 8 ? `\n  · ... 等共 ${sel.length} 个` : ""}\n\n` +
-        `⚠️ 擦除后数据不可恢复，擦除不当会导致黑砖！\n关键/引导分区已被工具锁定拒绝擦除。`,
+        `将清空以下分区：${targets.slice(0, 6).map((part) => part.name).join("、")}${targets.length > 6 ? " 等" : ""}。\n\n` +
+        `⚠️ 擦除不可恢复，部分分区被擦除后设备将无法开机。\n` +
+        `关键、引导和未知分区会被后端直接拒绝；请确认选择无误。`,
       confirmText: "ERASE",
-      action: () =>
-        (async () => {
-          pushLog("warn", `开始擦除 ${sel.length} 个选定分区（不可恢复）...`);
-          await runEdlTask(`正在擦除 ${sel.length} 个选定分区...`, "擦除完成", () =>
-            api.edlErasePartitions({ port: p, partitions: sel, confirm: "ERASE" })
-          );
-        })(),
+      confirmLabel: "确认擦除",
+      action: () => void runVfTask(
+        () => api.vfEraseSelected({
+          mode: deviceMode === "adb" ? "adb" : "fastboot",
+          partitions: targets,
+          confirm: "ERASE",
+          serial,
+        }),
+        `擦除 ${targets.length} 个分区`
+      ),
     });
-  };
+  }, [deviceMode, pushLog, runVfTask, selectedRows, serial]);
 
-  const startFlash = async () => {
-    if (!devprg || !digest) {
-      pushLog("warn", "开始刷入需先加载 DevPrg 和 Digest 文件（必选）");
-      return;
-    }
-    const sel = selectedPartitions();
-    if (sel.length === 0) {
-      pushLog("warn", "未选择任何分区");
-      return;
-    }
-    const requiresBinding = ougaRequiresProductBinding(sel.map((x) => x.name));
-    const productCode = expectedProduct.trim();
-    if (requiresBinding && !productCode) {
-      pushLog(
-        "error",
-        "所选包含引导类分区（abl/xbl/xbl_config/aop/tz/hyp/keymaster/bootloader 等），必须填写机型/项目号（expectedProduct），已阻断提交"
-      );
-      return;
-    }
-    // Destructive op: confirmation dialog (backend also gates confirm=FLASH-ROM).
-    setConfirmState({
-      title: "开始完整刷入流程",
-      description:
-        `将进入 Firehose 并执行完整刷写：GPT -> 普通分区 -> Patch XML（${sel.length} 个分区）。\n\n` +
-        `⚠️ 完整刷写会覆盖关键分区，固件与机型不匹配可能导致设备无法开机；\n刷写过程中请勿断开数据线/断电。`,
-      confirmText: "FLASH-ROM",
-      confirmLabel: "开始刷入",
-      action: () =>
-        (async () => {
-          setProgress(0);
-          await runEdlTask(
-            "开始完整刷入流程（进入 Firehose -> GPT -> 普通分区 -> Patch XML）...",
-            "所有操作完成",
-            () =>
-              api.edlFlashRom({
-                devprg,
-                digest,
-                partitions: sel,
-                options: {
-                  protectLun5: opts.protectLun5,
-                  skipPatch: opts.skipPatch,
-                  autoReboot: opts.autoReboot,
-                },
-                xmls: xmlFiles.filter((x) => x.selected).map((x) => ({ name: x.name, path: x.path })),
-                imagesPath: imagesPath || undefined,
-                expectedProduct: requiresBinding ? productCode : undefined,
-                confirm: "FLASH-ROM",
-              })
-          );
-        })(),
-    });
-  };
-
-  const stopTask = async () => {
+  const stopTask = useCallback(async () => {
     try {
-      await api.edlStop();
-      pushLog("info", "正在停止当前操作...");
-    } catch (e) {
-      pushLog("warn", `停止信号发送失败：${(e as Error).message}`);
+      await api.vfStop();
+      pushLog("warn", "已发送停止信号；当前设备写入会完整落盘后再停止");
+    } catch (error) {
+      pushLog("error", `停止失败：${(error as Error).message}`);
     }
-  };
+  }, [pushLog]);
 
-  const filtered = partitions.filter((p) =>
-    p.name.toLowerCase().includes(search.toLowerCase())
-  );
-
-  const onSelectionChange = (keys: "all" | Set<unknown>) =>
-    setSelectedKeys(
-      keys === "all" ? new Set(partitions.map((p) => p.name)) : new Set([...keys].map(String))
-    );
-
-  // Compact config row: input flex-1, browse button right-aligned on the same row.
-  const compactField = (
-    label: string,
-    value: string,
-    onChange: (v: string) => void,
-    browse: () => void
-  ) => (
-    <div className="flex items-end gap-2">
-      <TextField value={value} onChange={onChange} isReadOnly className="min-w-0 flex-1">
-        <Label>{label}</Label>
-        <Input placeholder="选择文件" />
-      </TextField>
-      <Button variant="ghost" size="sm" onPress={browse} className="shrink-0">
-        浏览
-      </Button>
-    </div>
-  );
+  const modeLabel = deviceMode === "adb" ? "ADB" : deviceMode === "fastboot" ? "Fastboot" : "未连接";
+  const modeColor = deviceMode === "none" ? "default" : "success";
+  const allReadOnly = partitions.length > 0 && partitions.every((part) => !part.writable);
 
   return (
-    <div className="mx-auto flex max-w-[1400px] flex-col gap-4 px-6 py-6">
-      {/* Header: title | status group + detected port */}
-      <div className="flex items-start justify-between">
+    <>
+      <div className="mb-5 flex items-start justify-between gap-4">
         <div>
           <h1 className="page-title">可视刷写</h1>
-          <p className="page-subtitle">
-            Firehose 可视化分区读写 · 备份 · 擦除 · ROM 刷入
-          </p>
+          <p className="page-subtitle">ADB / Fastboot 分区表 · 回读 / 写入 / 擦除 · GPT 与 XML 备份</p>
         </div>
-        <div className="flex items-center gap-3">
-          <Chip color={port ? "success" : "default"} variant="soft" size="md">
-            {port ? `9008端口：${port}` : "9008端口：未检测到"}
+        <div className="flex items-center gap-2">
+          <Chip color={modeColor} variant="soft" size="md">
+            <Usb size={13} className="me-1" />
+            {modeLabel}
           </Chip>
-          <Button variant="secondary" size="sm" onPress={detectPort} isDisabled={portBusy}>
-            <Search size={14} />
-            检测端口
+          <Button variant="primary" size="md" onPress={() => void refreshDevice()} isDisabled={detecting || busy}>
+            <RefreshCw size={15} className={detecting ? "animate-spin" : ""} />
+            检测设备
           </Button>
         </div>
       </div>
 
-      <div className="grid grid-cols-[320px_minmax(0,1fr)] gap-4">
-        {/* Left side column: Firehose config + ROM package */}
+      <div className="mb-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
         <Card>
-          <Card.Header>
-            <h2 className="card__title flex items-center gap-2 text-[15px]">
-              <Cpu size={16} className="text-accent" /> 刷写配置
-            </h2>
-          </Card.Header>
-          <Card.Content className="flex flex-col gap-3">
-            {compactField(
-              "devprg*.mbn 设备编程器",
-              devprg,
-              setDevprg,
-              () => pickFile(setDevprg, "选择设备编程器", "MBM 文件 (*.mbn)|*.mbn|所有文件 (*.*)|*.*")
-            )}
-            {compactField(
-              "摘要 *.bin（必选）",
-              digest,
-              setDigest,
-              () => pickFile(setDigest, "选择摘要文件", "BIN 文件 (*.bin)|*.bin|所有文件 (*.*)|*.*")
-            )}
-
-            <Button variant="primary" fullWidth size="md" onPress={enterFirehose} isDisabled={busy || !devprg || !port}>
-              <Upload size={15} />
-              进入 Firehose
-            </Button>
-
-            <div className="my-1 h-px bg-foreground/10" />
-
-            <div className="flex items-center justify-between">
-              <span className="text-[13px] font-semibold">ROM 包</span>
-              {romPath && romKind !== "unknown" && (
-                <span className="text-[12px] text-foreground/50">
-                  {romKind === "thirdparty" ? "第三方包" : "官方包"}
-                </span>
-              )}
-            </div>
-            <div className="flex gap-2">
-              <Button variant="secondary" size="sm" className="flex-1" onPress={pickRomFolder}>
-                <FolderOpen size={13} />
-                ROM 文件夹
-              </Button>
-              <Button variant="secondary" size="sm" className="flex-1" onPress={pickRomFile}>
-                <FileBox size={13} />
-                OFP / OPS
-              </Button>
-            </div>
-            <TextField value={romPath} onChange={setRomPath} isReadOnly>
-              <Label>ROM 路径</Label>
-              <Input placeholder="未加载" />
-            </TextField>
-
-            <div>
-              <div className="mb-1.5 flex items-center justify-between">
-                <span className="text-[12.5px] font-medium text-foreground/70">
-                  rawprogram XML（{xmlFiles.length}）
-                </span>
-                <div className="flex gap-1">
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    onPress={() => setXmlFiles((xs) => xs.map((x) => ({ ...x, selected: true })))}
-                  >
-                    <CheckSquare size={12} />
-                    全选
-                  </Button>
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    onPress={() => setXmlFiles((xs) => xs.map((x) => ({ ...x, selected: false })))}
-                  >
-                    <SquareDashed size={12} />
-                    全不选
-                  </Button>
-                </div>
-              </div>
-              <div className="max-h-32 overflow-auto rounded-xl border border-foreground/10 p-2">
-                {xmlFiles.length === 0 ? (
-                  <p className="py-2 text-center text-[12px] text-foreground/35">加载 ROM 包后显示</p>
-                ) : (
-                  xmlFiles.map((x) => (
-                    <Checkbox
-                      key={x.path}
-                      isSelected={x.selected}
-                      onChange={() => setXmlSelected(x.path, !x.selected)}
-                      aria-label="选择应用"
-                      className="w-full gap-2 rounded-lg px-1.5 py-1 text-[12px] hover:bg-accent/5"
-                    >
-                      <Checkbox.Content>
-                        <Checkbox.Control>
-                          <Checkbox.Indicator />
-                        </Checkbox.Control>
-                        <span className="truncate text-foreground/75">{x.name}</span>
-                      </Checkbox.Content>
-                    </Checkbox>
-                  ))
-                )}
-              </div>
-            </div>
-
-            <Button variant="ghost" size="sm" onPress={loadXmlPreview}>
-              <Database size={13} />
-              加载 XML 预览分区表
-            </Button>
-
-            <div>
-              <Label>机型/项目号（expectedProduct）</Label>
-              <TextField value={expectedProduct} onChange={setExpectedProduct} className="mt-1.5 w-full">
-                <Input placeholder="如 casablanca / 项目代号" />
-              </TextField>
-              <p className="mt-1 text-[12px] text-foreground/50">
-                含引导类分区（abl/xbl/xbl_config/aop/tz/hyp/keymaster/bootloader 等）的整包必填，用于与包内/设备项目号比对；纯数据分区包（仅 super/userdata 等）可留空。
-              </p>
-            </div>
-
-            <div className="my-1 h-px bg-foreground/10" />
-
-            <div className="flex flex-col gap-2">
-              {(
-                [
-                  { key: "protectLun5", label: "保护 LUN5（跳过用户数据区）", pending: false },
-                  { key: "skipPatch", label: "跳过 Patch XML", pending: false },
-                  { key: "autoReboot", label: "刷后自动重启", pending: false },
-                  { key: "exportXml", label: "备份后导出 rawprogram XML", pending: false },
-                ] as const
-              ).map((o) => (
-                <Tooltip key={o.key} delay={0} isDisabled={!o.pending}>
-                  <div>
-                    <SwitchOption
-                      label={o.label}
-                      labelClassName={
-                        o.pending
-                          ? "text-[12px] text-foreground/35"
-                          : "text-[12px] text-foreground/70"
-                      }
-                      isSelected={opts[o.key]}
-                      onChange={(v) => setOpts((s) => ({ ...s, [o.key]: v }))}
-                      isDisabled={o.pending}
-                    />
-                  </div>
-                  <Tooltip.Content><p>当前版本后端未生效</p></Tooltip.Content>
-                </Tooltip>
-              ))}
+          <Card.Content className="px-4 py-3">
+            <div className="text-[11px] uppercase tracking-[0.14em] text-foreground/45">连接模式</div>
+            <div className="mt-1 text-[14px] font-semibold">{modeLabel}</div>
+            <div className="mt-0.5 truncate text-[11.5px] text-foreground/50">{serial || "未检测到设备"}</div>
+          </Card.Content>
+        </Card>
+        <Card>
+          <Card.Content className="px-4 py-3">
+            <div className="text-[11px] uppercase tracking-[0.14em] text-foreground/45">机型 / 项目</div>
+            <div className="mt-1 truncate text-[14px] font-semibold">{product || "-"}</div>
+            <div className="mt-0.5 text-[11.5px] text-foreground/50">{slot ? `槽位 ${slot}` : "槽位未知"}</div>
+          </Card.Content>
+        </Card>
+        <Card>
+          <Card.Content className="px-4 py-3">
+            <div className="text-[11px] uppercase tracking-[0.14em] text-foreground/45">Bootloader</div>
+            <div className="mt-1 text-[14px] font-semibold">{unlocked || "-"}</div>
+            <div className="mt-0.5 text-[11.5px] text-foreground/50">写入前会复核安全门禁</div>
+          </Card.Content>
+        </Card>
+        <Card>
+          <Card.Content className="px-4 py-3">
+            <div className="text-[11px] uppercase tracking-[0.14em] text-foreground/45">分区表</div>
+            <div className="mt-1 text-[14px] font-semibold">{partitions.length ? `${partitions.length} 个分区` : "尚未读取"}</div>
+            <div className="mt-0.5 text-[11.5px] text-foreground/50">
+              {deviceMode === "adb" ? "物理 GPT + CRC 校验" : deviceMode === "fastboot" ? "getvar all" : "连接后可读取"}
             </div>
           </Card.Content>
         </Card>
+      </div>
 
-        {/* Main column: partition table (core area) */}
+      <div className="grid grid-cols-1 items-start gap-4 xl:grid-cols-[minmax(0,1fr)_360px]">
         <Card className="flex min-w-0 flex-col">
-          <Card.Header className="flex items-center justify-between gap-2">
+          <Card.Header className="flex flex-wrap items-center justify-between gap-2">
             <h2 className="card__title flex items-center gap-2 text-[15px]">
               <Database size={16} className="text-accent" /> 分区表
-              <Chip color="default" variant="soft" size="sm">
-                已选 {selectedPartitions().length} 个
-              </Chip>
             </h2>
-            <div className="w-52"><SearchField value={search} onChange={setSearch} className="w-full"><SearchField.Group><SearchField.Input placeholder="搜索分区名称" /><SearchField.ClearButton /></SearchField.Group></SearchField></div>
+            <div className="flex items-center gap-2">
+              <div className="w-44">
+                <SearchField value={search} onChange={setSearch} className="w-full">
+                  <SearchField.Group>
+                    <SearchField.Input placeholder="搜索分区 / LUN / 大小" />
+                    <SearchField.ClearButton />
+                  </SearchField.Group>
+                </SearchField>
+              </div>
+              <Button variant="secondary" size="sm" onPress={() => void readTable()} isDisabled={busy || deviceMode === "none"}>
+                <HardDrive size={13} />
+                {deviceMode === "fastboot" ? "读分区表[FB]" : "读分区表[ADB]"}
+              </Button>
+            </div>
           </Card.Header>
-          <Card.Content className="min-h-0 flex-1 overflow-auto">
+          <Card.Content className="min-h-[420px] overflow-auto">
             {filtered.length === 0 ? (
               <PageEmpty
                 icon={<Database size={22} />}
-                title={partitions.length === 0 ? "未读取到分区" : "无匹配分区"}
+                title={partitions.length === 0 ? "尚未读取分区表" : "无匹配分区"}
                 hint={
                   partitions.length === 0
-                    ? "加载 XML 预览或连接设备读取分区表"
+                    ? deviceMode === "adb"
+                      ? "ADB + root 下点击「读分区表[ADB]」，读取物理 GPT"
+                      : deviceMode === "fastboot"
+                        ? "点击「读分区表[FB]」读取 getvar all"
+                        : "先连接 ADB 或 Fastboot 设备"
                     : "换个关键词试试"
                 }
               />
             ) : (
-              <Table aria-label="分区表">
+              <Table>
                 <Table.ScrollContainer>
                   <Table.Content
+                    aria-label="可视刷写分区表"
+                    className="text-[12.5px]"
                     selectionMode="multiple"
-                    className="min-w-[640px] text-[12.5px]"
                     selectedKeys={selectedKeys}
-                    onSelectionChange={onSelectionChange}
+                    onSelectionChange={setSelectedKeys}
                   >
                     <Table.Header>
-                      <Table.Column isRowHeader>名称</Table.Column>
+                      <Table.Column className="w-10 pe-0">
+                        <Checkbox slot="selection" aria-label="全选" />
+                      </Table.Column>
+                      <Table.Column isRowHeader>分区</Table.Column>
                       <Table.Column>LUN</Table.Column>
-                      <Table.Column>起始</Table.Column>
-                      <Table.Column>大小</Table.Column>
-                      <Table.Column>文件</Table.Column>
+                      <Table.Column>起始 / 结束</Table.Column>
+                      <Table.Column>容量</Table.Column>
+                      <Table.Column>状态</Table.Column>
+                      <Table.Column>镜像文件</Table.Column>
+                      <Table.Column>操作</Table.Column>
                     </Table.Header>
-                    <Table.Body items={filtered}>
-                      {(p) => (
-                        <Table.Row id={p.name}>
-                          <Table.Cell className="font-medium">{p.name}</Table.Cell>
-                          <Table.Cell className="text-foreground/60">{p.lun}</Table.Cell>
-                          <Table.Cell className="text-foreground/60">{p.start}</Table.Cell>
-                          <Table.Cell className="text-foreground/60">{p.size}</Table.Cell>
-                          <Table.Cell className="max-w-40 truncate text-foreground/60">{p.file}</Table.Cell>
+                    <Table.Body>
+                      {filtered.map((part) => (
+                        <Table.Row key={rowKey(part)} id={rowKey(part)}>
+                          <Table.Cell className="pe-0">
+                            <Checkbox slot="selection" aria-label={`选择 ${part.name}`} />
+                          </Table.Cell>
+                          <Table.Cell>
+                            <div className="font-medium">{part.name}</div>
+                            <div className="text-[11px] text-foreground/45">{part.blockName || "fastboot"}</div>
+                          </Table.Cell>
+                          <Table.Cell className="text-foreground/60">{part.lun >= 0 ? part.lun : "-"}</Table.Cell>
+                          <Table.Cell className="whitespace-nowrap text-foreground/60">
+                            {part.start === "-" ? "-" : `${part.start} / ${part.end}`}
+                          </Table.Cell>
+                          <Table.Cell className="whitespace-nowrap text-foreground/60">{part.size}</Table.Cell>
+                          <Table.Cell>
+                            <div className="flex flex-wrap gap-1">
+                              {part.writable ? <Chip color="success" variant="soft" size="sm">可写</Chip> : null}
+                              {part.erasable ? <Chip color="warning" variant="soft" size="sm">可擦</Chip> : null}
+                              {!part.writable && !part.erasable ? <Chip color="default" variant="soft" size="sm">只读</Chip> : null}
+                            </div>
+                          </Table.Cell>
+                          <Table.Cell>
+                            <div className="max-w-44 truncate text-foreground/60" title={part.file || "未绑定镜像"}>
+                              {part.file ? fileName(part.file) : "-"}
+                            </div>
+                          </Table.Cell>
+                          <Table.Cell>
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              onPress={() => void bindFile(part)}
+                              isDisabled={busy || !part.writable}
+                            >
+                              <FolderOpen size={13} />
+                              绑定
+                            </Button>
+                          </Table.Cell>
                         </Table.Row>
-                      )}
+                      ))}
                     </Table.Body>
                   </Table.Content>
                 </Table.ScrollContainer>
               </Table>
             )}
           </Card.Content>
-          <Card.Footer className="flex flex-col gap-2 border-t border-foreground/10">
-            <div className="flex flex-wrap items-center gap-2">
-              <Button variant="secondary" size="sm" onPress={readTable} isDisabled={busy}>
-                <Database size={13} />
-                读分区表
-              </Button>
-              <Button variant="secondary" size="sm" onPress={backupSelected} isDisabled={busy}>
-                <Save size={13} />
-                备份选定
-              </Button>
-              <Button variant="primary" size="sm" onPress={flashSelected} isDisabled={busy}>
-                <PenLine size={13} />
-                写入选定
-              </Button>
-              {/* Dangerous actions separated from primary actions: divider + pushed to the end of the group */}
-              <div className="mx-1 h-5 w-px bg-foreground/15" />
-              <Button variant="danger" size="sm" onPress={eraseSelected} isDisabled={busy}>
-                <Eraser size={13} />
-                擦除选定
-              </Button>
-              <Button variant="ghost" size="sm" onPress={stopTask}>
-                <Square size={13} />
-                停止
-              </Button>
-            </div>
-            <div className="h-px bg-foreground/10" />
-            <Button variant="primary" size="md" fullWidth onPress={startFlash} isDisabled={busy || !port}>
-              <Play size={15} />
-              开始刷入
+          <Card.Footer className="flex flex-wrap items-center gap-2 border-t border-foreground/10">
+            <Button
+              variant="primary"
+              size="sm"
+              className="flex-1"
+              onPress={writeSelected}
+              isDisabled={busy || deviceMode === "none" || allReadOnly}
+            >
+              <Upload size={13} />
+              写入选定
+            </Button>
+            <Button
+              variant="tertiary"
+              size="sm"
+              className="flex-1"
+              onPress={() => void readSelected()}
+              isDisabled={busy || deviceMode !== "adb"}
+            >
+              <Download size={13} />
+              回读选定
+            </Button>
+            <Button
+              variant="tertiary"
+              size="sm"
+              className="flex-1"
+              onPress={() => void backupGpt()}
+              isDisabled={busy || deviceMode !== "adb"}
+            >
+              <ShieldCheck size={13} />
+              备份 GPT
+            </Button>
+            <Button variant="danger" size="sm" className="flex-1" onPress={eraseSelected} isDisabled={busy || deviceMode === "none"}>
+              <Eraser size={13} />
+              擦除选定
+            </Button>
+            <Button variant="tertiary" size="sm" onPress={() => void stopTask()} isDisabled={!busy}>
+              <Square size={13} />
+              停止
             </Button>
           </Card.Footer>
         </Card>
-      </div>
 
-      {/* Bottom full-width log bar */}
-      <div className="shrink-0 overflow-hidden rounded-2xl border border-foreground/10 bg-foreground/[0.03]">
-        <div className="flex items-center justify-between px-3 pt-2">
-          <span className="flex items-center gap-2 text-[13px] font-semibold">
-            <FileText size={14} className="text-accent" /> 日志
-          </span>
-          <Tooltip delay={0}><Button
-            variant="ghost"
-            size="sm"
-            isIconOnly
-            onPress={() => setLogs([])}
-            aria-label="清空日志"
-          >
-            <Trash2 size={14} />
-          </Button><Tooltip.Content><p>清空日志</p></Tooltip.Content></Tooltip>
-        </div>
-        <div
-          ref={logRef}
-          className="mono-log h-44 overflow-y-auto p-3 text-[11.5px] leading-relaxed"
-        >
-          {logs.length === 0 ? (
-            <PageEmpty title="暂无日志" hint="操作日志将在此显示" />
-          ) : (
-            logs.map((l, i) => (
-              <p
-                key={i}
-                className={
-                  l.level === "success"
-                    ? "text-success"
-                    : l.level === "warn"
-                      ? "text-warning"
-                      : l.level === "error"
-                        ? "text-danger"
-                        : "text-foreground/70"
-                }
-              >
-                {l.text}
+        <div className="flex flex-col gap-4">
+          <Card>
+            <Card.Header>
+              <h2 className="card__title flex items-center gap-2 text-[15px]">
+                <Upload size={16} className="text-accent" /> 回读与导出
+              </h2>
+            </Card.Header>
+            <Card.Content className="flex flex-col gap-3">
+              <div>
+                <div className="mb-1.5 text-[12.5px] font-medium text-foreground/70">镜像格式</div>
+                <div className="flex gap-1.5">
+                  {(["img", "bin"] as const).map((value) => (
+                    <Button
+                      key={value}
+                      variant="ghost"
+                      size="sm"
+                      onPress={() => setExtension(value)}
+                      className={`h-8 rounded-xl border px-3 text-[12.5px] ${
+                        extension === value
+                          ? "border-accent bg-accent/10 font-medium text-accent"
+                          : "border-foreground/15 text-foreground/60 hover:border-accent/40"
+                      }`}
+                    >
+                      .{value}
+                    </Button>
+                  ))}
+                </div>
+              </div>
+              <SwitchOption
+                isSelected={exportXml}
+                onChange={setExportXml}
+                label="回读后生成 rawprogram XML"
+                labelClassName="text-[12.5px] text-foreground/70"
+              />
+              <p className="text-[11.5px] leading-relaxed text-foreground/45">
+                XML 只会引用与 GPT 容量逐字节一致的回读文件；GPT 主/备条目会同时导出。
               </p>
-            ))
-          )}
+            </Card.Content>
+          </Card>
+
+          <Card>
+            <Card.Header>
+              <h2 className="card__title flex items-center gap-2 text-[15px]">
+                <ShieldCheck size={16} className="text-accent" /> 刷写选项
+              </h2>
+            </Card.Header>
+            <Card.Content className="flex flex-col gap-3">
+              <SwitchOption
+                isSelected={autoReboot}
+                onChange={setAutoReboot}
+                label="完成后自动重启"
+                labelClassName="text-[12.5px] text-foreground/70"
+              />
+              <div className="rounded-xl border border-foreground/10 bg-foreground/[0.03] px-3 py-2.5 text-[11.5px] leading-relaxed text-foreground/55">
+                <div className="mb-1 flex items-center gap-1.5 font-medium text-foreground/70">
+                  <ShieldCheck size={13} className="text-accent" /> 固定安全门禁
+                </div>
+                写入和擦除会在后端复核 GPT；关键分区、未知分区、引导类和数据分区按既有规则拒绝。确认词在提交后再次校验。
+              </div>
+              {outputDir ? (
+                <div className="rounded-xl border border-success/20 bg-success/5 px-3 py-2 text-[11.5px] text-foreground/65">
+                  <div className="font-medium text-success">最近输出</div>
+                  <div className="mt-0.5 break-all">{outputDir}</div>
+                  {xmlFiles.length ? <div className="mt-1 text-foreground/50">{xmlFiles.length} 个 XML</div> : null}
+                </div>
+              ) : null}
+            </Card.Content>
+          </Card>
+
+          <Card>
+            <Card.Header>
+              <h2 className="card__title flex items-center gap-2 text-[15px]">
+                <Usb size={16} className="text-accent" /> 使用说明
+              </h2>
+            </Card.Header>
+            <Card.Content className="space-y-2 text-[11.5px] leading-relaxed text-foreground/55">
+              <p>ADB：读取物理 GPT，适合回读、GPT/XML 备份和分区写入；需要 root。</p>
+              <p>Fastboot：读取 getvar 分区表，适合写擦 boot / recovery / init_boot 等受控分区。</p>
+              <p>回读使用 dd + adb pull；写入会先推送并核对远端大小；取消在完整落盘后生效。</p>
+            </Card.Content>
+          </Card>
         </div>
       </div>
 
-      {/* Bottom: progress */}
-      <div className="flex items-center gap-4 rounded-2xl border border-foreground/10 bg-surface p-3">
-        <div className="flex-1">
-          <ProgressBar value={progress} color={progress >= 100 ? "success" : "accent"} size="md" />
-        </div>
-        <span className="text-[12px] font-medium text-foreground/55">
-          {busy ? "执行中..." : progress >= 100 ? "完成" : progress > 0 ? `进行中 ${progress.toFixed(0)}%` : "待机"}
-        </span>
-      </div>
+      <Card className="mt-4">
+        <Card.Header className="flex items-center justify-between">
+          <h2 className="card__title flex items-center gap-2 text-[15px]">
+            <RefreshCw size={16} className="text-accent" /> 运行日志
+          </h2>
+          {busy ? <Spinner size="sm" /> : null}
+        </Card.Header>
+        <Card.Content className="flex flex-col gap-2">
+          {busy || progress > 0 ? (
+            <ProgressBar value={progress} color={progress >= 100 ? "success" : "accent"} size="md" />
+          ) : null}
+          <div ref={logRef} className="max-h-64 min-h-32 overflow-auto rounded-xl border border-foreground/10 bg-foreground/[0.02] p-3 font-mono text-[11.5px] leading-relaxed">
+            {logs.length === 0 ? (
+              <div className="text-foreground/40">操作日志会显示在这里。</div>
+            ) : (
+              logs.map((line, index) => (
+                <div key={`${line.ts}-${index}`} className={
+                  line.level === "error" ? "text-danger" :
+                  line.level === "warn" ? "text-warning" :
+                  line.level === "success" ? "text-success" : "text-foreground/60"
+                }>
+                  <span className="me-2 text-foreground/35">
+                    {new Date(line.ts).toLocaleTimeString("zh-CN", { hour12: false })}
+                  </span>
+                  {line.text}
+                </div>
+              ))
+            )}
+          </div>
+        </Card.Content>
+      </Card>
+
       <ConfirmDialog spec={confirmState} onClose={() => setConfirmState(null)} />
-    </div>
+    </>
   );
 }

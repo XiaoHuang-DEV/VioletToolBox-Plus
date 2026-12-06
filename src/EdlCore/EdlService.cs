@@ -5,6 +5,7 @@ using System.Linq;
 using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
+using Payload_Dumper_C_.Core;
 using VioletToolBox.Core;
 using VioletToolBox.Edl;
 
@@ -118,10 +119,25 @@ namespace OplusEdlTool.Services
         }
         public async Task<bool> SendDigestsAsync(string port, string digestPath, CancellationToken cancellationToken = default)
         {
+            return await SendSignedDigestTableAsync(port, digestPath, cancellationToken);
+        }
+
+        /// <summary>
+        /// OPLUS Firehose uses a second signed digest table after the digest/verify step.
+        /// The signature file is sent through the same fh_loader option; keeping the calls
+        /// separate preserves the required digest, verify, signature, and sha256init order.
+        /// </summary>
+        public async Task<bool> SendSignatureAsync(string port, string signaturePath, CancellationToken cancellationToken = default)
+        {
+            return await SendSignedDigestTableAsync(port, signaturePath, cancellationToken);
+        }
+
+        private async Task<bool> SendSignedDigestTableAsync(string port, string tablePath, CancellationToken cancellationToken)
+        {
             var tools = FindToolsDir();
             var workDir = GetWorkDir();
             var device = BuildDevicePath(port);
-            var args = $"--port=\"{device}\" --signeddigests=\"{digestPath}\" --testvipimpact --noprompt --skip_configure --mainoutputdir=\"{workDir}\"";
+            var args = $"--port=\"{device}\" --signeddigests=\"{tablePath}\" --testvipimpact --noprompt --skip_configure --mainoutputdir=\"{workDir}\"";
             var res = await ProcessRunner.RunAsync(Path.Combine(tools, "fh_loader.exe"), args, workDir, onLine, onPercent,
                 cancellationToken: cancellationToken);
             return res.Item1 == 0;
@@ -239,9 +255,18 @@ namespace OplusEdlTool.Services
                 var hdr = await File.ReadAllBytesAsync(hdrPath, cancellationToken);
                 if (hdr.Length < sectorSize) continue;
                 if (System.Text.Encoding.ASCII.GetString(hdr, 0, 8) != "EFI PART") continue;
+                var headerSize = BitConverter.ToUInt32(hdr, 12);
+                if (headerSize < 92 || headerSize > (uint)sectorSize)
+                    throw new InvalidOperationException($"LUN{lun} GPT 头长度异常：{headerSize}。");
+                var headerCrc = BitConverter.ToUInt32(hdr, 16);
+                var headerCopy = hdr.AsSpan(0, (int)headerSize).ToArray();
+                headerCopy[16] = 0; headerCopy[17] = 0; headerCopy[18] = 0; headerCopy[19] = 0;
+                if (Crc32.Compute(headerCopy) != headerCrc)
+                    throw new InvalidOperationException($"LUN{lun} GPT 头 CRC32 校验失败，拒绝采信分区表。");
                 var peLba = BitConverter.ToUInt64(hdr, 72);
                 var peCount = BitConverter.ToUInt32(hdr, 80);
                 var peSize = BitConverter.ToUInt32(hdr, 84);
+                var entryCrc = BitConverter.ToUInt32(hdr, 88);
                 if (peCount == 0 || peCount > 4096 || peSize < 128 || peSize > 4096 || peSize % 8 != 0)
                     continue;
                 var bytesToRead = (ulong)peCount * (ulong)peSize;
@@ -255,6 +280,10 @@ namespace OplusEdlTool.Services
                 if (entPath == null) continue;
                 var ent = await File.ReadAllBytesAsync(entPath, cancellationToken);
                 if ((ulong)ent.Length > MaxEntryBytes) continue;
+                if ((ulong)ent.Length < bytesToRead)
+                    throw new InvalidOperationException($"LUN{lun} GPT 条目区读取不完整，拒绝采信分区表。");
+                if (Crc32.Compute(ent.AsSpan(0, (int)bytesToRead).ToArray()) != entryCrc)
+                    throw new InvalidOperationException($"LUN{lun} GPT 条目区 CRC32 校验失败，拒绝采信分区表。");
                 var peSizeInt = (int)peSize;
                 for (int i = 0; i < peCount; i++)
                 {
@@ -446,7 +475,8 @@ namespace OplusEdlTool.Services
 
             try
             {
-                if (!File.Exists(xmlPath)) return partitions;
+                if (!File.Exists(xmlPath))
+                    throw new InvalidDataException($"rawprogram XML 不存在：{xmlPath}");
                 var doc = System.Xml.Linq.XDocument.Load(xmlPath);
                 var programs = doc.Descendants("program");
                 foreach (var program in programs)
@@ -472,7 +502,14 @@ namespace OplusEdlTool.Services
                     }
                 }
             }
-            catch { }
+            catch (InvalidDataException)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                throw new InvalidDataException($"rawprogram XML 解析失败：{Path.GetFileName(xmlPath)}：{ex.Message}", ex);
+            }
             return partitions;
         }
 
@@ -591,28 +628,80 @@ namespace OplusEdlTool.Services
         }
 
         public sealed record PatchXmlResult(int Total, int Success, int Failed, int Missing);
+        public sealed record PatchXmlPlan(int Total, int Missing, IReadOnlyList<string> PatchPaths);
+
+        /// <summary>Resolves the patch XML that belongs to a rawprogram XML by its numeric index.</summary>
+        public static string? FindPatchXmlPath(string rawProgramXmlPath, string imagesPath)
+        {
+            var fileName = Path.GetFileName(rawProgramXmlPath).ToLowerInvariant();
+            if (!fileName.StartsWith("rawprogram") || !fileName.EndsWith(".xml")) return null;
+            var numberText = fileName.Substring("rawprogram".Length, fileName.Length - "rawprogram".Length - ".xml".Length);
+            if (!int.TryParse(numberText, out var number)) return null;
+            return Path.Combine(imagesPath, $"patch{number}.xml");
+        }
+
+        /// <summary>
+        /// Preflights the patch set before any partition is written. A completely absent
+        /// patch family is reported as "no patch needed"; a partially missing family is
+        /// rejected instead of failing after the device was already flashed.
+        /// </summary>
+        public PatchXmlPlan InspectPatchXmls(IEnumerable<string> selectedRawProgramXmls, string imagesPath)
+        {
+            var numbers = CollectPatchNumbers(selectedRawProgramXmls);
+            var paths = new List<string>(numbers.Count);
+            var missing = 0;
+            foreach (var number in numbers)
+            {
+                var path = Path.Combine(imagesPath, $"patch{number}.xml");
+                paths.Add(path);
+                if (!File.Exists(path)) missing++;
+            }
+            return new PatchXmlPlan(numbers.Count, missing, paths);
+        }
+
+        /// <summary>Reads labels from a patch XML. Patch entries without a label are ignored.</summary>
+        public List<string> ReadPatchXmlLabels(string patchXmlPath)
+        {
+            var labels = new List<string>();
+            try
+            {
+                var doc = System.Xml.Linq.XDocument.Load(patchXmlPath);
+                foreach (var patch in doc.Descendants())
+                {
+                    if (patch.Name.LocalName != "patch") continue;
+                    var label = patch.Attribute("label")?.Value?.Trim();
+                    if (!string.IsNullOrWhiteSpace(label) && !labels.Contains(label, StringComparer.OrdinalIgnoreCase))
+                        labels.Add(label);
+                }
+                return labels;
+            }
+            catch (Exception ex)
+            {
+                throw new InvalidDataException($"patch XML 解析失败：{Path.GetFileName(patchXmlPath)}：{ex.Message}");
+            }
+        }
+
+        private static List<int> CollectPatchNumbers(IEnumerable<string> selectedRawProgramXmls)
+        {
+            var patchNumbers = new List<int>();
+            foreach (var xmlPath in selectedRawProgramXmls)
+            {
+                var fileName = Path.GetFileName(xmlPath).ToLowerInvariant();
+                if (!fileName.StartsWith("rawprogram") || !fileName.EndsWith(".xml")) continue;
+                var numStr = fileName.Substring("rawprogram".Length, fileName.Length - "rawprogram".Length - ".xml".Length);
+                if (int.TryParse(numStr, out int num) && !patchNumbers.Contains(num))
+                    patchNumbers.Add(num);
+            }
+            patchNumbers.Sort();
+            return patchNumbers;
+        }
 
         public async Task<PatchXmlResult> WritePatchXmlsAsync(string port, IEnumerable<string> selectedRawProgramXmls, string imagesPath, string rwmode, CancellationToken cancellationToken = default)
         {
             int successCount = 0;
             int failedCount = 0;
             int missingCount = 0;
-            var patchNumbers = new List<int>();
-            foreach (var xmlPath in selectedRawProgramXmls)
-            {
-                var fileName = Path.GetFileName(xmlPath).ToLower();
-                if (fileName.StartsWith("rawprogram") && fileName.EndsWith(".xml"))
-                {
-                    var numStr = fileName.Replace("rawprogram", "").Replace(".xml", "");
-                    if (int.TryParse(numStr, out int num))
-                    {
-                        if (!patchNumbers.Contains(num))
-                            patchNumbers.Add(num);
-                    }
-                }
-            }
-
-            patchNumbers.Sort();
+            var patchNumbers = CollectPatchNumbers(selectedRawProgramXmls);
 
             if (patchNumbers.Count == 0)
             {
@@ -761,11 +850,18 @@ namespace OplusEdlTool.Services
                 string.IsNullOrWhiteSpace(part.Name) ? "partition" : part.Name) ?? "partition";
             var content = $"<?xml version=\"1.0\" ?><data><erase SECTOR_SIZE_IN_BYTES=\"{sectorSize}\" label=\"{label}\" physical_partition_number=\"{part.Lun}\" start_sector=\"{part.FirstLBA}\" num_partition_sectors=\"{numSectors}\" /></data>";
             await File.WriteAllTextAsync(xml, content);
-            var device = BuildDevicePath(port);
-            var args = $"--port=\"{device}\" --memoryname={StorageType} --sendxml=\"{xml}\" --mainoutputdir=\"{workDir}\" --skip_configure --showpercentagecomplete --special_rw_mode={rwmode} --noprompt";
-            var res = await ProcessRunner.RunAsync(Path.Combine(tools, "fh_loader.exe"), args, workDir, onLine, onPercent,
-                cancellationToken: cancellationToken);
-            return res.Item1 == 0;
+            try
+            {
+                var device = BuildDevicePath(port);
+                var args = $"--port=\"{device}\" --memoryname={StorageType} --sendxml=\"{xml}\" --mainoutputdir=\"{workDir}\" --skip_configure --showpercentagecomplete --special_rw_mode={rwmode} --noprompt";
+                var res = await ProcessRunner.RunAsync(Path.Combine(tools, "fh_loader.exe"), args, workDir, onLine, onPercent,
+                    cancellationToken: cancellationToken);
+                return res.Item1 == 0;
+            }
+            finally
+            {
+                try { File.Delete(xml); } catch { }
+            }
         }
 
         public async Task<bool> RebootToEdlAsync(string port, CancellationToken cancellationToken = default)
@@ -1046,6 +1142,9 @@ namespace OplusEdlTool.Services
             if ((ulong)fileSize > partition.SizeBytes)
                 throw new InvalidOperationException(
                     $"镜像超出分区容量：{partition.Name} 分区 {partition.SizeBytes:N0} bytes，镜像 {fileSize:N0} bytes。已阻止写入。");
+            if ((ulong)fileSize % (ulong)sectorSize != 0)
+                throw new InvalidOperationException(
+                    $"镜像未按 {sectorSize} 字节扇区对齐：{partition.Name} 镜像 {fileSize:N0} bytes。已阻止写入。");
 
             var actualNumSectors = (fileSize + sectorSize - 1) / sectorSize;
             if ((ulong)actualNumSectors > partitionSectors)
@@ -1066,35 +1165,40 @@ namespace OplusEdlTool.Services
 
             var xmlPath = Path.Combine(workDir, $"flash_{partition.Name}_{Guid.NewGuid():N}.xml");
             await File.WriteAllTextAsync(xmlPath, xmlContent);
-            var searchPath = Path.GetDirectoryName(filePath) ?? workDir;
-            if (searchPath.EndsWith("\\")) searchPath = searchPath.TrimEnd('\\');
-            if (searchPath.EndsWith(":")) searchPath += ".";
-            var rwmodeArg = string.IsNullOrEmpty(rwmode) ? "" : $"--special_rw_mode={rwmode}";
-
-            var args = $"--port=\"{device}\" --memoryname={StorageType} " +
-                $"--search_path=\"{searchPath}\" " +
-                $"--sendxml=\"{xmlPath}\" " +
-                $"--mainoutputdir=\"{workDir}\" " +
-                $"--skip_configure --showpercentagecomplete {rwmodeArg} --noprompt";
-
-            var res = await ProcessRunner.RunAsync(fhLoader, args, workDir, onLine, onPercent,
-                cancellationToken: cancellationToken);
-
             try
             {
-                var traceFile = Path.Combine(workDir, "port_trace.txt");
-                if (File.Exists(traceFile))
+                var searchPath = Path.GetDirectoryName(filePath) ?? workDir;
+                if (searchPath.EndsWith("\\")) searchPath = searchPath.TrimEnd('\\');
+                if (searchPath.EndsWith(":")) searchPath += ".";
+                var rwmodeArg = string.IsNullOrEmpty(rwmode) ? "" : $"--special_rw_mode={rwmode}";
+
+                var args = $"--port=\"{device}\" --memoryname={StorageType} " +
+                    $"--search_path=\"{searchPath}\" " +
+                    $"--sendxml=\"{xmlPath}\" " +
+                    $"--mainoutputdir=\"{workDir}\" " +
+                    $"--skip_configure --showpercentagecomplete {rwmodeArg} --noprompt";
+
+                var res = await ProcessRunner.RunAsync(fhLoader, args, workDir, onLine, onPercent,
+                    cancellationToken: cancellationToken);
+
+                try
                 {
-                    var traceContent = await File.ReadAllTextAsync(traceFile);
-                    var logFile = Path.Combine(workDir, "flash_full_log.txt");
-                    await File.AppendAllTextAsync(logFile, $"\n\n========== {partition.Name} (Normal Write) ==========\n{traceContent}");
+                    var traceFile = Path.Combine(workDir, "port_trace.txt");
+                    if (File.Exists(traceFile))
+                    {
+                        var traceContent = await File.ReadAllTextAsync(traceFile);
+                        var logFile = Path.Combine(workDir, "flash_full_log.txt");
+                        await File.AppendAllTextAsync(logFile, $"\n\n========== {partition.Name} (Normal Write) ==========\n{traceContent}");
+                    }
                 }
+                catch { }
+
+                return res.Item1 == 0;
             }
-            catch { }
-
-            try { File.Delete(xmlPath); } catch { }
-
-            return res.Item1 == 0;
+            finally
+            {
+                try { File.Delete(xmlPath); } catch { }
+            }
         }
 
         private const long CHUNK_SIZE_64MB = 64 * 1024 * 1024; 

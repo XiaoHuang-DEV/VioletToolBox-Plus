@@ -21,6 +21,7 @@ import {
 
 import {
   FolderOpen,
+  FileBox,
   FileText,
   KeyRound,
   Cpu,
@@ -47,6 +48,7 @@ import { api, onHostEvent } from "../lib/api";
 import { clampPercent } from "../lib/percent";
 import {
   startDoneWatchdog,
+  startDoneWatchdogBudget,
   DoneBuffer,
   DONE_TIMEOUT_MESSAGE,
   type DoneWatchdog,
@@ -64,6 +66,7 @@ interface EdlDoneEvent {
   ok: boolean;
   error?: string;
   operationId?: number;
+  epoch?: string;
 }
 
 interface PartitionRow {
@@ -90,6 +93,7 @@ export default function EdlFlashPage({
 }) {
   const [devprg, setDevprg] = useState("");
   const [digest, setDigest] = useState("");
+  const [sig, setSig] = useState("");
   const [romFolder, setRomFolder] = useState("");
   const [rawXmls, setRawXmls] = useState<string[]>([]);
   const [port, setPort] = useState<string | null>(null);
@@ -109,13 +113,15 @@ export default function EdlFlashPage({
   const [storage, setStorage] = useState<"ufs" | "emmc">("ufs");
   const [exportXml, setExportXml] = useState(true);
   const [protectLun5, setProtectLun5] = useState(true);
+  const [skipPatch, setSkipPatch] = useState(false);
   const [expectedProduct, setExpectedProduct] = useState("");
   const [confirmState, setConfirmState] = useState<ConfirmSpec | null>(null);
   const [logs, setLogs] = useState<LogLine[]>([]);
   const logRef = useRef<HTMLDivElement>(null);
-  const edlDoneRef = useRef<{ id: number; resolve: (ev: EdlDoneEvent) => void } | null>(null);
+  const edlDoneRef = useRef<{ id: number; epoch?: string; resolve: (ev: EdlDoneEvent) => void } | null>(null);
   const edlDoneBufferRef = useRef<DoneBuffer<EdlDoneEvent>>(new DoneBuffer());
   const watchdogRef = useRef<DoneWatchdog | null>(null);
+  const activeOperationRef = useRef<number | null>(null);
   const rejectDoneRef = useRef<((err: Error) => void) | null>(null);
 
   const pushLog = useCallback((level: LogLine["level"], text: string) => {
@@ -135,10 +141,8 @@ export default function EdlFlashPage({
   }, [onWatchdogTimeout]);
 
   const bumpWatchdog = useCallback(() => {
-    if (!watchdogRef.current) return;
-    watchdogRef.current.clear();
-    watchdogRef.current = startDoneWatchdog("edl", onWatchdogTimeout);
-  }, [onWatchdogTimeout]);
+    watchdogRef.current?.bump();
+  }, []);
 
   // Long EDL operations are acknowledged when the backend emits edl.done,
   // not when the bridge accepts the task. Each task id is matched so a late done
@@ -154,20 +158,24 @@ export default function EdlFlashPage({
         rejectDone = reject;
       });
       let operationId: number | undefined;
+      let operationEpoch: string | undefined;
       rejectDoneRef.current = rejectDone;
       try {
-        const ack = (await submit()) as { operationId?: number } | undefined;
+        const ack = (await submit()) as { operationId?: number; epoch?: string } | undefined;
         operationId = ack?.operationId;
+        operationEpoch = ack?.epoch;
         if (typeof operationId !== "number") {
           throw new Error("后端未返回任务标识，无法确认完成状态");
         }
-        const buffered = edlDoneBufferRef.current.take({ operationId });
+        const identity = { operationId, epoch: operationEpoch };
+        activeOperationRef.current = operationId;
+        const buffered = edlDoneBufferRef.current.take(identity);
         // Drop leftovers from the superseded task before waiting on this one.
         edlDoneBufferRef.current.clear();
         if (buffered) {
           resolveDone(buffered);
         } else {
-          edlDoneRef.current = { id: operationId, resolve: resolveDone };
+          edlDoneRef.current = { id: operationId, epoch: operationEpoch, resolve: resolveDone };
           armWatchdog();
         }
         const result = await done;
@@ -178,9 +186,10 @@ export default function EdlFlashPage({
       } finally {
         watchdogRef.current?.clear();
         watchdogRef.current = null;
+        activeOperationRef.current = null;
         rejectDoneRef.current = null;
         if (operationId !== undefined) {
-          edlDoneBufferRef.current.remove({ operationId });
+          edlDoneBufferRef.current.remove({ operationId, epoch: operationEpoch });
           if (edlDoneRef.current?.id === operationId) edlDoneRef.current = null;
         }
         setOpBusy(false);
@@ -231,17 +240,25 @@ export default function EdlFlashPage({
         }
       }
       if (ev.method === "progress") {
-        const p = ev.args as { percent?: number } | null | undefined;
-        if (typeof p?.percent === "number") setProgress(clampPercent(p.percent));
-        bumpWatchdog();
+        const p = ev.args as { percent?: number; operationId?: number } | null | undefined;
+        if (typeof p?.operationId === "number" &&
+            activeOperationRef.current !== null &&
+            p.operationId !== activeOperationRef.current) {
+          return;
+        }
+        if (typeof p?.percent === "number") {
+          setProgress(clampPercent(p.percent));
+          bumpWatchdog();
+        }
       }
       if (ev.method === "edl.done") {
         const result = ev.args as EdlDoneEvent | null | undefined;
         if (typeof result?.operationId !== "number") return;
-        if (edlDoneRef.current?.id === result.operationId) {
-          const resolve = edlDoneRef.current.resolve;
+        const current = edlDoneRef.current;
+        const epochMatches = !current?.epoch || !result.epoch || current.epoch === result.epoch;
+        if (current?.id === result.operationId && epochMatches) {
           edlDoneRef.current = null;
-          resolve(result);
+          current.resolve(result);
         } else {
           edlDoneBufferRef.current.store(result);
         }
@@ -285,13 +302,26 @@ export default function EdlFlashPage({
       pushLog("warn", "请选择设备编程器 devprg*.mbn 文件");
       return;
     }
+    if (variant !== "generic" && !digest) {
+      pushLog("warn", "请先选择摘要文件 *.bin（必选）");
+      return;
+    }
+    if (variant !== "generic" && !sig) {
+      pushLog("warn", "请先选择签名文件 Sig *.bin（必选）");
+      return;
+    }
     setFlashing(true);
     setProgress(0);
+    const watchdog = startDoneWatchdogBudget(300_000, () => {
+      pushLog("warn", "进入 Firehose 超时，正在发送停止信号");
+      void api.edlStop().catch(() => undefined);
+    });
     try {
       const r = await api.invoke<{ ok: boolean; error?: string }>("edl.enterFirehose", {
         port,
         devprg,
         digest: digest || null,
+        sig: variant !== "generic" ? sig : null,
         requireDigest: variant !== "generic",
         verify: variant !== "generic",
         storage,
@@ -303,8 +333,30 @@ export default function EdlFlashPage({
       }
     } catch (e) {
       pushLog("error", `进入 Firehose 失败：${(e as Error).message}`);
+    } finally {
+      watchdog.clear();
     }
     setFlashing(false);
+  };
+
+  const loadEncryptedRom = async () => {
+    const picked = await api.filePick(
+      "选择 OFP 或 OPS 加密 ROM 文件",
+      "ROM 文件 (*.ofp;*.ops)|*.ofp;*.ops|所有文件 (*.*)|*.*"
+    );
+    if (!picked?.path) return;
+    setOpBusy(true);
+    pushLog("info", `正在解密解压 ROM 包：${picked.path} ...`);
+    try {
+      const r = await api.vfLoadRomFile(picked.path);
+      setRomFolder(r.imagesPath || r.romPath);
+      setRawXmls((r.xmlFiles || []).map((x) => x.path));
+      pushLog("success", `ROM 包已加载：${r.romPath}（${r.xmlFiles?.length ?? 0} 个 rawprogram XML）`);
+    } catch (e) {
+      pushLog("error", `ROM 解密解压失败：${(e as Error).message}`);
+    } finally {
+      setOpBusy(false);
+    }
   };
 
   const loadXml = async () => {
@@ -500,17 +552,21 @@ export default function EdlFlashPage({
       pushLog("warn", "请先选择摘要文件 *.bin（必选）");
       return;
     }
+    if (variant !== "generic" && !sig) {
+      pushLog("warn", "请先选择签名文件 Sig *.bin（必选）");
+      return;
+    }
     const sel = partitions.filter((x) => x.selected);
     if (sel.length === 0) {
       pushLog("warn", "请先勾选要刷入的分区");
       return;
     }
-    const requiresBinding = ougaRequiresProductBinding(sel.map((x) => x.name));
+    const requiresBinding = ougaRequiresProductBinding(sel.map((x) => x.name)) || rawXmls.length > 0;
     const productCode = expectedProduct.trim();
     if (requiresBinding && !productCode) {
       pushLog(
         "error",
-        "所选包含引导类分区（abl/xbl/xbl_config/aop/tz/hyp/keymaster/bootloader 等），必须填写机型/项目号（expectedProduct），已阻断提交"
+        "所选包含 rawprogram XML 或引导类分区，必须填写机型/项目号（expectedProduct），已阻断提交"
       );
       return;
     }
@@ -528,13 +584,15 @@ export default function EdlFlashPage({
           setProgress(0);
           await runEdlTask(`开始整包刷写（${sel.length} 个选定分区）...`, "整包刷写完成", () =>
             api.edlFlashRom({
+              port: p,
               devprg,
               digest: digest || "",
+              sig: variant !== "generic" ? sig : "",
               requireDigest: variant !== "generic",
               verify: variant !== "generic",
               storage,
               partitions: sel,
-              options: { protectLun5, skipPatch: false, autoReboot },
+              options: { protectLun5, skipPatch, autoReboot },
               imagesPath: romFolder || undefined,
               expectedProduct: requiresBinding ? productCode : undefined,
               xmls: rawXmls.map((path) => ({ name: fileName(path), path })),
@@ -764,16 +822,20 @@ export default function EdlFlashPage({
           </Card.Header>
           <Card.Content className="flex flex-col gap-4">
             <div>
-              <Label>设备编程器 devprg*.mbn</Label>
+              <Label>设备编程器 devprg*.mbn / *.melf（必选）</Label>
               <div className="mt-1.5 flex gap-2">
                 <TextField value={devprg} onChange={setDevprg} isReadOnly className="flex-1">
-                  <Input placeholder="选择 devprg 文件" />
+                  <Input placeholder="选择 devprg / melf 文件" />
                 </TextField>
                 <Button
                   variant="secondary"
                   size="sm"
                   onPress={() =>
-                    pickFile(setDevprg, "选择设备编程器", "MBM 文件 (*.mbn)|*.mbn|所有文件 (*.*)|*.*")
+                    pickFile(
+                      setDevprg,
+                      "选择设备编程器",
+                      "Firehose 编程器 (*.mbn;*.melf;*.elf)|*.mbn;*.melf;*.elf|所有文件 (*.*)|*.*"
+                    )
                   }
                 >
                   <FileText size={13} />
@@ -782,7 +844,7 @@ export default function EdlFlashPage({
               </div>
             </div>
             <div>
-              <Label>摘要文件 *.bin{variant === "generic" ? "（可选）" : "（必选）"}</Label>
+              <Label>摘要文件 Digest *.bin / *.elf{variant === "generic" ? "（可选）" : "（必选）"}</Label>
               <div className="mt-1.5 flex gap-2">
                 <TextField value={digest} onChange={setDigest} isReadOnly className="flex-1">
                   <Input placeholder={variant === "generic" ? "原版流程可跳过" : "必须选择摘要文件"} />
@@ -791,7 +853,11 @@ export default function EdlFlashPage({
                   variant="secondary"
                   size="sm"
                   onPress={() =>
-                    pickFile(setDigest, "选择摘要文件", "BIN 文件 (*.bin)|*.bin|所有文件 (*.*)|*.*")
+                    pickFile(
+                      setDigest,
+                      "选择摘要文件",
+                      "摘要文件 (*.bin;*.elf)|*.bin;*.elf|所有文件 (*.*)|*.*"
+                    )
                   }
                 >
                   <KeyRound size={13} />
@@ -799,6 +865,29 @@ export default function EdlFlashPage({
                 </Button>
               </div>
             </div>
+            {variant !== "generic" && (
+              <div>
+                <Label>签名文件 Sig *.bin（必选）</Label>
+                <div className="mt-1.5 flex gap-2">
+                  <TextField value={sig} onChange={setSig} isReadOnly className="flex-1">
+                    <Input placeholder="必须选择签名文件" />
+                  </TextField>
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    onPress={() =>
+                      pickFile(setSig, "选择签名文件", "BIN 文件 (*.bin)|*.bin|所有文件 (*.*)|*.*")
+                    }
+                  >
+                    <ShieldCheck size={13} />
+                    浏览
+                  </Button>
+                </div>
+                <p className="mt-1 text-[11px] text-foreground/50">
+                  欧加 EDL 进入 Firehose 必须同时提供编程器、摘要、签名三个文件，缺一不可。
+                </p>
+              </div>
+            )}
 
             {variant === "generic" && (
               <div>
@@ -826,7 +915,12 @@ export default function EdlFlashPage({
               variant="primary"
               fullWidth
               onPress={enterFirehose}
-              isDisabled={flashing || !devprg || !port}
+              isDisabled={
+                flashing ||
+                !devprg ||
+                !port ||
+                (variant !== "generic" && (!digest || !sig))
+              }
             >
               <Upload size={15} />
               进入 Firehose
@@ -837,23 +931,30 @@ export default function EdlFlashPage({
             <div className="text-[13px] font-semibold">ROM 包</div>
             <div>
               <Label>ROM 文件夹 / OFP / OPS</Label>
-              <div className="mt-1.5 flex gap-2">
-                <TextField value={romFolder} onChange={setRomFolder} isReadOnly className="flex-1">
-                  <Input placeholder="选择 ROM 目录" />
-                </TextField>
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  onPress={async () => {
-                    const r = await api.folderPick("选择 ROM 文件夹");
-                    if (r?.path) {
-                      setRomFolder(r.path);
-                      pushLog("success", `ROM 目录：${r.path}`);
-                    }
-                  }}
-                >
-                  <FolderOpen size={13} />
-                  浏览
+              <div className="mt-1.5 flex flex-col gap-2">
+                <div className="flex gap-2">
+                  <TextField value={romFolder} onChange={setRomFolder} isReadOnly className="min-w-0 flex-1">
+                    <Input placeholder="选择 ROM 目录" />
+                  </TextField>
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    className="shrink-0"
+                    onPress={async () => {
+                      const r = await api.folderPick("选择 ROM 文件夹");
+                      if (r?.path) {
+                        setRomFolder(r.path);
+                        pushLog("success", `ROM 目录：${r.path}`);
+                      }
+                    }}
+                  >
+                    <FolderOpen size={13} />
+                    浏览
+                  </Button>
+                </div>
+                <Button variant="secondary" size="sm" onPress={loadEncryptedRom} isDisabled={opBusy} fullWidth>
+                  <FileBox size={13} />
+                  解密加载 OFP / OPS
                 </Button>
               </div>
             </div>
@@ -1036,13 +1137,22 @@ export default function EdlFlashPage({
                 保护 userdata（LUN5）
               </CheckboxOption>
               {variant === "generic" && (
-                <CheckboxOption
-                  isSelected={autoReboot}
-                  onChange={setAutoReboot}
-                  className="text-[12px] text-foreground/65"
-                >
-                  自动重启
-                </CheckboxOption>
+                <>
+                  <CheckboxOption
+                    isSelected={skipPatch}
+                    onChange={setSkipPatch}
+                    className="text-[12px] text-foreground/65"
+                  >
+                    跳过 Patch XML（高级）
+                  </CheckboxOption>
+                  <CheckboxOption
+                    isSelected={autoReboot}
+                    onChange={setAutoReboot}
+                    className="text-[12px] text-foreground/65"
+                  >
+                    自动重启
+                  </CheckboxOption>
+                </>
               )}
             </div>
           </Card.Footer>
@@ -1156,7 +1266,20 @@ export default function EdlFlashPage({
           )}
         </Card>
 
-        <Button variant="primary" size="md" fullWidth className="col-span-2" onPress={flashRom} isDisabled={opBusy || !port}>
+        <Button
+          variant="primary"
+          size="md"
+          fullWidth
+          className="col-span-2"
+          onPress={flashRom}
+          isDisabled={
+            opBusy ||
+            !port ||
+            !devprg ||
+            (variant !== "generic" && (!digest || !sig)) ||
+            selectedCount === 0
+          }
+        >
           <Play size={16} />
           开始刷入
         </Button>

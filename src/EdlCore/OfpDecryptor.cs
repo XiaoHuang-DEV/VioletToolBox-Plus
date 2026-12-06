@@ -425,6 +425,7 @@ namespace OplusEdlTool.Services
             const int maxEntries = 100_000;
             string basePath = Path.GetDirectoryName(zipPath) ?? ".";
             string extractPath = ResolveExtractPath(basePath, outputDir);
+            var createdExtractDir = !Directory.Exists(extractPath);
             Directory.CreateDirectory(extractPath);
             try
             {
@@ -473,10 +474,12 @@ namespace OplusEdlTool.Services
             }
             catch (OperationCanceledException)
             {
+                if (createdExtractDir) { try { Directory.Delete(extractPath, true); } catch { } }
                 throw;
             }
             catch (Exception ex)
             {
+                if (createdExtractDir) { try { Directory.Delete(extractPath, true); } catch { } }
                 LogZipFailure(ex);
                 return null;
             }

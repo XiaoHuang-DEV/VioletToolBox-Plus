@@ -4,6 +4,7 @@ using System.IO;
 using System.Linq;
 using System.Text;
 using OplusEdlTool.Services;
+using Payload_Dumper_C_.Core;
 using WpfApp1;
 using Xunit;
 
@@ -71,6 +72,7 @@ public sealed class WholeRomPolicyTests
 
         var header = Encoding.ASCII.GetBytes("EFI PART");
         Buffer.BlockCopy(header, 0, image, sectorSize, header.Length);
+        BitConverter.GetBytes((uint)92).CopyTo(image, sectorSize + 12);
         BitConverter.GetBytes(2UL).CopyTo(image, sectorSize + 72);
         BitConverter.GetBytes((uint)entryCount).CopyTo(image, sectorSize + 80);
         BitConverter.GetBytes((uint)entrySize).CopyTo(image, sectorSize + 84);
@@ -79,6 +81,13 @@ public sealed class WholeRomPolicyTests
         WriteEntry(image, sectorSize * 2, 1, entrySize, "persist", 200UL, 200UL + 1023UL);
         WriteEntry(image, sectorSize * 2, 2, entrySize, "modem", 300UL, 300UL + 196607UL);
         WriteEntry(image, sectorSize * 2, 3, entrySize, "system", 400UL, 400UL + 4194303UL);
+
+        var entryBytes = entryCount * entrySize;
+        BitConverter.GetBytes(Crc32.Compute(new ReadOnlySpan<byte>(image, sectorSize * 2, entryBytes)))
+            .CopyTo(image, sectorSize + 88);
+        var headerCopy = new ReadOnlySpan<byte>(image, sectorSize, 92).ToArray();
+        BitConverter.GetBytes(0u).CopyTo(headerCopy, 16);
+        BitConverter.GetBytes(Crc32.Compute(headerCopy)).CopyTo(image, sectorSize + 16);
 
         return image;
     }

@@ -166,4 +166,48 @@ public sealed class CloudEntryIntegrityTests
         Assert.True(report.ManifestRecognized);
         Assert.Empty(report.MissingFiles);
     }
+
+    [Fact]
+    public void MatchingManifestDigestPassesHashVerification()
+    {
+        var manifest = CloudEntryIntegrity.ParseManifestLines(new[] { $"{HashA}  version_info.txt" });
+        var entries = new[]
+        {
+            new CloudEntryCandidate("version_info.txt", 0, 11, HashA),
+        };
+
+        CloudEntryIntegrity.VerifyManifestHashes(manifest, entries);
+    }
+
+    [Fact]
+    public void MismatchedManifestDigestFailsClosed()
+    {
+        var manifest = CloudEntryIntegrity.ParseManifestLines(new[] { $"{HashA}  version_info.txt" });
+        var entries = new[]
+        {
+            new CloudEntryCandidate("version_info.txt", 0, 11, HashB),
+        };
+
+        Assert.Throws<InvalidDataException>(
+            () => CloudEntryIntegrity.VerifyManifestHashes(manifest, entries));
+    }
+
+    [Fact]
+    public void EntryAbsentFromManifestIsReportedMissingButNotHashChecked()
+    {
+        var manifest = CloudEntryIntegrity.ParseManifestLines(new[] { $"{HashA}  version_info.txt" });
+
+        CoverageReport report = CloudEntryIntegrity.CheckCoverage(
+            manifest,
+            new[] { "version_info.txt", "super_def.json" });
+
+        Assert.True(report.ManifestRecognized);
+        Assert.Contains("super_def.json", report.MissingFiles);
+
+        var entries = new[]
+        {
+            new CloudEntryCandidate("super_def.json", 0, 12, HashB),
+        };
+        CloudEntryIntegrity.VerifyManifestHashes(manifest, entries);
+    }
 }

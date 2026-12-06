@@ -15,7 +15,7 @@
 | `vendor/` | 随包二进制，发布时映射回 `Tools/`、`platform-tools/`、`exe/` 等原路径 |
 | `tests/` | xUnit 后端测试 |
 | `installer/` | Inno Setup 脚本与中文语言文件 |
-| `docs/` | 架构、MCP、UI、设备安全与目录说明 |
+| `docs/` | 架构、MCP、UI、设备安全、可视刷写、打包与目录说明 |
 | `.github/` | CI 与仓库协作配置 |
 
 `bin`、`obj`、`dist`、`node_modules`、`tsconfig.tsbuildinfo`、安装包均为生成物，不保留在源码工作区

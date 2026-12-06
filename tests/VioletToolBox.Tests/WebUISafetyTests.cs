@@ -1,3 +1,4 @@
+using System.Linq;
 using System.Text.Json;
 using Xunit;
 
@@ -182,6 +183,12 @@ public sealed class WebUISafetyTests
     [Fact]
     public void AdbPullIntoAppDataIsRejected()
     {
+        if (!OperatingSystem.IsWindows())
+        {
+            // AppData resolution is Windows-specific; covered by the Windows run.
+            return;
+        }
+
         var target = Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
             "violet-test-evil.bin");
@@ -428,6 +435,12 @@ public sealed class WebUISafetyTests
     [Fact]
     public void SafePathStripsExtendedLengthPrefixBeforeSensitiveMatch()
     {
+        if (!OperatingSystem.IsWindows())
+        {
+            // Extended-length prefixes and drive letters are Windows-specific; covered by the Windows run.
+            return;
+        }
+
         var dir = Path.Combine(@"D:\", "violet-prefix-test-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(dir);
         try
@@ -484,6 +497,26 @@ public sealed class WebUISafetyTests
         var properties = SchemaProperties(FindRegistryTool("edl_enter_firehose"));
         Assert.True(properties.TryGetProperty("requireDigest", out _));
         Assert.True(properties.TryGetProperty("verify", out _));
+    }
+
+    [Fact]
+    public void EdlFirehoseSchemasRequireProgrammerDigestAndSignature()
+    {
+        var firehose = FindRegistryTool("edl_enter_firehose");
+        using var firehoseDoc = JsonDocument.Parse(firehose.InputSchema);
+        var firehoseRequired = firehoseDoc.RootElement.GetProperty("required")
+            .EnumerateArray().Select(x => x.GetString()).ToArray();
+        Assert.Contains("devprg", firehoseRequired);
+        Assert.Contains("digest", firehoseRequired);
+        Assert.Contains("sig", firehoseRequired);
+
+        var rom = FindRegistryTool("edl_flash_rom");
+        using var romDoc = JsonDocument.Parse(rom.InputSchema);
+        var romRequired = romDoc.RootElement.GetProperty("required")
+            .EnumerateArray().Select(x => x.GetString()).ToArray();
+        Assert.Contains("devprg", romRequired);
+        Assert.Contains("digest", romRequired);
+        Assert.Contains("sig", romRequired);
     }
 
     [Fact]

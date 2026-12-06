@@ -161,6 +161,57 @@ public static class CloudEntryIntegrity
     }
 
     /// <summary>
+    /// Verifies each consumed entry's computed SHA-256 against the digest recorded
+    /// in the manifest. Fail-closed: a digest mismatch raises
+    /// <see cref="InvalidDataException"/> and blocks later generation/flashing.
+    /// Entries absent from the manifest are still reported through
+    /// <see cref="CheckCoverage"/>; they do not block here.
+    /// </summary>
+    public static void VerifyManifestHashes(
+        IReadOnlyList<ManifestEntry> manifest,
+        IReadOnlyList<CloudEntryCandidate> entries)
+    {
+        ArgumentNullException.ThrowIfNull(manifest);
+        ArgumentNullException.ThrowIfNull(entries);
+
+        if (manifest.Count == 0)
+        {
+            return;
+        }
+
+        var byName = new Dictionary<string, ManifestEntry>(StringComparer.OrdinalIgnoreCase);
+        foreach (ManifestEntry entry in manifest)
+        {
+            byName[entry.FileName] = entry;
+        }
+
+        foreach (CloudEntryCandidate candidate in entries)
+        {
+            string name = NormalizeFileName(candidate.Name);
+            if (name.Length == 0 || !byName.TryGetValue(name, out ManifestEntry? manifestEntry) || manifestEntry is null)
+            {
+                continue;
+            }
+
+            if (string.IsNullOrWhiteSpace(manifestEntry.HashHex))
+            {
+                continue;
+            }
+
+            if (string.IsNullOrWhiteSpace(candidate.Sha256Hex))
+            {
+                throw new InvalidDataException($"售后包条目 \"{candidate.Name}\" 无法读取内容，无法校验清单摘要");
+            }
+
+            if (!string.Equals(candidate.Sha256Hex, manifestEntry.HashHex, StringComparison.OrdinalIgnoreCase))
+            {
+                throw new InvalidDataException(
+                    BuildHashMismatchMessage(candidate.Name, manifestEntry.HashHex, candidate.Sha256Hex));
+            }
+        }
+    }
+
+    /// <summary>
     /// Normalizes a manifest or entry path to its case-insensitive file name:
     /// separators are unified to <c>/</c> and only the last segment survives.
     /// </summary>
@@ -188,6 +239,11 @@ public static class CloudEntryIntegrity
             .ToArray();
 
         return $"售后包中存在多份内容不同的 {kind} \"{groupName}\"，无法安全选择：{string.Join("；", details)}";
+    }
+
+    private static string BuildHashMismatchMessage(string name, string manifestHash, string actualHash)
+    {
+        return $"售后包条目 \"{name}\" 清单 SHA-256 与实际内容不符（清单 {HashPrefix(manifestHash)}，实际 {HashPrefix(actualHash)}），已拒绝生成/刷入";
     }
 
     private static bool TryParseManifestLine(string line, out string path, out string hash)

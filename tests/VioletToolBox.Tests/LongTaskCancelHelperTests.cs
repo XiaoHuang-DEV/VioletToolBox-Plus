@@ -109,6 +109,35 @@ public sealed class LongTaskCancelHelperTests
     }
 
     [Fact]
+    public async Task RunDetachedBody_RegistersThenRemovesAfterCompletion()
+    {
+        var started = new TaskCompletionSource<object?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource<object?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        int baseline = LongTaskCancelHelper.ActiveDetachedTaskCount;
+
+        Task detached = LongTaskCancelHelper.RunDetachedBodyAsync(
+            async _ =>
+            {
+                started.SetResult(null);
+                await release.Task;
+            },
+            CancellationToken.None);
+
+        await started.Task.WaitAsync(TimeSpan.FromSeconds(2));
+        Assert.True(LongTaskCancelHelper.ActiveDetachedTaskCount >= baseline + 1);
+
+        release.SetResult(null);
+        await detached;
+
+        var deadline = DateTime.UtcNow.AddSeconds(2);
+        while (LongTaskCancelHelper.ActiveDetachedTaskCount > baseline && DateTime.UtcNow < deadline)
+        {
+            await Task.Delay(10);
+        }
+        Assert.True(LongTaskCancelHelper.ActiveDetachedTaskCount <= baseline);
+    }
+
+    [Fact]
     public async Task AtomicStage_NoCancel_ReportsNotCancelled()
     {
         using var cts = new CancellationTokenSource();

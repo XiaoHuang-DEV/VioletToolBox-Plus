@@ -78,15 +78,33 @@ namespace OplusEdlTool.Services
                 using var stream = new FileStream(gptFilePath, FileMode.Open, FileAccess.Read, FileShare.Read);
                 long fileLength = stream.Length;
 
-                if (!TryReadHeader(stream, sectorSize, out ulong entryLba, out uint numEntries, out uint entrySize))
+                if (!TryReadHeader(stream, sectorSize, out ulong entryLba, out uint numEntries, out uint entrySize,
+                        out uint storedHeaderCrc, out uint storedEntryCrc, out int headerSize))
                 {
                     Log("GPT signature not found at default offset, trying offset 512...");
                     sectorSize = 512;
-                    if (!TryReadHeader(stream, sectorSize, out entryLba, out numEntries, out entrySize))
+                    if (!TryReadHeader(stream, sectorSize, out entryLba, out numEntries, out entrySize,
+                            out storedHeaderCrc, out storedEntryCrc, out headerSize))
                     {
                         Log("Invalid GPT signature");
                         return new GptParseResult(GptParseStatus.Invalid, partitions, sectorSize);
                     }
+                }
+
+                if (headerSize < HeaderSize || headerSize > 4096 || headerSize > sectorSize)
+                {
+                    Log($"Invalid GPT header size: {headerSize}");
+                    return new GptParseResult(GptParseStatus.Invalid, partitions, sectorSize);
+                }
+
+                byte[] headerBytes = new byte[headerSize];
+                stream.Position = sectorSize;
+                stream.ReadExactly(headerBytes, 0, headerBytes.Length);
+                BitConverter.GetBytes(0u).CopyTo(headerBytes, 16);
+                if (Crc32.Compute(headerBytes) != storedHeaderCrc)
+                {
+                    Log("GPT header CRC32 mismatch");
+                    return new GptParseResult(GptParseStatus.Invalid, partitions, sectorSize);
                 }
 
                 if (numEntries > MaxEntryCount || entrySize < 128 || entrySize > 4096 || entrySize % 128 != 0)
@@ -117,6 +135,11 @@ namespace OplusEdlTool.Services
                 byte[] entryData = new byte[(int)entryBytes];
                 stream.Position = entryOffset;
                 stream.ReadExactly(entryData, 0, entryData.Length);
+                if (Crc32.Compute(entryData) != storedEntryCrc)
+                {
+                    Log("GPT entry array CRC32 mismatch");
+                    return new GptParseResult(GptParseStatus.Invalid, partitions, sectorSize);
+                }
 
                 for (int i = 0; i < numEntries; i++)
                 {
@@ -182,11 +205,22 @@ namespace OplusEdlTool.Services
             }
         }
 
-        private static bool TryReadHeader(Stream stream, int offset, out ulong entryLba, out uint numEntries, out uint entrySize)
+        private static bool TryReadHeader(
+            Stream stream,
+            int offset,
+            out ulong entryLba,
+            out uint numEntries,
+            out uint entrySize,
+            out uint storedHeaderCrc,
+            out uint storedEntryCrc,
+            out int headerSize)
         {
             entryLba = 0;
             numEntries = 0;
             entrySize = 0;
+            storedHeaderCrc = 0;
+            storedEntryCrc = 0;
+            headerSize = 0;
             if (offset < 0 || offset > stream.Length || HeaderSize > stream.Length - offset)
                 return false;
 
@@ -197,6 +231,10 @@ namespace OplusEdlTool.Services
             if (signature != "EFI PART")
                 return false;
 
+            var rawHeaderSize = BitConverter.ToUInt32(header, 12);
+            headerSize = rawHeaderSize > int.MaxValue ? int.MaxValue : (int)rawHeaderSize;
+            storedHeaderCrc = BitConverter.ToUInt32(header, 16);
+            storedEntryCrc = BitConverter.ToUInt32(header, 88);
             entryLba = BitConverter.ToUInt64(header, 72);
             numEntries = BitConverter.ToUInt32(header, 80);
             entrySize = BitConverter.ToUInt32(header, 84);
@@ -377,6 +415,34 @@ namespace OplusEdlTool.Services
 
         private static ulong ReadU64(byte[] data, int offset) =>
             BinaryPrimitives.ReadUInt64LittleEndian(new ReadOnlySpan<byte>(data, offset, 8));
+
+        /// <summary>
+        /// Validates a candidate primary/backup pair without comparing it to the live
+        /// device table. Used by whole-package flashing, where the package may legitimately
+        /// change the table layout: the pair itself must still be internally consistent
+        /// and must carry the same entries and disk GUID on both copies.
+        /// </summary>
+        public static bool ValidateCandidatePair(
+            int lun,
+            GptCandidateTable primary,
+            GptCandidateTable backup,
+            out string error)
+        {
+            error = string.Empty;
+            if (lun < 0 || lun > MaxLun) { error = $"LUN {lun} 超出允许范围"; return false; }
+            if (primary.DiskGuid.HasValue && backup.DiskGuid.HasValue &&
+                !primary.DiskGuid.Value.Equals(backup.DiskGuid.Value))
+            {
+                error = "主备 GPT 的 disk GUID 不一致";
+                return false;
+            }
+            if (!EntrySetsEqual(primary.Entries, backup.Entries))
+            {
+                error = "主备 GPT 条目不一致";
+                return false;
+            }
+            return true;
+        }
 
         /// <summary>
         /// Validates a primary/backup candidate pair against the live device table for one LUN.
