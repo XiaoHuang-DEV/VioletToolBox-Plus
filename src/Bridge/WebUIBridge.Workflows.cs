@@ -389,7 +389,7 @@ namespace WpfApp1
                         if (explicitOutDir)
                             outputPath = SafePath.ValidateNewOutputFile(outputPath, "outputPath");
                         else if (File.Exists(outputPath))
-                            throw new InvalidOperationException($"目标文件已存在，拒绝静默覆盖：{outputPath}");
+                            throw new InvalidOperationException($"目标文件已存在，拒绝静默覆盖：{System.IO.Path.GetFileName(outputPath)}");
                         LogEvent("repair", "info", "正在生成并回读校验空 Super...");
                         // Scheduler token stays None, mirroring RunDetachedBodyAsync: a
                         // cancelled slot token must not skip this delegate before it runs,
@@ -805,7 +805,7 @@ namespace WpfApp1
             }
             catch (Exception ex)
             {
-                LogEvent("module", "warn", $"设备资源目录清理失败: {ex.Message}");
+                LogEvent("module", "warn", $"设备资源目录清理失败: {BridgeErrorText.Sanitize(ex.Message)}");
             }
         }
 
@@ -1282,7 +1282,7 @@ namespace WpfApp1
                         }
                         catch (InvalidOperationException ex)
                         {
-                            throw new InvalidOperationException($"分区 {name} 无法解析: {ex.Message}", ex);
+                            throw new InvalidOperationException($"分区 {name} 无法解析: {BridgeErrorText.Sanitize(ex.Message)}", ex);
                         }
 
                         PushEventSafe("progress", new { percent = idx * 100.0 / total, operationId });

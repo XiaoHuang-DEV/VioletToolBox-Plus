@@ -742,7 +742,7 @@ namespace WpfApp1
                 catch (Exception ex)
                 {
                     // The detail stays local; the user only needs the outcome.
-                    Debug.WriteLine($"[download] stop failed: {ex.Message}");
+                    Debug.WriteLine($"[download] stop failed: {BridgeErrorText.Sanitize(ex.Message)}");
                 }
 
                 if (stopped) DownloadProcesses.TryRemove(entry.Key, out _);
@@ -1778,7 +1778,7 @@ namespace WpfApp1
                     catch (Exception ex)
                     {
                         deviceReadSucceeded = false;
-                        LogEvent("edl", "warn", $"读取设备机型/项目号失败：{ex.Message}");
+                        LogEvent("edl", "warn", $"读取设备机型/项目号失败：{BridgeErrorText.Sanitize(ex.Message)}");
                     }
 
                     VerifyEdlPackageProduct(flashNames, packageProjectIds, deviceReadSucceeded, deviceProject,
@@ -2174,7 +2174,7 @@ namespace WpfApp1
                         catch (Exception ex)
                         {
                             deviceReadSucceeded = false;
-                            LogEvent("edl", "warn", $"读取设备机型/项目号失败：{ex.Message}");
+                            LogEvent("edl", "warn", $"读取设备机型/项目号失败：{BridgeErrorText.Sanitize(ex.Message)}");
                         }
 
                         VerifyEdlPackageProduct(flashPartitionNames, packageProjectIds, deviceReadSucceeded,

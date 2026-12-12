@@ -96,7 +96,7 @@ namespace WpfApp1
                         }
                         catch (Exception ex)
                         {
-                            LogEvent("edl", "warn", $"LUN{lun} GPT 原表备份失败: {ex.Message}");
+                            LogEvent("edl", "warn", $"LUN{lun} GPT 原表备份失败: {BridgeErrorText.Sanitize(ex.Message)}");
                         }
                     }
                     if (rawSaved == 0)
@@ -547,7 +547,7 @@ namespace WpfApp1
             }
             catch (Exception ex)
             {
-                LogEvent("edl", "error", $"备份回滚异常: {ex.Message}");
+                LogEvent("edl", "error", $"备份回滚异常: {BridgeErrorText.Sanitize(ex.Message)}");
             }
         }
 
@@ -563,7 +563,7 @@ namespace WpfApp1
                 }
                 catch (Exception ex)
                 {
-                    LogEvent("edl", "warn", $"设备临时文件清理失败 {remote}: {ex.Message}");
+                    LogEvent("edl", "warn", $"设备临时文件清理失败 {remote}: {BridgeErrorText.Sanitize(ex.Message)}");
                 }
             }
         }
@@ -613,7 +613,7 @@ namespace WpfApp1
             }
             catch (Exception ex)
             {
-                LogEvent("edl", "warn", $"备份半成品回滚失败: {ex.Message}");
+                LogEvent("edl", "warn", $"备份半成品回滚失败: {BridgeErrorText.Sanitize(ex.Message)}");
             }
         }
     }

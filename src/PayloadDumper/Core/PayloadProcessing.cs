@@ -501,7 +501,7 @@ public static class PayloadProcessing
             if (outputSize <= 0 || outputSize > MaxPartitionBytes)
                 throw new InvalidDataException($"分区 {name} 输出大小异常: {outputSize} 字节（上限 {MaxPartitionBytes}）");
             if (File.Exists(outPath))
-                throw new InvalidOperationException($"目标镜像已存在，拒绝覆盖: {outPath}");
+                throw new InvalidOperationException($"目标镜像已存在，拒绝覆盖：{System.IO.Path.GetFileName(outPath)}");
             var root = Path.GetPathRoot(outDir);
             if (!string.IsNullOrWhiteSpace(root))
             {
