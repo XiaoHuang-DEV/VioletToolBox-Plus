@@ -13,7 +13,7 @@ powershell -ExecutionPolicy Bypass -File installer\build-installer.ps1
 脚本先执行 `dotnet publish`，输出到 `dist\publish`，再由 Inno Setup 读取该目录生成安装程序：
 
 ```text
-dist\installer\VioletToolBox-4.0.0-x64-Setup.exe
+dist\installer\VioletToolBox-<版本>-x64-Setup.exe
 dist\installer\SHA256SUMS.txt
 ```
 

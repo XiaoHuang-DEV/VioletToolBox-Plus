@@ -46,6 +46,10 @@ docs/REVIEW.md
 docs/CHANGES-SINCE-3.2.321.md
 EXCLUDE
 
+# Windows shortcuts are local dev artifacts: they carry the machine name and the
+# developer's checkout path, so they never reach the public tree.
+find "$out" -type f -name "*.lnk" -delete
+
 # AOSP test keys are Apache-2.0 public material, already declared in
 # THIRD_PARTY_NOTICES.md with provenance, and AvbRebuilderTests fails without
 # them. They stay in by default so the exported tree is testable; pass

@@ -1,4 +1,5 @@
-# Operating system files
+# Operating system files and shortcuts
+*.lnk
 .DS_Store
 Thumbs.db
 desktop.ini
@@ -46,6 +47,3 @@ vendor/tools/fh_loader.exe
 vendor/tools/QSaharaServer.exe
 vendor/exe/NDM.exe
 vendor/exe/Neko.exe
-
-# Local-only shortcuts must never be tracked
-*.lnk

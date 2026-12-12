@@ -11,7 +11,7 @@ stdio 传输，无窗口
 
 ## 工具
 
-94 个桥接工具，加 `violet_get_events` 元工具，共 95 个
+96 个桥接工具，加 `violet_get_events` 元工具，共 97 个
 清单与 JSON Schema 以 `src/MCP/ToolRegistry.cs` 为准
 桥接复用 `WebUIWindow.InvokeBridgeAsync`，与前端同一套执行路径
 
