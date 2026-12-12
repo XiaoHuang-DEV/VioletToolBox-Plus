@@ -39,3 +39,10 @@ yarn-error.log*
 # Logs, crash dumps
 *.log
 *.dmp
+
+# Proprietary Qualcomm tools. The project holds no redistribution grant, so these
+# stay out of the repository and the installer; a local copy is picked up at runtime.
+vendor/tools/fh_loader.exe
+vendor/tools/QSaharaServer.exe
+vendor/exe/NDM.exe
+vendor/exe/Neko.exe
