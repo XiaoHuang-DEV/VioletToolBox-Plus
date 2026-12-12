@@ -42,6 +42,19 @@ dist\installer\SHA256SUMS.txt
 
 脚本会在编译安装程序前执行发布目录校验：发现仓库目录、调试文件、源码文件、缺失的运行文件或非 x64 运行时，直接失败，不生成安装包。
 
+非 Windows 构建机（Linux + Wine）的等价流程：
+
+```bash
+dotnet publish src/VioletToolBox.csproj -c Release -r win-x64 --self-contained true \
+  -p:PublishSingleFile=false -p:DebugType=None -p:DebugSymbols=false \
+  -p:SatelliteResourceLanguages=zh-Hans -p:EnableWindowsTargeting=true -o dist/publish
+# 按 build-installer.ps1 的清理与断言规则处理 dist/publish（排除 PDB/XML/源码、
+# 非 x64 运行时、非中文语言资源、vendor 辅助脚本与高通专有工具），再编译安装包：
+WINEPREFIX=<wine-prefix> wine64 'C:\\InnoSetup6\\ISCC.exe' '<repo>\\installer\\VioletToolBox.iss'
+```
+
+清理与断言以 `installer/build-installer.ps1` 为准，两侧必须保持同一套规则；不提供额外的发布脚本，避免规则出现第二份实现。
+
 ## 发布验收
 
 1. 在干净的 Windows 10/11 x64 环境运行安装程序，确认默认目录、快捷方式、卸载入口正常。
