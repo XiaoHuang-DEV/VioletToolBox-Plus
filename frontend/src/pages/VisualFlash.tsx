@@ -125,7 +125,6 @@ export default function VisualFlash() {
     activeOperationRef.current = null;
     setBusy(false);
     if (!event.ok) {
-      if (event.error === "已取消") pushLog("warn", t("visualFlash.log.canceled")); // i18n-ignore: backend protocol identifier
       if (event.error === "已取消") { // i18n-ignore: backend protocol identifier
         pushLog("warn", t("visualFlash.log.canceled"));
       } else {
@@ -186,6 +185,8 @@ export default function VisualFlash() {
       const identity = { operation: OPERATION.vf, operationId };
       activeOperationRef.current = operationId;
       const buffered = doneBufferRef.current.take(identity);
+      // Drop leftovers from the superseded task before waiting on this one.
+      doneBufferRef.current.clear();
       if (buffered) {
         handleDone(buffered);
         return;
