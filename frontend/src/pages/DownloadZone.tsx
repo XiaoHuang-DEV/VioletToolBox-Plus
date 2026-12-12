@@ -233,9 +233,9 @@ export default function DownloadZone() {
         </div>
       </div>
 
-      <div className="flex min-h-0 flex-1 flex-col gap-4">
+      <div className="flex min-h-0 flex-1 flex-col gap-3">
         {/* Main column: category tile equal-width grid (responsive: 2 columns narrow, 4 wide) */}
-        <div className="grid grid-cols-2 gap-4 md:grid-cols-3 xl:grid-cols-4">
+        <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-4">
           {CATEGORIES.map((c) => {
             const Icon = c.icon;
             const isActive = active?.key === c.key;
@@ -404,7 +404,7 @@ export default function DownloadZone() {
           </div>
           <div
             ref={logRef}
-            className="mono-log h-44 overflow-y-auto bg-foreground/[0.03] p-3 text-[11.5px] leading-relaxed"
+            className="mono-log min-h-24 max-h-44 overflow-y-auto bg-foreground/[0.03] p-3 text-[11.5px] leading-relaxed"
           >
             {logs.length === 0 ? (
               <PageEmpty title="暂无日志" hint="操作日志将在此显示" />

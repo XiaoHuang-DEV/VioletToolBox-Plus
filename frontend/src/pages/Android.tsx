@@ -370,7 +370,7 @@ export default function Android() {
         pushLog("error", "请先输入分区名");
         return;
       }
-      // Destructive op: the dialog requires typing the partition name (mirrors the backend RequireConfirm gate).
+      // Destructive op: boot/recovery-class writes require FLASH-BOOT (mirrors the backend gate).
       setConfirmState({
         title: `写入分区 ${part}`,
         description:
@@ -378,11 +378,11 @@ export default function Android() {
           `⚠️ 若镜像与该分区不匹配（大小/签名/类型错误），设备可能无法开机。\n` +
           `关键分区（system/super/vendor/GPT/基带等）已被工具锁定拒绝写入。\n\n` +
           `请确认分区名无误，且已回读备份原分区。`,
-        confirmText: part,
+        confirmText: "FLASH-BOOT",
         action: () =>
           twrpOp("write", "写入", async () => {
             pushLog("warn", `正在写入分区 ${part}（覆盖原内容，请确认已备份）...`);
-            return api.twrpWritePartition({ partition: part, file: f.path, confirm: part });
+            return api.twrpWritePartition({ partition: part, file: f.path, confirm: "FLASH-BOOT" });
           }),
       });
     });
@@ -419,28 +419,28 @@ export default function Android() {
   return (
     <div className="mx-auto max-w-[1400px] px-6 py-6">
       {/* Header: title on the left, status chips and page-level actions on the right */}
-      <div className="mb-6 flex items-start justify-between">
+      <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
         <div>
           <h1 className="page-title">安卓通用</h1>
           <p className="page-subtitle">
             ADB 与 Fastboot 常用命令
           </p>
         </div>
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center justify-end gap-2">
           <Chip color={statusColor} variant="soft" size="md">
             {dev.connected ? dev.connectionType : "未连接"}
           </Chip>
           <Chip color={paths ? "success" : "default"} variant="soft" size="md">
             {paths ? "工具路径：就绪" : "工具路径：检测中"}
           </Chip>
-          <Button variant="secondary" size="sm" onPress={refreshDevice}>
+          <Button variant="secondary" size="md" onPress={refreshDevice}>
             <RefreshCw size={14} />
             刷新设备
           </Button>
         </div>
       </div>
 
-      <div className="flex flex-col gap-4">
+      <div className="flex flex-col gap-3">
         {/* Main card: device and reboot */}
         <Card>
           <Card.Header>
@@ -651,7 +651,7 @@ export default function Android() {
           </div>
           <div
             ref={logRef}
-            className="mono-log h-48 overflow-y-auto bg-foreground/[0.03] px-4 py-3 text-[11.5px] leading-relaxed"
+            className="mono-log min-h-24 max-h-48 overflow-y-auto bg-foreground/[0.03] px-4 py-3 text-[11.5px] leading-relaxed"
           >
             {logs.length === 0 ? (
               <p className="text-foreground/35">命令输出将在此显示</p>

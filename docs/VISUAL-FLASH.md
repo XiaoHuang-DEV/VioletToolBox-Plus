@@ -21,7 +21,20 @@ ADB 模式适合回读和 GPT 备份；Fastboot 模式不提供回读，也不�
 - `vf.backupGpt`
 - `vf.writeSelected`
 - `vf.eraseSelected`
+- `vf.parseScript`（只读，MCP 已注册）
+- `vf.replayScript`
+- `vf.backupBatch`
 - `vf.stop`
+
+## 小米线刷脚本回放（EDL-52/53/55）
+
+`vf.parseScript` 只读解析 `flash_all*.bat`：抽取 `fastboot flash <part> <img>`、`fastboot erase <part>`、`fastboot set_active a|b`，忽略 `::` / `rem` / `@echo` / `echo` 与空行；纯解析器在 `src/EdlCore/XiaomiFlashScriptParser.cs`，镜像存在性由调用方谓词判断。`slotA` 开启时把 `_ab` 分区名映射为 `_a`，只作用于解析结果，不改用户脚本。
+
+`vf.replayScript` 在 Fastboot 模式按脚本顺序回放勾选步骤：提交前与执行中两次逐条过 `GuardFastbootArguments` 与 `ValidateVisualPartitionName`，镜像缺失、分区名非法、路径越界按步骤号拒绝；确认词按步骤与选项组合为 `FLASH-BOOT` / `ERASE` / `SWITCH-SLOT` / `WIPE-DATA` / `BL-LOCK`，以 `+` 连接，未知令牌拒绝。后置选项按上游优先级执行：清除数据（`fastboot -w`，WIPE-DATA）→ 切 A 槽（`set_active a`，SWITCH-SLOT）→ 锁 BL（`oem lock`，BL-LOCK）→ 自动重启；跳过 CRC 只过滤 crclist/sparsecrclist 勾选；禁 DM 校验仅作用于 vbmeta，而 vbmeta 被写入门禁拒绝，故本页不提供该选项。任一步失败即停，后置失败计入汇总不静默。
+
+## ADB 批量备份（EDL-54）
+
+`vf.backupBatch` 复用 `vf.readPartitions` 的 dd + pull 回读通道与输出路径校验：未传分区清单时备份 GPT 全表（跳过 userdata），可勾选是否包含基带指纹 modemst1/modemst2；传清单时按显式选择回读。只读，不写设备。
 
 读表、回读、GPT 备份、写入和擦除都会在后台任务中执行，通过 `vf.done` 回传 `operationId`、`subOperation`、`epoch`、`outputDir`、`files`、`xmlFiles`。前端按 `operationId` 匹配完成事件，事件早于 ack 到达时进入 `DoneBuffer`，不会被丢弃。
 
@@ -52,4 +65,4 @@ ADB 模式适合回读和 GPT 备份；Fastboot 模式不提供回读，也不�
 
 ## 边界
 
-本页不执行任意 `flash_all*.bat`，也不把原版 WPF 的单体脚本执行链照搬进来。脚本整包执行面仍由现有整包刷写入口承担；这里只做受控分区工作区，避免绕过 `GuardPartitionWrite` / `GuardPartitionErase` 与确认词校验。Fastboot 模式不提供回读和 GPT bin 导出。
+本页不照搬原版 WPF 的单体脚本执行链：`flash_all*.bat` 只做逐条解析与受控勾选回放，未登记命令（`reboot`、`devices`、非登记 `oem`）一律拒绝，被门禁拒绝的步骤不可勾选。整包线刷仍由现有整包刷写入口承担。Fastboot 模式不提供回读和 GPT bin 导出。

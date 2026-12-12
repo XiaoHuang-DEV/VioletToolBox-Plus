@@ -49,11 +49,23 @@
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
       <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
     </Content>
+    <!-- AVB test private keys are fixtures only (tests/fixtures/avb/); never publish them. -->
+    <Content Remove="..\vendor\tools\pem\**\*.pem" />
     <Content Include="..\vendor\platform-tools\**\*" Link="platform-tools\%(RecursiveDir)%(Filename)%(Extension)">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
       <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
     </Content>
     <Content Include="..\vendor\exe\**\*" Link="exe\%(RecursiveDir)%(Filename)%(Extension)">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+    </Content>
+    <!-- KernelPatch bundle: kptools.exe, akpimg/fkpimg, msys runtime DLLs (third-party, GPL-3.0 derived). -->
+    <Content Include="..\vendor\KernelPatch\**\*" Link="KernelPatch\%(RecursiveDir)%(Filename)%(Extension)">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+    </Content>
+    <!-- LKM_Patch bundle: ksud.exe and per-KMI kernel objects (third-party, GPL-3.0 derived). -->
+    <Content Include="..\vendor\LKM_Patch\**\*" Link="LKM_Patch\%(RecursiveDir)%(Filename)%(Extension)">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
       <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
     </Content>

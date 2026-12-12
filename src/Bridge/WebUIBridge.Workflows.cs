@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Net;
@@ -17,6 +18,9 @@ using SharpCompress.Readers;
 using SuperFix.Core;
 using SuperFix.Services;
 using VioletToolBox.Core;
+using WpfApp1.Rom;
+using WpfApp1.Ouga;
+using VioletToolBox.Patch;
 using WpfApp1.SuperRepair;
 
 namespace WpfApp1
@@ -129,6 +133,41 @@ namespace WpfApp1
 
                 if (superFiles.Count == 0)
                 {
+                    // OUGA-25: OFP segmented naming (super.N.<hash>.img / superN.img /
+                    // super.img-N) the legacy regex misses goes through the segmented
+                    // merger; a failed merge deletes the partial output so a truncated
+                    // image can never be flashed.
+                    var workDirFallback = imagesPath ?? extractPath;
+                    try
+                    {
+                        var mergedSegments = searchRoots
+                            .SelectMany(root => OfpSegmentedSuperMerger.FindSegments(root))
+                            .Distinct(StringComparer.OrdinalIgnoreCase)
+                            .ToList();
+                        if (mergedSegments.Count >= 2)
+                        {
+                            var output = Path.Combine(workDirFallback, "super.img");
+                            if (File.Exists(output)) File.Delete(output);
+                            var progress = new Progress<OfpSuperMergeProgress>(
+                                t => LogEvent("edl", "info", t.Message ?? $"分段合并 {t.Percent:F0}%"));
+                            await OfpSegmentedSuperMerger.MergeAsync(mergedSegments, output, progress, CancellationToken.None);
+                            LogEvent("edl", "success", "分段 super.img 合并完成");
+                            return;
+                        }
+                    }
+                    catch (Exception mergeEx)
+                    {
+                        foreach (var p in new[]
+                                 {
+                                     Path.Combine(workDirFallback, "super.img"),
+                                     Path.Combine(workDirFallback, "super.img.partial")
+                                 })
+                        {
+                            try { if (File.Exists(p)) File.Delete(p); } catch { }
+                        }
+                        LogEvent("edl", "info", $"OFP 分段合并未适用或失败，回退常规流程: {mergeEx.Message}");
+                    }
+
                     LogEvent("edl", "info", "未找到 super 分段镜像，跳过合并");
                     return;
                 }
@@ -267,7 +306,8 @@ namespace WpfApp1
                     }
                     versions.RemoveAll(string.IsNullOrWhiteSpace);
                     if (versions.Count == 0) throw new InvalidOperationException("云端没有该机型的售后包版本");
-                    string latestVersion = versions[versions.Count - 1];
+                    // OUGA-20: semantic-version sort + stable/enterprise track priority instead of last-list-entry.
+                    string latestVersion = RomVersionSelector.SelectLatest(versions);
                     LogEvent("repair", "info", $"最新售后包版本: {latestVersion}");
 
                     // 2) Download link
@@ -469,7 +509,42 @@ namespace WpfApp1
 
             try
             {
-                await using IRandomAccessReader source = await PayloadProcessing.OpenSourceAsync(input, ct);
+                // Meizu entry links answer with a 30x redirect and need the flyme Referer;
+                // resource links only need the header. Non-Meizu input passes through untouched.
+                var (sourceUrl, headers, needsResolve) = MeizuPayloadSource.PrepareRemoteSource(input);
+                if (needsResolve)
+                {
+                    var resolved = await MeizuPayloadSource.ResolveEntryAsync(sourceUrl, headers, ct);
+                    if (!string.IsNullOrWhiteSpace(resolved))
+                        sourceUrl = MeizuPayloadSource.NormalizeUrlForRequest(resolved);
+                }
+
+                await using IRandomAccessReader source = await PayloadProcessing.OpenSourceAsync(sourceUrl, ct, headers);
+
+                // Generic ZIP mode: a ZIP without payload.bin lists every entry for on-demand
+                // export instead of failing with the "cannot locate payload.bin" error.
+                var entries = await ZipStoredEntryLocator.TryListEntriesAsync(source, ct);
+                if (entries is not null && entries.Count > 0 &&
+                    !entries.Any(e => e.Name.Equals("payload.bin", StringComparison.OrdinalIgnoreCase)
+                        || e.Name.EndsWith("/payload.bin", StringComparison.OrdinalIgnoreCase)))
+                {
+                    object genericMeta = await ReadPayloadMetadataSafeAsync(source, ct);
+                    return new
+                    {
+                        ok = true,
+                        isGenericZip = true,
+                        partitions = Array.Empty<object>(),
+                        entries = entries.Select(e => new
+                        {
+                            name = e.Name,
+                            compressedSize = e.CompressedSize,
+                            uncompressedSize = e.UncompressedSize,
+                            compressionMethod = e.CompressionMethod
+                        }).ToArray(),
+                        metadata = genericMeta
+                    };
+                }
+
                 var (reader, _) = await PayloadProcessing.OpenPayloadReaderAsync(source, ct,
                     log: null, extractProgress: null, eagerExtract: false);
                 await using (reader)
@@ -482,13 +557,7 @@ namespace WpfApp1
                         list.Add(new { name = p.Name, sizeReadable = p.SizeReadable });
 
                     // metadata text
-                    object meta = new { model = "", productName = "", androidVersion = "", versionName = "", securityPatch = "" };
-                    try
-                    {
-                        var text = await PayloadProcessing.ReadAndroidMetadataTextAsync(source, ct);
-                        meta = ParseAndroidMetadataText(text);
-                    }
-                    catch { }
+                    object meta = await ReadPayloadMetadataSafeAsync(source, ct);
 
                     return new
                     {
@@ -505,7 +574,35 @@ namespace WpfApp1
             }
         }
 
-        private static object ParseAndroidMetadataText(string text)
+        /// <summary>
+        /// Reads OTA metadata best-effort; missing or unreadable metadata returns empty
+        /// fields instead of failing the parse. A missing model falls back to the upstream
+        /// device-code display-name table when the code matches.
+        /// </summary>
+        private async Task<PayloadMetadata> ReadPayloadMetadataSafeAsync(IRandomAccessReader source, CancellationToken ct)
+        {
+            try
+            {
+                var text = await PayloadProcessing.ReadAndroidMetadataTextAsync(source, ct);
+                return FillModelFromDeviceCode(ParseAndroidMetadataText(text));
+            }
+            catch
+            {
+                return new PayloadMetadata("", "", "", "", "");
+            }
+        }
+
+        private static PayloadMetadata FillModelFromDeviceCode(PayloadMetadata meta)
+        {
+            if (!string.IsNullOrWhiteSpace(meta.Model)) return meta;
+            if (DeviceCodeModelMap.TryGetModel(meta.ProductName, out var displayName))
+                return meta with { Model = displayName };
+            return meta;
+        }
+
+        private sealed record PayloadMetadata(string Model, string ProductName, string AndroidVersion, string VersionName, string SecurityPatch);
+
+        private static PayloadMetadata ParseAndroidMetadataText(string text)
         {
             string Pick(params string[] keys)
             {
@@ -520,14 +617,12 @@ namespace WpfApp1
                 }
                 return "";
             }
-            return new
-            {
-                model = Pick("product", "ro.product.name", "product_model"),
-                productName = Pick("product_name", "product", "ota_product"),
-                androidVersion = Pick("pre-product", "post-product", "ro.build.version.release"),
-                versionName = Pick("ota-version", "ota_version", "post-build", "build"),
-                securityPatch = Pick("security_patch", "security-patch")
-            };
+            return new PayloadMetadata(
+                Pick("product", "ro.product.name", "product_model"),
+                Pick("product_name", "product", "ota_product"),
+                Pick("pre-product", "post-product", "ro.build.version.release"),
+                Pick("ota-version", "ota_version", "post-build", "build"),
+                Pick("security_patch", "security-patch"));
         }
 
         private object PayloadExtractImpl(JsonElement args)
@@ -541,7 +636,21 @@ namespace WpfApp1
             if (string.IsNullOrWhiteSpace(outDir))
                 outDir = WorkspacePaths.Combine("Payload");
             Directory.CreateDirectory(outDir);
+
+            // Generic ZIP mode: requested archive entries are exported by their archive path;
+            // partition mode keeps the existing names whitelist for payload.bin partitions.
+            var entries = new List<string>();
             var names = new List<string>();
+            if (args.TryGetProperty("entries", out var ea) && ea.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var n in ea.EnumerateArray())
+                {
+                    var candidate = (n.GetString() ?? "").Trim();
+                    if (string.IsNullOrEmpty(candidate))
+                        throw new InvalidOperationException("条目名不能为空，已拒绝。");
+                    entries.Add(candidate);
+                }
+            }
             if (args.TryGetProperty("names", out var na) && na.ValueKind == JsonValueKind.Array)
             {
                 foreach (var n in na.EnumerateArray())
@@ -568,21 +677,29 @@ namespace WpfApp1
                 {
                     ct.ThrowIfCancellationRequested();
                     await using IRandomAccessReader source = await PayloadProcessing.OpenSourceAsync(input, ct);
-                    var (reader, _) = await PayloadProcessing.OpenPayloadReaderAsync(source, ct,
-                        log: m => LogEvent("payload", "info", m), extractProgress: null, eagerExtract: true);
-                    await using (reader)
+
+                    if (entries.Count > 0)
                     {
-                        var ctx = await PayloadProcessing.ReadManifestAsync(reader, ct);
-                        var set = new HashSet<string>(names, StringComparer.Ordinal);
-                        var progress = new Progress<(long done, long total)>(t =>
-                            PushEventSafe("progress", new
-                            {
-                                percent = t.total > 0 ? Math.Min(100, t.done * 100.0 / t.total) : 0.0,
-                                speed = "",
-                                operationId
-                            }));
-                        await PayloadProcessing.ExtractPartitionsAsync(ctx, set, outDir, 4,
-                            m => LogEvent("payload", "info", m), progress, ct);
+                        await ExtractGenericZipEntriesAsync(source, entries, outDir, ct);
+                    }
+                    else
+                    {
+                        var (reader, _) = await PayloadProcessing.OpenPayloadReaderAsync(source, ct,
+                            log: m => LogEvent("payload", "info", m), extractProgress: null, eagerExtract: true);
+                        await using (reader)
+                        {
+                            var ctx = await PayloadProcessing.ReadManifestAsync(reader, ct);
+                            var set = new HashSet<string>(names, StringComparer.Ordinal);
+                            var progress = new Progress<(long done, long total)>(t =>
+                                PushEventSafe("progress", new
+                                {
+                                    percent = t.total > 0 ? Math.Min(100, t.done * 100.0 / t.total) : 0.0,
+                                    speed = "",
+                                    operationId
+                                }));
+                            await PayloadProcessing.ExtractPartitionsAsync(ctx, set, outDir, 4,
+                                m => LogEvent("payload", "info", m), progress, ct);
+                        }
                     }
                     LogEvent("payload", "success", $"导出完成 -> {outDir}");
                     PushEventSafe("payload.done", new { ok = true, outDir, operationId, operation = payloadTail.Operation, epoch = payloadTail.Epoch });
@@ -611,6 +728,40 @@ namespace WpfApp1
         {
             try { _payloadCts?.Cancel(); } catch { }
             return new { ok = true };
+        }
+
+        /// <summary>
+        /// Generic ZIP export: pulls the requested archive entries out by their stored path.
+        /// Each name passes the zip-slip guard before <see cref="SafePath.CombineUnderRoot"/>
+        /// re-checks the rooted path; traversal, absolute and drive-letter names are rejected.
+        /// </summary>
+        private async Task ExtractGenericZipEntriesAsync(
+            IRandomAccessReader source,
+            IReadOnlyList<string> requested,
+            string outDir,
+            CancellationToken ct)
+        {
+            var entries = await ZipStoredEntryLocator.TryListEntriesAsync(source, ct);
+            if (entries is null) throw new InvalidOperationException("输入不是 ZIP 文件，无法按条目导出。");
+
+            var byName = entries.ToDictionary(e => e.Name, StringComparer.Ordinal);
+            foreach (var requestedName in requested)
+            {
+                ct.ThrowIfCancellationRequested();
+                if (!byName.TryGetValue(requestedName, out var info))
+                    throw new InvalidOperationException($"ZIP 内未找到条目: {requestedName}");
+
+                if (!ZipEntryPathGuard.TryValidate(info.Name, out var safeRelative, out var reason))
+                    throw new InvalidOperationException(reason);
+
+                var target = SafePath.CombineUnderRoot(outDir, safeRelative);
+                var parent = Path.GetDirectoryName(target);
+                if (!string.IsNullOrEmpty(parent)) Directory.CreateDirectory(parent);
+
+                await using var fs = new FileStream(target, FileMode.Create, FileAccess.Write, FileShare.None);
+                await ZipStoredEntryLocator.ExtractEntryAsync(source, info, fs, ct);
+                LogEvent("payload", "info", $"已导出条目: {info.Name}");
+            }
         }
 
         /// <summary>
@@ -742,7 +893,15 @@ namespace WpfApp1
             return new { ok = true, operationId };
         }
 
-        private object OugaFlashStartImpl(JsonElement args)
+        /// <summary>
+        /// Validates a full-device flash request and hands it to the detached flash body.
+        /// </summary>
+        /// <param name="operationIdOverride">
+        /// Operation id the terminal <c>ouga.done</c> must carry. The auto-brick wrapper
+        /// returns its own id to the page before this body runs, and forwards it here so the
+        /// flash outcome arrives under the id the page is waiting on.
+        /// </param>
+        private object OugaFlashStartImpl(JsonElement args, long? operationIdOverride = null)
         {
             var mode = Str(args, "mode", "normal");
             var dir = Str(args, "dir");
@@ -752,6 +911,26 @@ namespace WpfApp1
             var validation = Bool(args, "partitionTableValidation", false);
             var autoBrickRecovery = Bool(args, "autoBrickRecovery", false);
             var expectedProduct = Str(args, "expectedProduct", "").Trim();
+
+            // OUGA-10/11: explicit after-sales mode tri-state (fb / fbd / brick). The
+            // frontend picks one explicitly; the backend dispatches on it instead of
+            // inferring a mode from an unchecked legacy flag. Legacy booleans are only
+            // accepted when the explicit mode is absent, and conflicting inputs are rejected.
+            var aftersalesMode = Str(args, "aftersalesMode", "").Trim().ToLowerInvariant();
+            if (!string.IsNullOrEmpty(aftersalesMode))
+            {
+                if (aftersalesMode is not ("fb" or "fbd" or "brick"))
+                    throw new InvalidOperationException("aftersalesMode 仅允许 fb / fbd / brick");
+                fbdMode = aftersalesMode == "fbd" || aftersalesMode == "brick";
+                autoBrickRecovery = aftersalesMode == "brick";
+                autoReboot = autoBrickRecovery || autoReboot;
+            }
+            else if (autoBrickRecovery)
+            {
+                // Legacy payload: auto-brick implies FBD + auto reboot.
+                fbdMode = true;
+                autoReboot = true;
+            }
 
             var partitions = new List<(string Name, string File)>();
             if (args.TryGetProperty("partitions", out var pa) && pa.ValueKind == JsonValueKind.Array)
@@ -808,11 +987,11 @@ namespace WpfApp1
             }
 
             // Safety gate: Ouga full-device flash overwrites critical partitions; confirm word OUGA-FLASH is required.
-            RequireConfirm(args, "OUGA-FLASH");
+            RequireConfirm(args, OugaConfirmWords.Flash);
 
             var cts = RegisterLongTaskCts(ref _ougaCts);
             var ct = cts.Token;
-            var operationId = NextLongOperationId();
+            var operationId = operationIdOverride ?? NextLongOperationId();
             var ougaTail = DoneEventContract.Tail(DoneEventContract.OperationOuga);
 
             _ = LongTaskCancelHelper.RunDetachedBodyAsync(async ct =>
@@ -843,11 +1022,16 @@ namespace WpfApp1
                     var slotOut = await ReadFastbootGetvarAsync(serial, "current-slot", ct);
                     var slotMatch = Regex.Match(slotOut, @"current-slot:\s*([ab])", RegexOptions.IgnoreCase);
                     var slot = slotMatch.Success ? slotMatch.Groups[1].Value : "";
-                    LogEvent("ouga", "info", $"当前槽位: {(string.IsNullOrEmpty(slot) ? "a" : slot)}");
+                    if (string.IsNullOrEmpty(slot))
+                        throw new InvalidOperationException("无法确认当前槽位（current-slot 非 a/b）：本工具仅支持 A/B 槽位设备，已安全终止（未刷写任何分区）。");
+                    LogEvent("ouga", "info", $"当前槽位: {slot}");
 
-                    var unlockOut = await ReadFastbootGetvarAsync(serial, "unlocked", ct);
-                    if (Regex.IsMatch(unlockOut, @"unlocked:\s*no", RegexOptions.IgnoreCase))
-                        throw new InvalidOperationException("设备 Bootloader 未解锁（unlocked:no），无法刷写");
+                    // Fail-closed bootloader state, same contract as the Xiaomi path: only an
+                    // explicit unlocked: yes passes, and a failed, empty or unknown getvar
+                    // rejects before anything is rebooted or written.
+                    var (unlockCode, unlockOut, unlockErr) = await RunProcessAsync(
+                        FastbootExe, $"-s {serial} getvar unlocked", timeoutSeconds: 20, cancellationToken: ct);
+                    VerifyFastbootUnlocked(unlockCode == 0, (unlockOut + "\n" + unlockErr).Trim());
 
                     // Product binding gate: verify device product before any reboot/flash.
                     // Boot-chain packages must match the declared product; a failed getvar, an
@@ -860,7 +1044,7 @@ namespace WpfApp1
                     if (WebUIWindow.OugaPackageRequiresProductBinding(ougaPartitions))
                         LogEvent("ouga", "success", $"机型绑定校验通过: {expectedProduct}");
                     else
-                        LogEvent("ouga", "warn", "纯数据分区包（无引导类分区），按设计豁免机型绑定");
+                        LogEvent("ouga", "warn", "纯用户数据分区包（无引导/系统分区），按设计豁免机型绑定");
 
                     // Mode parsing
                     bool isForce = mode.Equals("Force", StringComparison.OrdinalIgnoreCase);
@@ -871,6 +1055,15 @@ namespace WpfApp1
                         isAb ? "A/B分区刷入" : "正常模式";
                     LogEvent("ouga", "info", $"线刷模式：{modeLabel}");
 
+                    // Slot policy matches upstream: Normal keeps the current slot, Force
+                    // rebuilds Super on A, Pure FBD writes the opposite slot, and A/B uses
+                    // the explicit operator choice. The active slot is switched only after
+                    // every selected partition has been written successfully.
+                    var abTargetSlot = Str(args, "abTargetSlot", "").Trim();
+                    var flashSlot = OugaFlashSlotPolicy.Resolve(mode, slot, abTargetSlot);
+                    if (isAb)
+                        LogEvent("ouga", "info", $"A/B 通刷目标活动槽位：{flashSlot.ToUpperInvariant()}（双槽均写入）");
+
                     // Auto brick recovery: fully automatic after-sales flow (force fastbootd + auto reboot)
                     if (autoBrickRecovery)
                     {
@@ -878,18 +1071,56 @@ namespace WpfApp1
                         autoReboot = true;
                         LogEvent("ouga", "warn", "自动救砖模式：强制 FastbootD 流程，刷完自动重启");
                     }
-
-                    // Pure FBD / force flash / FBD mode all require rebooting into fastbootd
-                    if (fbdMode || isPure || isForce)
+                    else if (fbdMode)
                     {
-                        LogEvent("ouga", "info", "正在重启到 fastbootd...");
-                        await RunFastbootCheckedAsync(serial, "reboot fastboot", "切换 fastbootd", ct: ct);
-                        await Task.Delay(3000);
+                        LogEvent("ouga", "info", "FBD 标记已启用：统一进入 FastbootD 后刷写");
                     }
 
-                    // Slotless partition set
-                    var slotless = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
-                        { "userdata", "metadata", "misc", "frp", "bootloader", "cpu", "dsp", "abl", "aop", "xbl", "xbl_config", "tz", "hyp", "keymaster", "modem", "super" };
+                    var afterSalesFb = string.Equals(aftersalesMode, "fb", StringComparison.OrdinalIgnoreCase);
+
+                    // Platform and partition table are read from the device, not inferred
+                    // from the package. Normal/force/AB all run in FastbootD (logical
+                    // partitions only exist there); PureFastbootd requires it up front.
+                    // The explicit after-sales FB mode stays in bootloader fastboot.
+                    var preVars = await ReadFastbootGetvarAsync(serial, "all", ct);
+                    var platform = OugaPlatformClassifier.Classify(preVars);
+                    if (platform == OugaPlatform.Unknown)
+                        throw new InvalidOperationException("无法判定平台：getvar all 未返回有效信息，已安全终止，不猜测平台。");
+                    if (isPure && platform == OugaPlatform.MediaTek)
+                        throw new InvalidOperationException("检测到联发科(MTK)平台：纯FBD线刷无法修复 MTK 设备，已安全终止（未刷写任何分区）。");
+
+                    HashSet<string> available;
+                    if (afterSalesFb)
+                    {
+                        if (await OugaIsFastbootdAsync(serial, ct))
+                        {
+                            LogEvent("ouga", "info", "FB 模式：设备当前在 FastbootD，正在切回 Bootloader Fastboot ...");
+                            await RunProcessAsync(FastbootExe, $"-s {serial} reboot bootloader", timeoutSeconds: 30, cancellationToken: ct);
+                            serial = await WaitForOugaFastbootModeAsync(serial, requireFastbootd: false, ct);
+                        }
+
+                        var bootVars = await ReadFastbootGetvarAsync(serial, "all", ct);
+                        available = OugaPartitionResolver.ParsePartitionNames(bootVars);
+                        if (available.Count == 0)
+                            throw new InvalidOperationException("Bootloader Fastboot 未返回分区表（getvar all 无 partition-size 行），已安全终止（未刷写任何分区）。");
+                        LogEvent("ouga", "success",
+                            $"平台判定：{(platform == OugaPlatform.MediaTek ? "MediaTek" : "Qualcomm")}，FB 模式分区表 {available.Count} 项");
+                    }
+                    else
+                    {
+                        serial = await EnsureOugaFastbootdAsync(serial, requireExisting: isPure, ct);
+
+                        // Refresh after the mode switch: `getvar all` in bootloader fastboot
+                        // does not list logical partitions, so the inventory must come from FastbootD.
+                        var allVars = await ReadFastbootGetvarAsync(serial, "all", ct);
+                        available = OugaPartitionResolver.ParsePartitionNames(allVars);
+                        if (available.Count == 0)
+                            throw new InvalidOperationException("FastbootD 未返回分区表（getvar all 无 partition-size 行），已安全终止（未刷写任何分区）。");
+                        LogEvent("ouga", "success",
+                            $"平台判定：{(platform == OugaPlatform.MediaTek ? "MediaTek" : "Qualcomm")}，FastbootD 分区表 {available.Count} 项");
+
+                        await CleanupOugaCowPartitionsAsync(serial, allVars, ct);
+                    }
 
                     // Pure FBD: keep only FastbootD-flashable partitions
                     var targets = partitions.ToList();
@@ -899,6 +1130,28 @@ namespace WpfApp1
                         if (targets.Count == 0)
                             throw new InvalidOperationException("纯FBD模式：所选分区均非 FastbootD 可刷分区");
                         LogEvent("ouga", "info", $"纯FBD模式：保留 {targets.Count} 个可刷分区");
+                    }
+
+                    // OUGA-13: after-sales scattered package Super pre-merge. Without the
+                    // violet marker and with a super_def*.json present, merge super.img once
+                    // and write the marker so a repeat flash skips redundant lpmake. A
+                    // failed merge aborts before any device write.
+                    if (!AfterSalesSuperMarker.IsMarked(packageRoot))
+                    {
+                        var superDef = AfterSalesSuperMarker.FindSuperDef(packageRoot);
+                        if (superDef != null)
+                        {
+                            LogEvent("ouga", "info", "售后包散包 Super 预合并（super_def）...");
+                            var mergeSvc = new SuperMergeService(m => LogEvent("ouga", "info", m));
+                            var config = mergeSvc.ParseSuperDefJson(superDef)
+                                ?? throw new InvalidOperationException("super_def.json 解析失败，中止刷写");
+                            var merged = await Task.Run(
+                                () => mergeSvc.MergeSuperAsync(packageRoot, config, Path.GetDirectoryName(superDef)), ct);
+                            if (!merged || !File.Exists(Path.Combine(packageRoot, "super.img")))
+                                throw new InvalidOperationException("散包 Super 预合并失败，已中止刷写（未写入设备）");
+                            AfterSalesSuperMarker.MarkMerged(packageRoot);
+                            LogEvent("ouga", "success", "散包 Super 预合并完成，已写入合并标记");
+                        }
                     }
 
                     // Whole-ROM policy: evaluate against reported device capacities. The
@@ -939,6 +1192,11 @@ namespace WpfApp1
                             throw new InvalidOperationException(romPolicy.RejectReason ?? "整包策略拒绝刷写。");
                     }
 
+                    // Force and Pure FBD write the target slot while the current slot stays
+                    // active; the active-slot switch happens only after every write succeeds.
+                    // Switching first would leave the device pointing at a half-written slot
+                    // if a later flash or super rebuild fails.
+
                     // Force flash (recover a truly dead Super): delete and immediately rebuild partitions one by one; abort immediately on any failure.
                     // Deleting all partitions before rebuilding them together would widen the failure scope to an unbootable super,
                     // so this runs them in pairs, and both steps must return an explicit OKAY.
@@ -978,40 +1236,85 @@ namespace WpfApp1
                         }
                     }
 
-                    // Flash partition by partition
+                    // Qualcomm modem.img carries both slots. Keep it out of the FastbootD
+                    // loop and write it in bootloader fastboot after every other partition.
+                    (string Name, string File)? modemToSplit = null;
+                    if (platform == OugaPlatform.Qualcomm &&
+                        OugaPartitionResolver.HasSlotPair("modem", available))
+                    {
+                        var modemEntry = targets.FirstOrDefault(t =>
+                            OugaPartitionResolver.NormalizeBaseName(t.Name)
+                                .Equals("modem", StringComparison.OrdinalIgnoreCase));
+                        if (!string.IsNullOrEmpty(modemEntry.File))
+                        {
+                            modemToSplit = modemEntry;
+                            targets = targets.Where(t =>
+                                !OugaPartitionResolver.NormalizeBaseName(t.Name)
+                                    .Equals("modem", StringComparison.OrdinalIgnoreCase)).ToList();
+                            LogEvent("ouga", "info",
+                                "检测到 Qualcomm 双槽 modem：主流程完成后切 Bootloader，分半写入 modem_a / modem_b");
+                        }
+                    }
+
+                    // Same order as upstream: small images first, so a failure leaves the
+                    // large boot-chain images untouched.
+                    targets = targets.OrderBy(t => new FileInfo(t.File).Length).ToList();
+
+                    // Flash partition by partition. The target name comes from the device
+                    // partition table, never from the image filename: a `_a`/`_b` suffix on
+                    // the file is only a source-name detail.
                     int total = targets.Count;
                     int idx = 0;
                     foreach (var (name, file) in targets)
                     {
                         ct.ThrowIfCancellationRequested();
                         idx++;
-                        var imageSlotMatch = Regex.Match(name, @"_(?<slot>[ab])$", RegexOptions.IgnoreCase);
-                        var slotSuffix = imageSlotMatch.Success ? imageSlotMatch.Groups["slot"].Value.ToLowerInvariant() : "";
-                        var baseName = imageSlotMatch.Success ? name[..imageSlotMatch.Index] : name;
-                        if (imageSlotMatch.Success && !slotless.Contains(baseName))
+                        OugaTargetPartition resolved;
+                        try
                         {
-                            // The image name already carries _a/_b: flash only its own slot; do not write over the other slot as well.
-                            var target = $"{baseName}_{slotSuffix}";
-                            LogEvent("ouga", "info", $"[{idx}/{total}] flash {target} <- {Path.GetFileName(file)}");
-                            PushEventSafe("progress", new { percent = idx * 100.0 / total, operationId });
-                            await RunFastbootCheckedAsync(serial, $"flash {target} \"{file}\"", $"刷写 {target}", ct: ct);
+                            resolved = OugaPartitionResolver.Resolve(name, flashSlot, available);
                         }
-                        else if (isAb && !slotless.Contains(baseName))
+                        catch (InvalidOperationException ex)
                         {
-                            // A/B images without a slot suffix: flash each slot once to keep both slots consistent
-                            LogEvent("ouga", "info", $"[{idx}/{total}] flash {baseName}_a 与 {baseName}_b <- {Path.GetFileName(file)}");
-                            PushEventSafe("progress", new { percent = idx * 100.0 / total, operationId });
-                            await RunFastbootCheckedAsync(serial, $"flash {baseName}_a \"{file}\"", $"刷写 {baseName}_a", ct: ct);
-                            await RunFastbootCheckedAsync(serial, $"flash {baseName}_b \"{file}\"", $"刷写 {baseName}_b", ct: ct);
+                            throw new InvalidOperationException($"分区 {name} 无法解析: {ex.Message}", ex);
+                        }
+
+                        PushEventSafe("progress", new { percent = idx * 100.0 / total, operationId });
+                        if (isAb && !resolved.IsSlotless)
+                        {
+                            // A/B mode keeps both slots consistent.
+                            var slotA = OugaPartitionResolver.Resolve(name, "a", available);
+                            var slotB = OugaPartitionResolver.Resolve(name, "b", available);
+                            LogEvent("ouga", "info",
+                                $"[{idx}/{total}] flash {slotA.TargetName} 与 {slotB.TargetName} <- {Path.GetFileName(file)}");
+                            await RunFastbootCheckedAsync(serial, $"flash {slotA.TargetName} \"{file}\"", $"刷写 {slotA.TargetName}", ct: ct);
+                            await RunFastbootCheckedAsync(serial, $"flash {slotB.TargetName} \"{file}\"", $"刷写 {slotB.TargetName}", ct: ct);
                         }
                         else
                         {
-                            string target = slotless.Contains(baseName) ? baseName :
-                                (string.IsNullOrEmpty(slot) ? baseName : $"{baseName}_{slot}");
-                            LogEvent("ouga", "info", $"[{idx}/{total}] flash {target} <- {Path.GetFileName(file)}");
-                            PushEventSafe("progress", new { percent = idx * 100.0 / total, operationId });
-                            await RunFastbootCheckedAsync(serial, $"flash {target} \"{file}\"", $"刷写 {target}", ct: ct);
+                            LogEvent("ouga", "info", $"[{idx}/{total}] flash {resolved.TargetName} <- {Path.GetFileName(file)}");
+                            await RunFastbootCheckedAsync(serial, $"flash {resolved.TargetName} \"{file}\"", $"刷写 {resolved.TargetName}", ct: ct);
                         }
+                    }
+
+                    // All modes write the target slot while the current slot stays active.
+                    // The active-slot switch happens after every write, including the
+                    // bootloader-mode modem halves below, so a late modem failure cannot
+                    // leave the device pointing at an incomplete target slot.
+                    if (modemToSplit is { } modem)
+                    {
+                        LogEvent("ouga", "info", "正在重启到 Bootloader 刷写双槽 modem ...");
+                        await RunProcessAsync(FastbootExe, $"-s {serial} reboot bootloader", timeoutSeconds: 30, cancellationToken: ct);
+                        serial = await WaitForOugaFastbootModeAsync(serial, requireFastbootd: false, ct);
+                        await FlashOugaModemHalvesAsync(serial, modem.File, ct);
+                    }
+
+                    if (!flashSlot.Equals(slot, StringComparison.OrdinalIgnoreCase))
+                    {
+                        LogEvent("ouga", "info",
+                            $"刷写完成，切换活动槽位 {slot.ToUpperInvariant()} -> {flashSlot.ToUpperInvariant()}");
+                        await RunFastbootCheckedAsync(serial, $"set_active {flashSlot}", "切换活动槽位", ct: ct);
+                        slot = flashSlot;
                     }
 
                     // Wipe data
@@ -1105,6 +1408,137 @@ namespace WpfApp1
         }
 
         /// <summary>
+        /// True when the device is in userspace fastboot (FastbootD). Probes
+        /// `is-userspace` first and falls back to `getvar all` / the presence of
+        /// `super-partition-name`, matching the upstream Ouga detection.
+        /// </summary>
+        private async Task<bool> OugaIsFastbootdAsync(string serial, CancellationToken ct)
+        {
+            var probe = await ReadFastbootGetvarAsync(serial, "is-userspace", ct);
+            var verdict = ParseFastbootYesNo(probe, "is-userspace");
+            if (verdict.HasValue) return verdict.Value;
+
+            var all = await ReadFastbootGetvarAsync(serial, "all", ct);
+            verdict = ParseFastbootYesNo(all, "is-userspace");
+            if (verdict.HasValue) return verdict.Value;
+
+            return all.Contains("super-partition-name", StringComparison.OrdinalIgnoreCase);
+        }
+
+        private static bool? ParseFastbootYesNo(string text, string variable)
+        {
+            var match = Regex.Match(text, $@"{Regex.Escape(variable)}\s*:\s*(?<value>[A-Za-z0-9]+)", RegexOptions.IgnoreCase);
+            if (!match.Success) return null;
+            return match.Groups["value"].Value.ToLowerInvariant() switch
+            {
+                "yes" or "true" or "1" => true,
+                "no" or "false" or "0" => false,
+                _ => null,
+            };
+        }
+
+        /// <summary>
+        /// Ouga normal/force/AB flows must run in FastbootD: logical partitions only
+        /// exist there, so a bootloader-fastboot flash of system/vendor fails. Pure
+        /// FastbootD mode instead requires the device to be there already.
+        /// </summary>
+        private async Task<string> EnsureOugaFastbootdAsync(string serial, bool requireExisting, CancellationToken ct)
+        {
+            if (await OugaIsFastbootdAsync(serial, ct)) return serial;
+            if (requireExisting)
+                throw new InvalidOperationException(
+                    "纯FBD模式要求设备已进入 FastbootD；当前不在 FastbootD，已安全终止（未刷写任何分区）。");
+
+            LogEvent("ouga", "info", "正在重启到 FastbootD ...");
+            await RunProcessAsync(FastbootExe, $"-s {serial} reboot fastboot", timeoutSeconds: 30, cancellationToken: ct);
+            return await WaitForOugaFastbootModeAsync(serial, requireFastbootd: true, ct);
+        }
+
+        /// <summary>Polls `fastboot devices` until the serial is visible in the requested mode.</summary>
+        private async Task<string> WaitForOugaFastbootModeAsync(string serial, bool requireFastbootd, CancellationToken ct)
+        {
+            var deadline = DateTime.UtcNow.AddSeconds(120);
+            while (DateTime.UtcNow < deadline)
+            {
+                ct.ThrowIfCancellationRequested();
+                await Task.Delay(2000, ct);
+                var (code, output, _) = await RunProcessAsync(FastbootExe, "devices", timeoutSeconds: 15, cancellationToken: ct);
+                if (code != 0 || !output.Contains(serial, StringComparison.OrdinalIgnoreCase)) continue;
+                if (requireFastbootd && !await OugaIsFastbootdAsync(serial, ct)) continue;
+                if (!requireFastbootd && await OugaIsFastbootdAsync(serial, ct)) continue;
+                LogEvent("ouga", "success", requireFastbootd ? "已进入 FastbootD" : "已进入 Bootloader Fastboot");
+                return serial;
+            }
+
+            throw new InvalidOperationException(
+                requireFastbootd
+                    ? "等待设备进入 FastbootD 超时（120 秒）；请确认设备停在 FastbootD 界面后重试。"
+                    : "等待设备重启到 Bootloader Fastboot 超时（120 秒）；请确认设备连接后重试。");
+        }
+
+        /// <summary>
+        /// Deletes COW snapshot partitions reported by `getvar all` before any
+        /// FastbootD write. A snapshot left in place can make logical-partition
+        /// flashes fail or land in the snapshot.
+        /// </summary>
+        private async Task CleanupOugaCowPartitionsAsync(string serial, string getvarAll, CancellationToken ct)
+        {
+            foreach (var name in OugaPartitionResolver.ParseCowPartitions(getvarAll))
+            {
+                LogEvent("ouga", "info", $"清理 COW 快照分区: {name}");
+                var (code, output, _) = await RunProcessAsync(
+                    FastbootExe, $"-s {serial} delete-logical-partition {name}", timeoutSeconds: 30, cancellationToken: ct);
+                if (code == 0) continue;
+                if (Regex.IsMatch(output, "not found|does not exist|no such partition|unknown partition", RegexOptions.IgnoreCase))
+                    continue;
+                throw new InvalidOperationException($"清理 COW 快照分区 {name} 失败: {TruncateBridge(output, 200)}");
+            }
+        }
+
+        /// <summary>
+        /// Qualcomm `modem.img` carries both slots in one file. Reboot to bootloader
+        /// fastboot and write the first half to modem_a, the remainder to modem_b.
+        /// </summary>
+        private async Task FlashOugaModemHalvesAsync(string serial, string imagePath, CancellationToken ct)
+        {
+            var total = new FileInfo(imagePath).Length;
+            var (firstHalf, secondHalf) = OugaPartitionResolver.SplitModemHalves(total);
+            var tempDir = Path.Combine(Path.GetTempPath(), "violet_ouga_modem_" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(tempDir);
+            var firstPath = Path.Combine(tempDir, "modem_a.img");
+            var secondPath = Path.Combine(tempDir, "modem_b.img");
+            try
+            {
+                await CopyFileRangeAsync(imagePath, firstPath, 0, firstHalf, ct);
+                await CopyFileRangeAsync(imagePath, secondPath, firstHalf, secondHalf, ct);
+                await RunFastbootCheckedAsync(serial, $"flash modem_a \"{firstPath}\"", "刷写 modem_a", ct: ct);
+                await RunFastbootCheckedAsync(serial, $"flash modem_b \"{secondPath}\"", "刷写 modem_b", ct: ct);
+            }
+            finally
+            {
+                try { Directory.Delete(tempDir, recursive: true); } catch { }
+            }
+        }
+
+        private static async Task CopyFileRangeAsync(string sourcePath, string targetPath, long offset, long length, CancellationToken ct)
+        {
+            const int BufferSize = 1024 * 1024;
+            await using var source = new FileStream(sourcePath, FileMode.Open, FileAccess.Read, FileShare.Read, BufferSize, useAsync: true);
+            await using var target = new FileStream(targetPath, FileMode.Create, FileAccess.Write, FileShare.None, BufferSize, useAsync: true);
+            source.Seek(offset, SeekOrigin.Begin);
+            var buffer = new byte[BufferSize];
+            var remaining = length;
+            while (remaining > 0)
+            {
+                ct.ThrowIfCancellationRequested();
+                var read = await source.ReadAsync(buffer.AsMemory(0, (int)Math.Min(buffer.Length, remaining)), ct);
+                if (read <= 0) throw new EndOfStreamException("读取 modem 镜像时提前结束");
+                await target.WriteAsync(buffer.AsMemory(0, read), ct);
+                remaining -= read;
+            }
+        }
+
+        /// <summary>
         /// Builds the device partition capacity table from `fastboot getvar all`, falling
         /// back to a per-partition `getvar partition-size:&lt;name&gt;` probe. Returns an
         /// empty table when the device does not report sizes; callers must then keep the
@@ -1178,6 +1612,38 @@ namespace WpfApp1
                     var serial = await RequireSingleAdbSerialAsync();
                     if (string.IsNullOrEmpty(serial)) throw new InvalidOperationException("未检测到 ADB 设备");
 
+                    // PATCH-02: detect the installed Root manager and dispatch its install
+                    // command. A caller-supplied `manager` label resolves ambiguity when more
+                    // than one manager is present; otherwise detection picks the single one.
+                    var managerLabel = Str(args, "manager");
+                    var detected = RootManagerDetector.Detect(
+                        await SuProbeAsync(serial, "ls /data/adb/ksud 2>/dev/null"),
+                        await SuProbeAsync(serial, "ls /data/adb/apd 2>/dev/null"),
+                        await SuProbeAsync(serial, "ls /data/adb/magisk.db 2>/dev/null"));
+                    string installCommand;
+                    if (!string.IsNullOrWhiteSpace(managerLabel))
+                    {
+                        installCommand = RootManagerDetector.ResolveInstallCommand(managerLabel);
+                        LogEvent("module", "info", $"按用户选择使用管理器: {managerLabel}（{installCommand}）");
+                    }
+                    else if (detected.Count == 1)
+                    {
+                        installCommand = detected[0].InstallCommand;
+                        LogEvent("module", "info", $"识别到管理器: {detected[0].Label}（{installCommand}）");
+                    }
+                    else if (detected.Count > 1)
+                    {
+                        var names = string.Join(" / ", detected.Select(d => d.Label));
+                        throw new InvalidOperationException($"检测到多个 ROOT 管理器（{names}），请在弹窗中选择一个后重试。");
+                    }
+                    else
+                    {
+                        // No manager signature found: keep the historical magisk fallback but
+                        // state explicitly in the log that detection did not confirm a manager.
+                        installCommand = "magisk --install-module";
+                        LogEvent("module", "warn", "未探测到 ksud/apd/magisk.db 特征，按 magisk --install-module 兜底尝试");
+                    }
+
                     foreach (var zip in files)
                     {
                         ct.ThrowIfCancellationRequested();
@@ -1196,9 +1662,9 @@ namespace WpfApp1
                             if (!rout.Contains("root_check"))
                                 throw new InvalidOperationException("ROOT 权限未授予（请在手机上允许 su 弹窗）");
 
-                            LogEvent("module", "info", $"magisk --install-module {remoteName} ...");
+                            LogEvent("module", "info", $"{installCommand} {remoteName} ...");
                             var (ic, iout, ie) = await RunProcessAsync(_adbExe,
-                                $"-s {serial} shell \"su -c 'magisk --install-module {remotePath}'\"", cancellationToken: ct);
+                                $"-s {serial} shell \"su -c '{installCommand} {remotePath}'\"", cancellationToken: ct);
                             var combined = iout + ie;
                             var ok = ic == 0 && !combined.Contains("Offline") &&
                                      (combined.Contains("done", StringComparison.OrdinalIgnoreCase) ||
@@ -1206,8 +1672,8 @@ namespace WpfApp1
                                       combined.Contains("reboot", StringComparison.OrdinalIgnoreCase));
                             if (!ok)
                             {
-                                LogEvent("module", "warn", $"magisk 安装返回: {TruncateBridge(combined, 200)}");
-                                LogEvent("module", "warn", "回退：解压后推送 /data/adb/modules 目录方式");
+                                LogEvent("module", "warn", $"{installCommand} 返回: {TruncateBridge(combined, 200)}");
+                                LogEvent("module", "warn", "兜底：解压后推送 /data/adb/modules 目录方式（管理器命令未被接受）");
                                 await InstallModuleViaDirectPushAsync(serial, zipPath, ct);
                             }
                             else
@@ -1436,22 +1902,12 @@ namespace WpfApp1
                     // Extraction is handled by the bundled SharpCompress parser only.
                     // An external 7z.exe would add a mutable binary to the trust boundary.
 
-                    // Scheme mapping used by hidden-environment extraction.
-                    var schemeKeys = schemes
-                        .Select(s => s.Replace("-", "").Replace("_", ""))
-                        .ToHashSet(StringComparer.OrdinalIgnoreCase);
-                    string suCommand, moduleInstallCommand;
-                    if (schemeKeys.Overlaps(new[] { "sukisu", "sukisulkm", "sukisugki", "sukilkm", "sukigki" }))
-                    {
-                        suCommand = "shell su -c";
-                        moduleInstallCommand = "ksud module install";
-                    }
-                    else
-                    {
-                        suCommand = "shell su -c";
-                        moduleInstallCommand = "magisk --install-module";
-                    }
-                    LogEvent("module", "info", $"方案: {(string.IsNullOrEmpty(string.Join(",", schemes)) ? "magisk" : string.Join(",", schemes))}，命令前缀: {suCommand}");
+                    // Scheme mapping used by hidden-environment extraction (PATCH-03).
+                    // SukiSU LKM/GKI uses ksud; alpha29 uses `su -s`; every other Alpha line
+                    // uses `su -c` + magisk.
+                    var (suCommand, moduleInstallCommand) = HiddenRootSchemeCommand.Resolve(schemes);
+                    var isSuki = schemes.Any(s => s.Contains("suki", StringComparison.OrdinalIgnoreCase));
+                    LogEvent("module", "info", $"方案: {(schemes.Count == 0 ? "magisk" : string.Join(",", schemes))}，命令前缀: {suCommand}");
 
                     serial = await RequireSingleAdbSerialAsync();
 
@@ -1493,10 +1949,38 @@ namespace WpfApp1
                     var (pchc, _, pche) = await RunProcessAsync(_adbExe, $"-s {serial} {suCommand} \"chmod -R 777 {deviceStaging}/*\"", timeoutSeconds: 15);
                     if (pchc != 0) throw new InvalidOperationException($"设置资源文件权限失败: {TruncateBridge(pche, 160)}");
 
-                    // Install the core modules (firstBatch: 1,2,3,5.zip).
-                    var installList = new List<string> { "1.zip", "2.zip", "3.zip", "5.zip" };
-                    if (extraLsp) installList.Add("6.zip");
-                    if (rescueModule) installList.Add("9.zip");
+                    // PATCH-03: resolve module zips by name prefix instead of the fixed
+                    // 1/2/3/5.zip names. Core modules (zygisk-next, HMA-OSS, omk, yuri, add)
+                    // must all be present; optional susfs / help / lsp follow caller flags.
+                    var extractedZipNames = Directory.GetFiles(extractPath, "*.zip", SearchOption.AllDirectories)
+                        .Select(Path.GetFileName)
+                        .Where(n => n != null)
+                        .Select(n => n!)
+                        .ToList();
+                    var missingCore = HiddenRootModuleResolver.MissingCoreModules(extractedZipNames);
+                    if (missingCore.Count > 0)
+                        throw new InvalidOperationException(
+                            "资源包缺少核心模块: " + string.Join("、", missingCore) + "，请使用完整隐藏环境资源包。");
+
+                    var installList = new List<string>();
+                    foreach (var prefix in HiddenRootModuleResolver.CorePrefixes)
+                        installList.Add(HiddenRootModuleResolver.FindZip(extractedZipNames, prefix)!);
+                    if (Bool(args, "extraSusfs", false))
+                    {
+                        var susfs = HiddenRootModuleResolver.FindZip(extractedZipNames, HiddenRootModuleResolver.SusfsPrefix);
+                        if (susfs != null) installList.Add(susfs);
+                    }
+                    if (extraLsp)
+                    {
+                        var lsp = HiddenRootModuleResolver.FindZip(extractedZipNames, HiddenRootModuleResolver.LspPrefix);
+                        if (lsp != null) installList.Add(lsp);
+                    }
+                    if (rescueModule)
+                    {
+                        var help = HiddenRootModuleResolver.FindZip(extractedZipNames, HiddenRootModuleResolver.RescuePrefix);
+                        if (help != null) installList.Add(help);
+                    }
+
                     foreach (var mod in installList)
                     {
                         LogEvent("module", "info", $"安装模块 {mod} ...");
@@ -1514,6 +1998,39 @@ namespace WpfApp1
                         PushEventSafe("progress", new { percent = done * 100.0 / total });
                     }
 
+                    // SukiSU: enable selinux_hide and persist it; when the feature flag cannot
+                    // persist, swap in the staged .feature_config as a fallback.
+                    if (isSuki)
+                    {
+                        LogEvent("module", "info", "启用 SukiSU selinux_hide 并持久化...");
+                        var (fc, fout, fe) = await RunProcessAsync(_adbExe,
+                            $"-s {serial} {suCommand} \"ksud feature set selinux_hide 1 && ksud feature save\"", timeoutSeconds: 20);
+                        if (fc != 0 || !fout.Contains("selinux_hide", StringComparison.OrdinalIgnoreCase))
+                        {
+                            LogEvent("module", "warn", $"ksud feature 未确认 selinux_hide（{TruncateBridge(fout + fe, 160)}），改用 .feature_config 替换");
+                            var staged = Path.Combine(extractPath, ".feature_config");
+                            if (File.Exists(staged))
+                            {
+                                await RunProcessAsync(_adbExe, $"-s {serial} push \"{staged}\" {SukiSuFeatureConfig.StagedPath}", timeoutSeconds: 20);
+                                var (sc, sout, se) = await RunProcessAsync(_adbExe,
+                                    $"-s {serial} {suCommand} \"{SukiSuFeatureConfig.ReplaceSequence()}\"", timeoutSeconds: 20);
+                                if (sc != 0 || !sout.Contains("feature_config_replace_ok"))
+                                    throw new InvalidOperationException($"selinux_hide 持久化失败: {TruncateBridge(sout + se, 200)}");
+                                LogEvent("module", "success", ".feature_config 已替换并校验");
+                            }
+                            else
+                            {
+                                LogEvent("module", "warn", "资源包未提供 .feature_config，selinux_hide 持久化需真机复核");
+                            }
+                        }
+                        else
+                        {
+                            LogEvent("module", "success", "selinux_hide 已启用并保存");
+                        }
+                    }
+
+                    // PATCH-13: stabilize the ADB link before the reboot point.
+                    await EnsureAdbDeviceReadyForRebootAsync(serial, ct);
                     LogEvent("module", "info", "重启设备...");
                     var (rebootCode, _, rebootErr) = await RunProcessAsync(_adbExe, $"-s {serial} reboot", timeoutSeconds: 15);
                     if (rebootCode != 0)
@@ -1550,12 +2067,12 @@ namespace WpfApp1
         private object ModuleDownloadPackageImpl(JsonElement args)
         {
             // Public Lanzou cloud share URL for manual browser download.
-            var url = "https://wwauy.lanzouv.com/izhBC42c9y7e";
+            var url = "https://violettoolbox.lanzouv.com/iUzOI4ayjlze";
             return new
             {
                 ok = true,
                 url,
-                note = "隐藏环境资源包 V6.0 为蓝奏云分享页，已获取真实地址，请在浏览器中打开手动下载"
+                note = "隐藏环境资源包 V7.0 为蓝奏云分享页，已获取真实地址，请在浏览器中打开手动下载"
             };
         }
 
@@ -1633,12 +2150,35 @@ namespace WpfApp1
                         {
                             okCount++;
                             LogEvent("module", "success", $"{display} 安装成功");
+                            continue;
+                        }
+
+                        // PATCH-22 fallback: adb install refused (unknown source / session
+                        // permission). Push to /data/local/tmp and install through root pm;
+                        // the log states explicitly that the fallback path was taken.
+                        LogEvent("module", "warn", $"adb install 未成功（{TruncateBridge(combined, 150)}），走 root pm 静默安装兜底");
+                        var remoteApk = $"/data/local/tmp/{Path.GetFileName(apk)}";
+                        var (pc, _, pe) = await RunProcessAsync(_adbExe, $"-s {serial} push \"{apk}\" {remoteApk}", cancellationToken: ct);
+                        if (pc == 0)
+                        {
+                            var (rc, rout, re) = await RunProcessAsync(_adbExe,
+                                $"-s {serial} shell \"su -c 'pm install -r {remoteApk}'\"", timeoutSeconds: 60, cancellationToken: ct);
+                            var rootCombined = rout + re;
+                            try { await RunProcessAsync(_adbExe, $"-s {serial} shell rm -f {remoteApk}", timeoutSeconds: 10); } catch { }
+                            if (rootCombined.Contains("Success") || rc == 0 && rootCombined.Contains("Success", StringComparison.OrdinalIgnoreCase))
+                            {
+                                okCount++;
+                                LogEvent("module", "success", $"{display} 经 root pm 静默安装成功");
+                                continue;
+                            }
+                            LogEvent("module", "warn", $"root pm 兜底仍失败: {TruncateBridge(rootCombined, 150)}");
                         }
                         else
                         {
-                            failCount++;
-                            LogEvent("module", "warn", $"{display} 安装失败: {TruncateBridge(combined, 150)}");
+                            LogEvent("module", "warn", $"推送临时 APK 失败: {TruncateBridge(pe, 150)}");
                         }
+                        failCount++;
+                        LogEvent("module", "warn", $"{display} 安装失败");
                     }
                     LogEvent("module", "info", $"检测软件安装完成：成功 {okCount}，失败 {failCount}，缺失 {missing.Count}");
                     PushEventSafe("module.done", new
@@ -1685,7 +2225,7 @@ namespace WpfApp1
         private object UpgradeCheckImpl()
         {
             // Legacy code has no online update endpoint: report local version info honestly
-            return new { hasUpdate = false, version = "3.2.321", error = "在线检查通道未配置" };
+            return new { hasUpdate = false, version = BuildInfo.Version, error = "在线检查通道未配置" };
         }
 
         // ════════════════════════ 8. contacts.exportVcf ════════════════════════
@@ -1882,6 +2422,184 @@ namespace WpfApp1
             return new { ok = true };
         }
 
+        // ════════════════════════ 9b. transfer.pushMany / transfer.pullMany ════════════════════════
+
+        private object TransferPushManyImpl(JsonElement args) => TransferBatchRunImpl(args, isPush: true);
+        private object TransferPullManyImpl(JsonElement args) => TransferBatchRunImpl(args, isPush: false);
+
+        private object TransferBatchRunImpl(JsonElement args, bool isPush)
+        {
+            var cts = RegisterLongTaskCts(ref _transferCts);
+            var ct = cts.Token;
+            var transferTail = DoneEventContract.Tail(DoneEventContract.OperationTransfer);
+
+            var jobs = new List<(string local, string remote)>();
+            var destDir = "";
+            if (isPush)
+            {
+                RequireConfirm(args, "ADB-TRANSFER");
+                var remoteDir = Str(args, "remoteDir");
+                BridgePathPolicy.RequireSafeDevicePath(remoteDir, "remoteDir");
+                remoteDir = remoteDir.TrimEnd('/') + "/";
+                if (args.TryGetProperty("files", out var files) && files.ValueKind == JsonValueKind.Array)
+                {
+                    foreach (var item in files.EnumerateArray())
+                    {
+                        string? local = null;
+                        var remote = "";
+                        if (item.ValueKind == JsonValueKind.String)
+                            local = item.GetString();
+                        else if (item.ValueKind == JsonValueKind.Object)
+                        {
+                            local = item.TryGetProperty("local", out var l) ? l.GetString() : null;
+                            remote = item.TryGetProperty("remote", out var r) ? r.GetString() ?? "" : "";
+                        }
+                        if (string.IsNullOrWhiteSpace(local) || !File.Exists(local))
+                            throw new InvalidOperationException($"本地文件不存在: {local}");
+                        local = BridgePathPolicy.EnsureRegularFile(local, "local");
+                        if (string.IsNullOrWhiteSpace(remote))
+                            remote = remoteDir + Path.GetFileName(local);
+                        BridgePathPolicy.RequireSafeDevicePath(remote, "remote");
+                        jobs.Add((local, remote));
+                    }
+                }
+                if (jobs.Count == 0) throw new InvalidOperationException("未提供要推送的文件");
+            }
+            else
+            {
+                if (args.TryGetProperty("remotes", out var remotes) && remotes.ValueKind == JsonValueKind.Array)
+                {
+                    foreach (var item in remotes.EnumerateArray())
+                    {
+                        var remote = item.GetString();
+                        if (string.IsNullOrWhiteSpace(remote)) continue;
+                        BridgePathPolicy.RequireSafeDevicePath(remote, "remote");
+                        jobs.Add(("", remote));
+                    }
+                }
+                if (jobs.Count == 0) throw new InvalidOperationException("未提供要拉取的设备文件");
+                destDir = Str(args, "destDir");
+                if (string.IsNullOrWhiteSpace(destDir)) throw new InvalidOperationException("缺少 destDir");
+                destDir = SafePath.ValidateUserOutputDirectory(destDir, "destDir");
+                Directory.CreateDirectory(destDir);
+            }
+
+            _ = LongTaskCancelHelper.RunDetachedBodyAsync(async ct =>
+            {
+                var gateAcquired = false;
+                try
+                {
+                    await DeviceOperationGate.WaitAsync(ct);
+                    gateAcquired = true;
+                    var serial = await RequireSingleAdbSerialAsync();
+                    if (string.IsNullOrEmpty(serial))
+                        throw new InvalidOperationException("未检测到 ADB 设备");
+
+                    var summary = new BatchTaskSummary();
+                    var total = jobs.Count;
+                    for (var i = 0; i < total; i++)
+                    {
+                        ct.ThrowIfCancellationRequested();
+                        var (local, remote) = jobs[i];
+                        var localPullPath = "";
+                        if (!isPush)
+                        {
+                            var fileName = SafePath.GetSafeFileName(Path.GetFileName(remote.TrimEnd('/', '\\')));
+                            localPullPath = SafePath.ValidateNewOutputFile(Path.Combine(destDir, fileName));
+                        }
+                        LogEvent("transfer", "info", $"[{i + 1}/{total}] {(isPush ? "推送" : "拉取")}: {remote}");
+                        var ok = await RunTransferSingleAsync(serial, isPush, local, remote, localPullPath, ct);
+                        summary.Add(isPush ? Path.GetFileName(local) : remote, ok, ok ? null : "adb 传输失败");
+                        PushEventSafe("file.progress", new
+                        {
+                            percent = Math.Round((double)(i + 1) / total * 100, 1),
+                            speed = ""
+                        });
+                    }
+
+                    PushEventSafe("transfer.done", new
+                    {
+                        ok = summary.Failed == 0,
+                        operation = transferTail.Operation,
+                        epoch = transferTail.Epoch,
+                        report = summary.ToReport()
+                    });
+                }
+                catch (OperationCanceledException)
+                {
+                    PushEventSafe("transfer.done", new { ok = false, error = "已取消", operation = transferTail.Operation, epoch = transferTail.Epoch });
+                }
+                catch (Exception ex)
+                {
+                    LogEvent("transfer", "error", "批量传输失败: " + ex);
+                    PushEventSafe("transfer.done", new { ok = false, error = BridgeErrorText.Sanitize(ex.Message), operation = transferTail.Operation, epoch = transferTail.Epoch });
+                }
+                finally
+                {
+                    if (gateAcquired) DeviceOperationGate.Release();
+                    ReleaseLongTaskCts(ref _transferCts, cts);
+                }
+            }, ct);
+            return new { ok = true };
+        }
+
+        /// <summary>Runs one adb push/pull and reports per-line progress; returns the exit-code result.</summary>
+        private async Task<bool> RunTransferSingleAsync(string serial, bool isPush, string local, string remote, string localPullPath, CancellationToken ct)
+        {
+            var psi = new ProcessStartInfo
+            {
+                FileName = _adbExe,
+                UseShellExecute = false,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                CreateNoWindow = true,
+                StandardOutputEncoding = Encoding.UTF8,
+                StandardErrorEncoding = Encoding.UTF8
+            };
+            psi.ArgumentList.Add("-s");
+            psi.ArgumentList.Add(serial);
+            psi.ArgumentList.Add(isPush ? "push" : "pull");
+            if (isPush)
+            {
+                psi.ArgumentList.Add(local);
+                psi.ArgumentList.Add(remote);
+            }
+            else
+            {
+                psi.ArgumentList.Add(remote);
+                psi.ArgumentList.Add(localPullPath);
+            }
+
+            using var process = new Process { StartInfo = psi, EnableRaisingEvents = true };
+            void OnData(string? line)
+            {
+                if (string.IsNullOrWhiteSpace(line)) return;
+                var pm = TransferPctRegex.Match(line);
+                if (pm.Success)
+                {
+                    double pct = double.Parse(pm.Groups["p"].Value);
+                    var sm = TransferSpeedRegex.Match(line);
+                    PushEventSafe("file.progress", new { percent = Math.Clamp(pct, 0, 100), speed = sm.Success ? sm.Groups["s"].Value : "" });
+                }
+                LogEvent("transfer", "info", line.Trim());
+            }
+            process.OutputDataReceived += (_, e) => OnData(e.Data);
+            process.ErrorDataReceived += (_, e) => OnData(e.Data);
+            process.Start();
+            process.BeginOutputReadLine();
+            process.BeginErrorReadLine();
+            try
+            {
+                await process.WaitForExitAsync(ct);
+                return process.ExitCode == 0;
+            }
+            catch (OperationCanceledException)
+            {
+                try { if (!process.HasExited) { process.Kill(entireProcessTree: true); process.WaitForExit(3000); } } catch { }
+                throw;
+            }
+        }
+
         // ════════════════════════ 10. app.resolveNames / app.rootInstall ════════════════════════
 
         private async Task<object> AppResolveNamesImpl(JsonElement args)
@@ -2017,6 +2735,98 @@ namespace WpfApp1
             }
         }
 
+        // ════════════════════════ 10b. app.installApks (batch, root probe + adb fallback) ════════════════════════
+
+        private static readonly Regex ApkFileNameRegex = new(@"\.apk(?:\.\d+)?$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+        private async Task<object> AppInstallApksImpl(JsonElement args)
+        {
+            RequireConfirm(args, "INSTALL-ROOT");
+            var files = new List<string>();
+            if (args.TryGetProperty("files", out var arr) && arr.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var item in arr.EnumerateArray())
+                {
+                    var path = item.GetString();
+                    if (string.IsNullOrWhiteSpace(path)) continue;
+                    path = BridgePathPolicy.EnsureRegularFile(path, "files");
+                    if (!ApkFileNameRegex.IsMatch(Path.GetFileName(path)))
+                        throw new InvalidOperationException($"仅支持 .apk / .apk.数字 安装包: {Path.GetFileName(path)}");
+                    files.Add(path);
+                }
+            }
+            if (files.Count == 0) throw new InvalidOperationException("未提供有效的 APK 文件");
+
+            var gateAcquired = false;
+            await DeviceOperationGate.WaitAsync();
+            gateAcquired = true;
+            try
+            {
+                var serial = await RequireSingleAdbSerialAsync();
+                if (string.IsNullOrEmpty(serial)) throw new InvalidOperationException("未检测到 ADB 设备");
+                var root = await ProbeRootAsync(serial);
+                LogEvent("appmgr", "info", root ? "ROOT 已授予，使用静默安装" : "未获取 ROOT，使用普通 adb install");
+
+                var summary = new BatchTaskSummary();
+                for (var i = 0; i < files.Count; i++)
+                {
+                    var apk = files[i];
+                    var name = Path.GetFileName(apk);
+                    LogEvent("appmgr", "info", $"正在安装 ({i + 1}/{files.Count}): {name}");
+                    bool ok;
+                    string detail;
+                    if (root)
+                    {
+                        var remote = $"/data/local/tmp/violet_install_{i + 1}.apk";
+                        try
+                        {
+                            var (pc, pout, perr) = await RunProcessAsync(_adbExe, $"-s {serial} push \"{apk}\" {remote}");
+                            if (pc != 0)
+                            {
+                                ok = false;
+                                detail = $"APK 推送失败: {TruncateBridge(pout + perr, 200)}";
+                            }
+                            else
+                            {
+                                var (ic, iout, ie) = await RunProcessAsync(_adbExe,
+                                    $"-s {serial} shell \"su -c 'pm install -r -g {remote}'\"");
+                                var combined = iout + ie;
+                                ok = ic == 0 && combined.Contains("Success", StringComparison.OrdinalIgnoreCase);
+                                detail = TruncateBridge(combined, 200);
+                            }
+                        }
+                        finally
+                        {
+                            try
+                            {
+                                await RunProcessAsync(_adbExe, $"-s {serial} shell \"su -c 'rm -f {remote}'\"", timeoutSeconds: 15);
+                            }
+                            catch (Exception cleanupEx)
+                            {
+                                LogEvent("appmgr", "warn", $"设备临时 APK 清理失败: {cleanupEx.Message}");
+                            }
+                        }
+                    }
+                    else
+                    {
+                        var (ic, iout, ie) = await RunProcessAsync(_adbExe,
+                            $"-s {serial} install \"{apk}\"");
+                        var combined = iout + ie;
+                        ok = ic == 0 && combined.Contains("Success", StringComparison.OrdinalIgnoreCase);
+                        detail = TruncateBridge(combined, 200);
+                    }
+                    summary.Add(name, ok, ok ? null : detail);
+                    LogEvent("appmgr", ok ? "success" : "error",
+                        ok ? $"安装成功: {name}" : $"安装失败: {name} - {detail}");
+                }
+                return summary.ToReport();
+            }
+            finally
+            {
+                if (gateAcquired) DeviceOperationGate.Release();
+            }
+        }
+
         // ════════════════════════ 12. rom.lenovoQuery / rom.launchDownloader ════════════════════════
 
         private const string LenovoMachineQueryUrl = "https://ptstpd.lenovo.com.cn/home/ConfigurationQuery/getMachineSequenceInfo";
@@ -2063,23 +2873,31 @@ namespace WpfApp1
                     !pdoc.RootElement.TryGetProperty("data", out var pData))
                     return new { ok = false, items = Array.Empty<object>(), error = "未找到刷机包" };
 
-                var items = new List<object>();
-                if (pData.ValueKind == JsonValueKind.Array)
-                {
-                    foreach (var item in pData.EnumerateArray())
-                    {
-                        if (item.ValueKind != JsonValueKind.Object) continue;
-                        var url = TryStr(item, "download_url", "downloadUrl");
-                        var name = string.IsNullOrWhiteSpace(TryStr(item, "market_name", "marketName"))
-                            ? TryStr(item, "product_name", "productName")
-                            : TryStr(item, "market_name", "marketName");
-                        var note = $"版本:{TryStr(item, "latest_version", "latestVersion")} 方式:{TryStr(item, "flashing_machine_method", "flashingMachineMethod")}";
-                        items.Add(new { name, url, note });
-                    }
-                }
-                if (items.Count == 0)
+                // ROM-19: match the requested MTM against comma-separated MTM blobs
+                // case-insensitively; fall back to the first entry when nothing matches.
+                var package = LenovoPackageMatcher.PickByMtm(pData, mtm);
+                if (package == null)
                     return new { ok = false, items = Array.Empty<object>(), error = "未找到刷机包" };
-                return new { ok = true, items = items.ToArray(), machine = machineName ?? "" };
+
+                var displayName = !string.IsNullOrWhiteSpace(package.MarketName)
+                    ? package.MarketName
+                    : package.ProductName;
+                var note = $"版本:{package.LatestVersion} 方式:{package.FlashingMethod}";
+                var items = new[]
+                {
+                    new
+                    {
+                        name = displayName,
+                        url = package.DownloadUrl,
+                        note,
+                        password = LenovoPackageMatcher.PackagePassword,
+                        latestVersion = package.LatestVersion,
+                        platform = package.Platform,
+                        serverVersionName = package.ServerVersionName,
+                        matchedMtm = package.Mtm
+                    }
+                };
+                return new { ok = true, items, machine = machineName ?? "", resolvedMtm = mtm };
             }
             catch (Exception ex)
             {
@@ -2102,6 +2920,393 @@ namespace WpfApp1
         {
             var name = Str(args, "name", "ndm");
             return DownloadZoneLaunchExe(args);
+        }
+
+        // ════════════════════════ 12. fs.* device file browser ════════════════════════
+
+        private const long FsPreviewMaxBytes = DeviceEntryPolicy.PreviewMaxBytes;
+
+        /// <summary>
+        /// Probe whether the connected device grants root. Accepts a root adbd
+        /// (`adb root` / userdebug builds) as well as `su -c id`; never throws.
+        /// </summary>
+        private async Task<bool> ProbeRootAsync(string serial)
+        {
+            try
+            {
+                var (idc, idout, _) = await RunProcessWithArgsAsync(_adbExe,
+                    new[] { "-s", serial, "shell", "id" }, timeoutSeconds: 10);
+                if (idc == 0 && idout.Contains("uid=0", StringComparison.OrdinalIgnoreCase))
+                    return true;
+                var (rc, rout, _) = await RunProcessWithArgsAsync(_adbExe,
+                    new[] { "-s", serial, "shell", "su", "-c", "id" }, timeoutSeconds: 10);
+                return rc == 0 && rout.Contains("uid=0", StringComparison.OrdinalIgnoreCase);
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        private static string QuoteAndroidShellArg(string value) =>
+            "'" + value.Replace("'", "'\"'\"'") + "'";
+
+        private static string BuildShellCommand(bool root, string remoteCommand) =>
+            root
+                ? $"if command -v su >/dev/null 2>&1; then su -c {QuoteAndroidShellArg(remoteCommand)}; else {remoteCommand}; fi"
+                : remoteCommand;
+
+        /// <summary>
+        /// Device-side path probe. <c>stat -c %f</c> yields the mode word in hex, which also
+        /// tells a directory apart; several toybox builds ship a <c>stat</c> without <c>-c</c>
+        /// and fail on every path, so a failed stat is re-probed with <c>ls -ld</c> (exit code
+        /// for presence, leading <c>d</c> for a directory) before concluding the target is
+        /// absent. When neither probe gives a usable answer the caller gets an exception
+        /// instead of a wrong "missing" verdict.
+        /// </summary>
+        private async Task<EntryProbe> ProbeDeviceEntryAsync(string serial, bool rootReady, string quotedPath)
+        {
+            var (statCode, statOut, statErr) = await RunProcessWithArgsAsync(_adbExe,
+                new[] { "-s", serial, "shell", BuildShellCommand(rootReady, $"stat -c %f {quotedPath}") },
+                timeoutSeconds: 10);
+            if (statCode == 0)
+            {
+                var isDir = int.TryParse(statOut.Trim(), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var mode)
+                    && FsOperationPolicy.StatIsDirectory(mode);
+                return new EntryProbe(true, isDir);
+            }
+
+            var (lsCode, lsOut, lsErr) = await RunProcessWithArgsAsync(_adbExe,
+                new[] { "-s", serial, "shell", BuildShellCommand(rootReady, $"ls -ld -- {quotedPath}") },
+                timeoutSeconds: 10);
+            if (lsCode == 0)
+                return new EntryProbe(true, lsOut.TrimStart().StartsWith("d", StringComparison.Ordinal));
+            if (FsOperationPolicy.IsMissingHint(string.Join(" ", new[] { lsErr, statErr, lsOut })))
+                return new EntryProbe(false, null);
+
+            throw new InvalidOperationException(
+                "无法确认目标状态：" + BridgeErrorText.Sanitize(string.Join(" ", new[] { statErr, lsErr }).Trim()));
+        }
+
+        private readonly record struct EntryProbe(bool? Exists, bool? IsDirectory);
+
+        private async Task<object> FsRootProbeImpl(JsonElement args)
+        {
+            try
+            {
+                var serial = await RequireSingleAdbSerialAsync();
+                var root = await ProbeRootAsync(serial);
+                return new { ok = true, root, detail = root ? "root" : "su 不可用或未授予授权" };
+            }
+            catch (Exception ex)
+            {
+                // Probe failure degrades to non-root; the page stays usable.
+                return new { ok = true, root = false, detail = BridgeErrorText.Sanitize(ex.Message) };
+            }
+        }
+
+        private async Task<object> FsListImpl(JsonElement args)
+        {
+            var path = Str(args, "path");
+            var root = Bool(args, "root", false);
+            BridgePathPolicy.RequireSafeDevicePath(path, "path");
+            var serial = await RequireSingleAdbSerialAsync();
+
+            var rootReady = false;
+            if (root)
+            {
+                rootReady = await ProbeRootAsync(serial);
+                if (!rootReady)
+                {
+                    return new
+                    {
+                        ok = false,
+                        reason = "no-root",
+                        items = Array.Empty<object>(),
+                        message = "当前设备未获取 ROOT 权限，无法浏览根目录"
+                    };
+                }
+            }
+
+            var findRoot = FsOperationPolicy.ListRoot(path);
+            var quoted = QuoteAndroidShellArg(findRoot);
+            // Batch stat invocations: one process per directory instead of one per
+            // entry keeps a large /sdcard listing well inside the bridge timeout.
+            var remote = $"find {quoted} -mindepth 1 -maxdepth 1 -exec stat -c '%n|%Y|%f' {{}} +";
+            var (code, out_, err) = await RunProcessWithArgsAsync(_adbExe,
+                new[] { "-s", serial, "shell", BuildShellCommand(rootReady, remote) }, timeoutSeconds: 20);
+            if (code != 0)
+            {
+                return new
+                {
+                    ok = false,
+                    reason = "exec",
+                    items = Array.Empty<object>(),
+                    message = BridgeErrorText.Sanitize(string.IsNullOrWhiteSpace(err) ? out_ : err)
+                };
+            }
+
+            var items = new List<object>();
+            foreach (var raw in out_.Split('\n'))
+            {
+                var entry = DeviceEntryPolicy.TryParseStatLine(raw.Trim());
+                if (entry is null) continue;
+                items.Add(new
+                {
+                    name = entry.Name,
+                    path = entry.Path,
+                    isDir = entry.IsDir,
+                    modified = entry.Modified,
+                    mode = entry.Mode,
+                    ext = entry.Ext,
+                    previewable = entry.Previewable
+                });
+            }
+            return new { ok = true, items = items.ToArray() };
+        }
+
+        private async Task<object> FsCreateImpl(JsonElement args)
+        {
+            var parent = Str(args, "parent");
+            var name = Str(args, "name");
+            var kind = Str(args, "kind", "file");
+            var root = Bool(args, "root", false);
+            RequireConfirm(args, "ADB-TRANSFER");
+            BridgePathPolicy.RequireSafeDevicePath(parent, "parent");
+            if (!DeviceEntryPolicy.IsValidEntryName(name, out var nameReason))
+                throw new InvalidOperationException(nameReason);
+            if (kind is not ("file" or "dir"))
+                throw new InvalidOperationException("kind 仅支持 file 或 dir");
+
+            var full = DeviceEntryPolicy.CombineDevicePath(parent, name);
+            BridgePathPolicy.RequireSafeDevicePath(full, "path");
+            // Create narrows to read-only system partitions; /data/adb and other writable
+            // directories stay allowed. The delete guard keeps the stricter table.
+            if (DeviceEntryPolicy.IsReadOnlySystemPath(full))
+                throw new InvalidOperationException($"拒绝在只读系统分区下创建条目: {full}");
+
+            var gateAcquired = false;
+            try
+            {
+                if (!await TryAcquireDeviceOperationGateAsync())
+                    return new { ok = false, reason = "busy", message = "有其它设备操作在进行，请等待当前操作完成后再试。" };
+                gateAcquired = true;
+
+                var serial = await RequireSingleAdbSerialAsync();
+
+                var rootReady = false;
+                if (root)
+                {
+                    rootReady = await ProbeRootAsync(serial);
+                    if (!rootReady)
+                        return new { ok = false, reason = "no-root", message = "当前设备未获取 ROOT 权限，无法在根目录创建" };
+                }
+
+                var quoted = QuoteAndroidShellArg(full);
+                var (existsCode, _, _) = await RunProcessWithArgsAsync(_adbExe,
+                    new[] { "-s", serial, "shell", BuildShellCommand(rootReady, $"ls -d -- {quoted}") },
+                    timeoutSeconds: 10);
+                if (existsCode == 0)
+                    return new { ok = false, reason = "exists", message = "目标条目已存在" };
+
+                var verb = kind == "dir" ? "mkdir" : "touch";
+                var (code, _, err) = await RunProcessWithArgsAsync(_adbExe,
+                    new[] { "-s", serial, "shell", BuildShellCommand(rootReady, $"{verb} -- {quoted}") },
+                    timeoutSeconds: 15);
+                if (code != 0)
+                {
+                    return new
+                    {
+                        ok = false,
+                        reason = "exec",
+                        message = BridgeErrorText.Sanitize(string.IsNullOrWhiteSpace(err) ? "创建失败" : err)
+                    };
+                }
+
+                LogEvent("transfer", "success", $"已创建 {kind}: {full}");
+                return new { ok = true, path = full };
+            }
+            finally
+            {
+                if (gateAcquired) DeviceOperationGate.Release();
+            }
+        }
+
+        private async Task<object> FsDeleteImpl(JsonElement args)
+        {
+            RequireConfirm(args, "FS-DELETE");
+            var parent = Str(args, "parent");
+            var name = Str(args, "name");
+            var recursive = Bool(args, "recursive", false);
+            var root = Bool(args, "root", false);
+            BridgePathPolicy.RequireSafeDevicePath(parent, "parent");
+            if (!DeviceEntryPolicy.IsValidEntryName(name, out var nameReason))
+                throw new InvalidOperationException(nameReason);
+
+            var full = DeviceEntryPolicy.CombineDevicePath(parent, name);
+            BridgePathPolicy.RequireSafeDevicePath(full, "path");
+            // Delete keeps the strict protected table; fs.create uses the narrower read-only gate.
+            if (DeviceEntryPolicy.IsProtectedDevicePath(full))
+                throw new InvalidOperationException($"拒绝删除受保护的系统路径: {full}");
+
+            var gateAcquired = false;
+            try
+            {
+                if (!await TryAcquireDeviceOperationGateAsync())
+                    return new { ok = false, reason = "busy", message = "有其它设备操作在进行，请等待当前操作完成后再试。" };
+                gateAcquired = true;
+
+                var serial = await RequireSingleAdbSerialAsync();
+                var rootReady = false;
+                if (root)
+                {
+                    rootReady = await ProbeRootAsync(serial);
+                    if (!rootReady)
+                        return new { ok = false, reason = "no-root", message = "当前设备未获取 ROOT 权限，无法删除根目录条目" };
+                }
+
+                var quoted = QuoteAndroidShellArg(full);
+
+                // Pre-delete probe: a missing target reports "目标不存在" instead of letting
+                // `rm -f` succeed silently on a path that was never there.
+                var before = await ProbeDeviceEntryAsync(serial, rootReady, quoted);
+                if (before.Exists == false)
+                    return new { ok = false, reason = "not-found", message = $"目标不存在: {full}" };
+
+                var isDir = before.IsDirectory == true;
+                if (FsOperationPolicy.NeedsRecursive(isDir, recursive))
+                    return new { ok = false, reason = "dir-recursive-required", message = "目录删除需显式勾选递归删除" };
+
+                var remote = isDir ? $"rm -rf -- {quoted}" : $"rm -f -- {quoted}";
+                var (code, _, err) = await RunProcessWithArgsAsync(_adbExe,
+                    new[] { "-s", serial, "shell", BuildShellCommand(rootReady, remote) }, timeoutSeconds: 20);
+                if (code != 0 && isDir && FsOperationPolicy.IsBusyDeleteError(err))
+                {
+                    // Emulated storage (and some FUSE-backed /sdcard mounts) rejects
+                    // rm -rf with "Text file busy" even for app-created folders.
+                    // Deleting the children first and removing the empty directory
+                    // works on those mounts without changing the normal path.
+                    var cleanup = $"find {quoted} -mindepth 1 -delete";
+                    var (cleanupCode, _, cleanupErr) = await RunProcessWithArgsAsync(_adbExe,
+                        new[] { "-s", serial, "shell", BuildShellCommand(rootReady, cleanup) }, timeoutSeconds: 20);
+                    if (cleanupCode == 0)
+                    {
+                        var (rmdirCode, _, rmdirErr) = await RunProcessWithArgsAsync(_adbExe,
+                            new[] { "-s", serial, "shell", BuildShellCommand(rootReady, $"rmdir {quoted}") }, timeoutSeconds: 20);
+                        if (rmdirCode == 0)
+                        {
+                            code = 0;
+                            err = "";
+                        }
+                        else
+                        {
+                            err = rmdirErr;
+                        }
+                    }
+                    else
+                    {
+                        err = cleanupErr;
+                    }
+                }
+                if (code != 0)
+                {
+                    return new
+                    {
+                        ok = false,
+                        reason = "exec",
+                        message = BridgeErrorText.Sanitize(string.IsNullOrWhiteSpace(err) ? "删除失败" : err)
+                    };
+                }
+
+                // Post-delete read-back: the target must be gone; if it still exists the
+                // delete did not take effect and we report failure instead of claiming success.
+                EntryProbe after;
+                try
+                {
+                    after = await ProbeDeviceEntryAsync(serial, rootReady, quoted);
+                }
+                catch (Exception ex)
+                {
+                    return new { ok = false, reason = "unverified", message = BridgeErrorText.Sanitize(ex.Message) };
+                }
+                if (after.Exists != false)
+                    return new { ok = false, reason = "still-present", message = "删除后目标仍存在，删除失败" };
+                LogEvent("transfer", "success", $"已删除: {full}");
+                return new { ok = true, path = full };
+            }
+            finally
+            {
+                if (gateAcquired) DeviceOperationGate.Release();
+            }
+        }
+
+        private async Task<object> FsPreviewImpl(JsonElement args)
+        {
+            var path = Str(args, "path");
+            BridgePathPolicy.RequireSafeDevicePath(path, "path");
+            var ext = Path.GetExtension(path).ToLowerInvariant();
+            if (!DeviceEntryPolicy.IsPreviewableImage(ext))
+                return new { ok = false, reason = "unsupported", message = "该文件类型不支持预览" };
+
+            var serial = await RequireSingleAdbSerialAsync();
+
+            // Upfront size gate: reject oversized images before pulling any bytes.
+            var (statCode, statOut, _) = await RunProcessWithArgsAsync(_adbExe,
+                new[] { "-s", serial, "shell", $"stat -c %s {QuoteAndroidShellArg(path)}" }, timeoutSeconds: 10);
+            var size = 0L;
+            if (statCode == 0 && !long.TryParse(statOut.Trim(), out size))
+                size = 0L;
+            if (size > FsPreviewMaxBytes)
+            {
+                return new { ok = false, reason = "too-large", size, message = "图片过大（超过 4 MiB），请使用拉取到本地查看" };
+            }
+
+            var psi = new ProcessStartInfo
+            {
+                FileName = _adbExe,
+                UseShellExecute = false,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                CreateNoWindow = true,
+                StandardOutputEncoding = Encoding.UTF8
+            };
+            psi.ArgumentList.Add("-s");
+            psi.ArgumentList.Add(serial);
+            psi.ArgumentList.Add("exec-out");
+            psi.ArgumentList.Add("cat");
+            psi.ArgumentList.Add("--");
+            psi.ArgumentList.Add(path);
+
+            using var process = Process.Start(psi);
+            if (process is null) return new { ok = false, reason = "exec", message = "adb 进程启动失败" };
+
+            byte[] bytes;
+            try
+            {
+                bytes = await VioletToolBox.Core.BoundedStreams.ReadBoundedAsync(
+                    process.StandardOutput.BaseStream, FsPreviewMaxBytes, declaredLength: size);
+                await process.WaitForExitAsync();
+            }
+            catch (InvalidOperationException ex) when (ex.Message.Contains("limit", StringComparison.OrdinalIgnoreCase))
+            {
+                try { if (!process.HasExited) process.Kill(entireProcessTree: true); } catch { }
+                return new { ok = false, reason = "too-large", size = FsPreviewMaxBytes, message = "图片过大（超过 4 MiB），请使用拉取到本地查看" };
+            }
+
+            if (process.ExitCode != 0)
+                return new { ok = false, reason = "exec", message = "图片读取失败" };
+
+            var data = Convert.ToBase64String(bytes);
+            return new
+            {
+                ok = true,
+                name = DeviceEntryPolicy.FileNameOf(path),
+                path,
+                ext,
+                mime = DeviceEntryPolicy.PreviewMime(ext),
+                size = bytes.LongLength,
+                data
+            };
         }
 
     }

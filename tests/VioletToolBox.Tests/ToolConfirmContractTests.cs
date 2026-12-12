@@ -28,6 +28,8 @@ public sealed class ToolConfirmContractTests
             ["module_install"] = "MODULE-INSTALL",
             ["contacts_export_vcf"] = "CONTACTS-EXPORT",
             ["transfer_push"] = "ADB-TRANSFER",
+            ["fs_create"] = "ADB-TRANSFER",
+            ["fs_delete"] = "FS-DELETE",
             ["app_root_install"] = "INSTALL-ROOT",
             ["basic_switch_mtp"] = "BASIC-USB-CONFIG",
             ["basic_force_usb_settings"] = "BASIC-USB-CONFIG",

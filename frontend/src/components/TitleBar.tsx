@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Minus, Square, X, Sun, Moon } from "lucide-react";
+import { Minus, Square, X, Sun, Moon, Terminal, MonitorSmartphone } from "lucide-react";
 import { Button } from "@heroui/react";
 import { api } from "../lib/api";
 
@@ -45,6 +45,26 @@ export default function TitleBar() {
       </div>
 
       <div className="win-no-drag flex items-center gap-0.5">
+        <Button
+          isIconOnly
+          variant="ghost"
+          size="sm"
+          className="h-8 w-8 min-w-0 rounded-lg text-foreground/60 hover:bg-foreground/10 hover:text-foreground"
+          onPress={() => runShellAction(api.shellOpenCmd)}
+          aria-label="打开 CMD 命令行"
+        >
+          <Terminal size={14} />
+        </Button>
+        <Button
+          isIconOnly
+          variant="ghost"
+          size="sm"
+          className="h-8 w-8 min-w-0 rounded-lg text-foreground/60 hover:bg-foreground/10 hover:text-foreground"
+          onPress={() => runShellAction(api.shellOpenDeviceManager)}
+          aria-label="打开设备管理器"
+        >
+          <MonitorSmartphone size={14} />
+        </Button>
         <ThemeToggle />
         <Button
           isIconOnly

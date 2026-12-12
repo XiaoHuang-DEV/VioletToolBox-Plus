@@ -1,4 +1,5 @@
 import { invoke } from "./bridge.ts";
+import type { FsEntry } from "./fs.ts";
 
 export { onHostEvent, isBridgeAvailable } from "./bridge.ts";
 
@@ -26,6 +27,11 @@ export interface DeviceInfo {
   memoryUsedPercent: number;
   memoryUsed: string;
   memoryTotal: string;
+  // Raw fastboot getvar output kept alongside the normalized ADB fields so the
+  // home status bar can show product / unlocked / current-slot verbatim.
+  fastbootProduct: string;
+  fastbootUnlocked: string;
+  fastbootSlot: string;
 }
 
 export const EMPTY_DEVICE: DeviceInfo = {
@@ -52,7 +58,20 @@ export const EMPTY_DEVICE: DeviceInfo = {
   memoryUsedPercent: 0,
   memoryUsed: "0.00GB",
   memoryTotal: "0GB",
+  fastbootProduct: "",
+  fastbootUnlocked: "",
+  fastbootSlot: "",
 };
+
+export interface BatchReport {
+  ok: boolean;
+  total: number;
+  success: number;
+  failed: number;
+  failedTargets: string[];
+  items: { target: string; ok: boolean; error?: string }[];
+  error?: string;
+}
 
 export interface McpToolInfo {
   name: string;
@@ -64,6 +83,23 @@ export interface McpToolsResult {
   tools: McpToolInfo[];
   count: number;
   destructiveCount: number;
+}
+
+export interface AvbPublicKeyInfo {
+  keyBits: number;
+  sha256: string;
+}
+
+export interface AvbAnalyzeResult {
+  ok: boolean;
+  path: string;
+  algorithm?: string;
+  rollbackIndex?: number;
+  flags?: number;
+  mainKey: AvbPublicKeyInfo;
+  chainKeys: Record<string, AvbPublicKeyInfo>;
+  schemeHint: "oldScheme" | "needsAospRevert" | "unknown";
+  schemeMessage: string;
 }
 
 /**
@@ -114,6 +150,28 @@ export interface VfStartResult {
   operationId?: number;
 }
 
+export interface VfScriptStep {
+  index: number;
+  line: number;
+  action: "flash" | "erase" | "set_active" | "oem" | "unsupported";
+  partition: string;
+  image: string | null;
+  imageMissing: boolean;
+  validName: boolean;
+  blocked: boolean;
+  reason: string;
+  crcList: boolean;
+  raw: string;
+}
+
+export interface VfScriptResult {
+  ok: boolean;
+  steps: VfScriptStep[];
+  hasSetActiveA: boolean;
+  hasOemLock: boolean;
+  imagesDir: string;
+}
+
 export interface VfDoneEvent {
   ok: boolean;
   operation?: string;
@@ -129,6 +187,19 @@ export interface VfDoneEvent {
 export interface TwrpStartResult {
   ok: boolean;
   operationId?: number;
+}
+
+export interface RomLinkOption {
+  label: string;
+  url: string;
+  isPrimary: boolean;
+}
+
+export interface RomDownloadLinkResult {
+  links: string[];
+  requestHeaders: Record<string, string>;
+  resolveRoute: string;
+  linkOptions: RomLinkOption[];
 }
 
 /**
@@ -149,6 +220,36 @@ export const api = {
   invoke: invoke as <T>(method: string, args?: unknown) => Promise<T>,
   deviceRefresh: () => invoke<DeviceInfo>("device.refresh"),
   deviceReboot: (mode: string) => invoke<void>("device.reboot", { mode }),
+  // Extra reboot-style actions dispatched through the backend whitelist;
+  // oem-edl and poweroff carry the confirm word the backend RequireConfirm gate expects.
+  deviceExtraReboot: (mode: string, confirm?: string) =>
+    invoke<{ ok: boolean; mode: string }>("device.extraReboot", {
+      mode,
+      ...(confirm ? { confirm } : {}),
+    }),
+  deviceSwitchSlot: (confirm: string) =>
+    invoke<{ ok: boolean; previous: string; target: string }>("device.switchSlot", { confirm }),
+  deviceWirelessConnect: (endpoint: string) =>
+    invoke<{ ok: boolean; endpoint: string; detail: string }>("device.wirelessConnect", { endpoint }),
+  deviceList: () =>
+    invoke<{ ok: boolean; adb: string[]; fastboot: string[] }>("device.list"),
+  deviceSaveInfo: () =>
+    invoke<{ ok: boolean; cancelled?: boolean; path?: string }>("device.saveInfo"),
+  noticeFetch: () =>
+    invoke<{ ok: boolean; items?: { text: string; url?: string }[] }>("notice.fetch"),
+  downgradePackageMetadata: (url: string) =>
+    invoke<{
+      ok: boolean;
+      resolvedUrl?: string;
+      metadata?: {
+        model?: string;
+        productName?: string;
+        androidVersion?: string;
+        versionName?: string;
+        securityPatch?: string;
+      };
+      error?: string;
+    }>("downgrade.packageMetadata", { url }),
   filePick: (title: string, filter: string) =>
     pickOrNull(invoke<{ path: string } | null>("file.pick", { title, filter })),
   filePickMany: (title: string, filter: string) =>
@@ -168,6 +269,8 @@ export const api = {
     invoke<{ adb: string; fastboot: string; toolsDir: string | null }>("tool.paths"),
   shellOpenExternal: (url: string) =>
     invoke<{ ok: boolean }>("shell.openExternal", { url }),
+  shellOpenCmd: () => invoke<{ ok: boolean }>("shell.openCmd"),
+  shellOpenDeviceManager: () => invoke<{ ok: boolean }>("shell.openDeviceManager"),
 
   // ── ROM catalog ──
   romSeries: (packageType: string, brand: string) =>
@@ -183,17 +286,15 @@ export const api = {
     device: string;
     version: string;
   }) =>
-    invoke<{ links: string[]; requestHeaders: Record<string, string>; resolveRoute: string }>(
-      "rom.downloadLink",
-      args
-    ),
+    invoke<RomDownloadLinkResult>("rom.downloadLink", args),
 
   // ── Resumable download ──
   downloadEngineStatus: () =>
     invoke<{ found: boolean; path: string | null }>("download.engineStatus"),
   downloadStart: (args: {
     url: string;
-    outputDir: string;
+    outputDir?: string;
+    outputPath?: string;
     split: number;
     headers: string[];
     sha256?: string;
@@ -223,7 +324,14 @@ export const api = {
     fullscreen: boolean;
     topmost: boolean;
     captureOrientation: number;
+    autoReconnect?: boolean;
+    titleFields?: { key: string; value?: string | null }[];
   }) => invoke<{ ok: boolean; error?: string }>("mirror.start", args),
+  mirrorKeyEvent: (keycode: number) =>
+    invoke<{ ok: boolean; keycode: number; label: string }>("mirror.keyEvent", { keycode }),
+  mirrorAutoReconnect: (enabled: boolean, params?: Record<string, unknown>) =>
+    invoke<{ ok: boolean; enabled: boolean }>("mirror.autoReconnect", { enabled, params }),
+  mirrorStop: () => invoke<{ ok: boolean }>("mirror.stop"),
 
   // ── OPPO/OnePlus/Realme flash ──
   ougaDetect: () => invoke<{ serials: string[] }>("ouga.detect"),
@@ -263,6 +371,30 @@ export const api = {
     confirm: string;
     serial?: string;
   }) => invoke<VfStartResult>("vf.eraseSelected", args),
+  vfParseScript: (file: string, slotA: boolean) =>
+    invoke<VfScriptResult>("vf.parseScript", { file, slotA }),
+  vfReplayScript: (args: {
+    file: string;
+    slotA: boolean;
+    selected: number[];
+    options: {
+      wipeData: boolean;
+      lockBl: boolean;
+      switchSlotA: boolean;
+      autoReboot: boolean;
+      skipCrc: boolean;
+    };
+    confirm: string;
+    serial?: string;
+  }) => invoke<VfStartResult>("vf.replayScript", args),
+  vfBackupBatch: (args: {
+    destDir: string;
+    extension: "img" | "bin";
+    exportXml: boolean;
+    includeFingerprint: boolean;
+    serial?: string;
+    partitions?: VfPartition[];
+  }) => invoke<VfStartResult>("vf.backupBatch", args),
   vfStop: () => invoke<{ ok: boolean; cancelled: boolean }>("vf.stop"),
   vfLoadRomFolder: (dir: string) =>
     invoke<{
@@ -295,7 +427,7 @@ export const api = {
     partitions: unknown[];
     imagesPath?: string;
     xmls?: { name: string; path: string }[];
-    options: { protectLun5: boolean; skipPatch?: boolean; autoReboot: boolean };
+    options: { protectLun5: boolean; skipPatch?: boolean; autoReboot: boolean; formatDataAfter?: boolean };
     expectedProduct?: string;
     storage?: "ufs" | "emmc";
     confirm: string;
@@ -355,6 +487,58 @@ export const api = {
   }) => invoke("edl.slotSwitch", args),
   edlReadVersionInfo: (args: { port: string; storage?: string }) =>
     invoke("edl.readVersionInfo", args),
+  edlRebootToEdl: (port: string, storage?: "ufs" | "emmc") =>
+    invoke<{ ok: boolean; error?: string } | null>("edl.rebootToEdl", { port, storage }),
+  // Controlled misc exception: the backend builds the fixed 2048-byte image, backs the
+  // original block up, writes, reads it back and rolls back on mismatch. Confirm word
+  // MISC-REBOOT is re-checked server-side. Requires ADB + root.
+  edlRebootToRecovery: (confirm: string) =>
+    invoke<{ ok: boolean; command?: string; reason?: string; message?: string }>(
+      "edl.rebootToRecovery",
+      { confirm }
+    ),
+  edlRebootToFastbootd: (confirm: string) =>
+    invoke<{ ok: boolean; command?: string; reason?: string; message?: string }>(
+      "edl.rebootToFastbootd",
+      { confirm }
+    ),
+  edlOcdtAnalyze: (input: string) =>
+    invoke<{
+      ok: boolean;
+      error?: string;
+      analysis: {
+        version: number;
+        dataOffset: number;
+        dataLength: number;
+        projectIds: number[];
+        projectIdsMatch: boolean;
+        projectIdEmpty: boolean;
+        variant: string;
+        fileType: string;
+        matchedDevice: string | null;
+        mtkNeedsOsig: boolean;
+        hasOsig: boolean;
+        osigVersion: number | null;
+        osigDeviceId: string;
+        osigMd5: string;
+        hasTdcoCopy: boolean;
+        hasRsaSignature: boolean;
+        hasBackupOsig: boolean;
+      };
+    }>("edl.ocdt.analyze", { input }),
+  edlOcdtGenerate: (args: {
+    projId: number;
+    size: "8mb" | "128kb";
+    variant: string;
+    strId?: string;
+    osigFile?: string;
+    destDir: string;
+  }) => invoke<{ ok: boolean; error?: string; outputPath: string }>("edl.ocdt.generate", args),
+  edlExportLogs: (destDir: string) =>
+    invoke<{ ok: boolean; error?: string; outputPath: string; uiLines: number; commLines: number }>(
+      "edl.exportLogs",
+      { destDir }
+    ),
   twrpReadTable: () =>
     invoke<{ ok: boolean; partitions?: { name: string }[] } | null>("twrp.readTable"),
   twrpBackupPartition: (args: { partition: string; destDir: string }) =>
@@ -398,6 +582,12 @@ export const api = {
       ok: boolean;
       isGenericZip?: boolean;
       partitions: { name: string; sizeReadable: string }[];
+      entries?: {
+        name: string;
+        compressedSize: number;
+        uncompressedSize: number;
+        compressionMethod: number;
+      }[];
       metadata?: {
         model?: string;
         productName?: string;
@@ -407,7 +597,12 @@ export const api = {
       } | null;
       error?: string;
     }>("payload.parse", { input }),
-  payloadExtract: (args: { input: string; outDir?: string; names: string[] }) =>
+  payloadExtract: (args: {
+    input: string;
+    outDir?: string;
+    names?: string[];
+    entries?: string[];
+  }) =>
     invoke<{ ok: boolean; error?: string; operationId?: number }>("payload.extract", args),
   payloadCancel: () => invoke("payload.cancel"),
 
@@ -422,12 +617,76 @@ export const api = {
     partitionTableValidation?: boolean;
     fbdMode: boolean;
     autoBrickRecovery?: boolean;
+    aftersalesMode?: "fb" | "fbd" | "brick";
+    abTargetSlot?: "a" | "b";
     expectedProduct?: string;
     partitions: { name: string; file: string; size?: number }[];
     confirm: string;
   }) => invoke<{ ok: boolean; error?: string; operationId?: number }>("ouga.flashStart", args),
   ougaCancel: () =>
     invoke<{ ok: boolean; cancelled: boolean; message?: string }>("ouga.cancel"),
+  ougaFixFastbootD: (args: { dir?: string; images?: { name: string; file: string }[]; confirm: string }) =>
+    invoke<{
+      ok: boolean;
+      error?: string;
+      operationId?: number;
+      platform?: string;
+      resolved?: string[];
+    }>("ouga.fixFastbootD", args),
+  ougaArbCheck: (args: { mode: "device" | "image"; image?: string }) =>
+    invoke<{
+      ok: boolean;
+      deviceArb: number;
+      firmwareArb: number;
+      risk: boolean;
+      reason: string;
+      lines: string[];
+      deviceNote?: string;
+    }>("ouga.arbCheck", args),
+  ougaAutoBrick: (args: { brand: string; series: string; device: string; confirm: string }) =>
+    invoke<{ ok: boolean; error?: string; operationId?: number }>("ouga.autoBrick", args),
+  toolsSuperMerge: (args: { imagesDir: string; superDef?: string; outputDir?: string }) =>
+    invoke<{ ok: boolean; output: string; size: number; partitions: number; error?: string }>(
+      "tools.superMerge",
+      args
+    ),
+  toolsOfpExtract: (args: { file: string; outputDir?: string }) =>
+    invoke<{
+      ok: boolean;
+      outputDir: string;
+      keyTier: string | null;
+      files: string[];
+      count: number;
+      error?: string;
+    }>("tools.ofpExtract", args),
+  toolsOpsExtract: (args: { file: string; outputDir?: string }) =>
+    invoke<{
+      ok: boolean;
+      outputDir: string;
+      mbox: string;
+      files: string[];
+      count: number;
+      error?: string;
+    }>("tools.opsExtract", args),
+  toolsOfpSuperMerge: (args: { directory?: string; output: string; segments?: string[] }) =>
+    invoke<{
+      ok: boolean;
+      output: string;
+      segmentCount: number;
+      size: number;
+      sourceIsSparse: boolean;
+      ntfsSparse: boolean;
+      error?: string;
+    }>("tools.ofpSuperMerge", args),
+  toolsFlashScript: (args: {
+    outputDir: string;
+    setActiveSlot?: string;
+    partitions: { name: string; file: string; slot?: string }[];
+  }) =>
+    invoke<{ ok: boolean; scriptPath: string; partitions: number; error?: string }>(
+      "tools.flashScript",
+      args
+    ),
 
   // ── Module zone ──
   moduleInstall: (files: string[], confirm: string) =>
@@ -461,21 +720,77 @@ export const api = {
     invoke<{ ok: boolean; error?: string }>("transfer.push", { local, remote, confirm: "ADB-TRANSFER" }),
   transferPull: (remote: string, destDir: string) =>
     invoke<{ ok: boolean; error?: string }>("transfer.pull", { remote, destDir }),
+  transferPushMany: (files: { local: string; remote?: string }[], remoteDir: string) =>
+    invoke<{ ok: boolean; error?: string }>("transfer.pushMany", { files, remoteDir, confirm: "ADB-TRANSFER" }),
+  transferPullMany: (remotes: string[], destDir: string) =>
+    invoke<{ ok: boolean; error?: string }>("transfer.pullMany", { remotes, destDir }),
+
+  // ── Device file browser ──
+  fsRootProbe: () =>
+    invoke<{ ok: boolean; root: boolean; detail: string }>("fs.rootProbe"),
+  fsList: (path: string, root: boolean) =>
+    invoke<{ ok: boolean; items: FsEntry[]; reason?: string; message?: string }>("fs.list", { path, root }),
+  fsCreate: (parent: string, name: string, kind: "file" | "dir", root: boolean) =>
+    invoke<{ ok: boolean; path?: string; reason?: string; message?: string }>("fs.create", {
+      parent, name, kind, root, confirm: "ADB-TRANSFER",
+    }),
+  fsDelete: (parent: string, name: string, recursive: boolean, root: boolean) =>
+    invoke<{ ok: boolean; path?: string; reason?: string; message?: string }>("fs.delete", {
+      parent, name, recursive, root, confirm: "FS-DELETE",
+    }),
+  fsPreview: (path: string) =>
+    invoke<{
+      ok: boolean; name?: string; mime?: string; size?: number; data?: string;
+      reason?: string; message?: string;
+    }>("fs.preview", { path }),
 
   // ── App management ──
   appResolveNames: (packages: string[]) =>
     invoke<{ pkg: string; appName: string; version: string }[]>("app.resolveNames", { packages }),
   appRootInstall: (apk: string) =>
     invoke<{ ok: boolean; error?: string }>("app.rootInstall", { apk, confirm: "INSTALL-ROOT" }),
+  appInstallApks: (files: string[], confirm: string) =>
+    invoke<BatchReport>("app.installApks", { files, confirm }),
+  appFreeze: (packages: string[], confirm: string) =>
+    invoke<BatchReport>("app.freeze", { packages, confirm }),
+  appUnfreeze: (packages: string[], confirm: string) =>
+    invoke<BatchReport>("app.unfreeze", { packages, confirm }),
+  appClearData: (packages: string[], confirm: string) =>
+    invoke<BatchReport>("app.clearData", { packages, confirm }),
+  appFreezeMiuiUpdater: (confirm: string) =>
+    invoke<{ ok: boolean; detail?: string }>("app.freezeMiuiUpdater", { confirm }),
+  appRestoreMiuiUpdater: (confirm: string) =>
+    invoke<{ ok: boolean; detail?: string }>("app.restoreMiuiUpdater", { confirm }),
 
   // ── ROM catalog extras ──
   romLenovoQuery: (args: { sn?: string; mtm?: string }) =>
     invoke<{
       ok: boolean;
-      items?: { name: string; url: string; note: string }[];
+      items?: {
+        name: string;
+        url: string;
+        note: string;
+        password?: string;
+        latestVersion?: string;
+        platform?: string;
+        matchedMtm?: string;
+      }[];
       machine?: string;
+      resolvedMtm?: string;
       error?: string;
     } | null>("rom.lenovoQuery", args),
+  romLenovoPresets: () =>
+    invoke<{ ok: boolean; presets?: { label: string; mtm: string }[] } | null>("rom.lenovoPresets"),
+  romExtractPartition: (args: {
+    packageType: string;
+    brand: string;
+    series: string;
+    device: string;
+    version: string;
+    partition: string;
+    saveDir: string;
+  }) => invoke<{ ok: boolean; operationId?: number; error?: string }>("rom.extractPartition", args),
+  romExtractCancel: () => invoke<{ ok: boolean }>("rom.extractCancel"),
   romLaunchDownloader: (name: "neko" | "ndm") =>
     invoke<{ ok: boolean; error?: string } | null>("rom.launchDownloader", { name }),
 
@@ -509,6 +824,78 @@ export const api = {
     outDir?: string;
     scheme?: string;
   }) => invoke<{ ok: boolean; error?: string; operationId?: number }>("ouga.extractPartition", args),
+
+  // ── Offline ROOT patch (PATCH-02/04/05) ──
+  // Planning is read-only; the run entries only touch local files, the two device
+  // writes (patched image, auto-root) carry FLASH-BOOT / AUTOROOT and are re-checked
+  // server-side.
+  patchSchemes: () =>
+    invoke<{
+      ok: boolean;
+      schemes: { manager: string; fileName: string; downloadUrl: string }[];
+    }>("patch.schemes"),
+  patchPlanOffline: (args: { sourceImage: string; scheme: string; kmi?: string }) =>
+    invoke<{
+      ok: boolean;
+      scheme: string;
+      partition: string;
+      sourceImage: string;
+      sourceSize: number;
+      manager: { DisplayName: string; FileName: string; DownloadUrl: string };
+      resourceOk: boolean;
+      missing: string[];
+      outputName: string;
+      error?: string;
+    }>("patch.planOffline", args),
+  patchOfflineRun: (args: { sourceImage: string; scheme: string; kmi?: string }) =>
+    invoke<{ ok: boolean; operationId?: number; error?: string }>("patch.offlineRun", args),
+  patchFlashPatchedImage: (args: { patchedImage: string; partition: string; confirm: string }) =>
+    invoke<{ ok: boolean; operationId?: number; error?: string }>("patch.flashPatchedImage", args),
+  patchAutoRootProbe: () =>
+    invoke<{
+      ok: boolean;
+      serial: string;
+      brand: string;
+      model: string;
+      buildId: string;
+      kernelVersion: string;
+      kernel: {
+        Major: number;
+        Minor: number;
+        PartitionName: string;
+        onlyAlpha: boolean;
+      } | null;
+      kernelError: string;
+      onePlus: boolean;
+      error?: string;
+    }>("patch.autoRootProbe"),
+  patchAutoRootRun: (args: { scheme: string; confirm: string }) =>
+    invoke<{ ok: boolean; operationId?: number; error?: string }>("patch.autoRootRun", args),
+  rootDetectManager: () =>
+    invoke<{
+      ok: boolean;
+      count: number;
+      multiple: boolean;
+      detected: { kind: string; label: string; installCommand: string }[];
+      installCommand: string;
+      error?: string;
+    }>("root.detectManager"),
+  // ── AVB offline analysis / re-sign ──
+  avbAnalyze: (vbmetaPath: string) =>
+    invoke<AvbAnalyzeResult>("avb.analyze", { input: vbmetaPath }),
+  avbSign: (args: {
+    mode: "nonChained" | "chained" | "aosp";
+    images: Record<string, string>;
+    outputDir?: string;
+    useOriginalSalt?: boolean;
+    keySelection?: number;
+    keyFile?: string;
+    confirm: string;
+  }) =>
+    invoke<{ ok: boolean; operationId?: number; outputDir?: string; error?: string }>(
+      "avb.sign",
+      args
+    ),
 
   // ── MCP registry list (read-only; mirrors the backend ToolRegistry) ──
   mcpListTools: () => invoke<McpToolsResult>("mcp.listTools"),

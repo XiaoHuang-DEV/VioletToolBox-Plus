@@ -10,7 +10,6 @@ import {
   Table,
   TextField,
   Tooltip,
-  Checkbox,
   SearchField,
   AlertDialog,
   Select,
@@ -41,9 +40,11 @@ import {
   GitBranch,
   Info,
   Bug,
+  ChevronDown,
 } from "lucide-react";
 import { PageEmpty } from "../components/PageEmpty";
 import { CheckboxOption } from "../components/Choice";
+import { SelectionCheckbox } from "../components/SelectionCheckbox";
 import { api, onHostEvent } from "../lib/api";
 import { clampPercent } from "../lib/percent";
 import {
@@ -81,6 +82,53 @@ interface PartitionRow {
 
 const fileName = (path: string) => path.split(/[\\/]/).pop() || path;
 const parentDir = (path: string) => path.replace(/[\\/][^\\/]*$/, "");
+type EdlVariant = "generic" | "oplus";
+
+interface EdlVariantProfile {
+  requiresSignature: boolean;
+  digestOptional: boolean;
+  showsStorage: boolean;
+  showsSlotChip: boolean;
+  showsSkipPatch: boolean;
+  showsGptTools: boolean;
+  showsSlotTools: boolean;
+  showsVersionInfo: boolean;
+  showsBugReport: boolean;
+  showsInlineLunFormat: boolean;
+  showsGenericLunFooter: boolean;
+}
+
+// The two EDL routes share the partition engine but keep their flow rules
+// explicit here instead of scattering string comparisons through the page.
+const EDL_PROFILES: Record<EdlVariant, EdlVariantProfile> = {
+  oplus: {
+    requiresSignature: true,
+    digestOptional: false,
+    showsStorage: false,
+    showsSlotChip: false,
+    showsSkipPatch: false,
+    showsGptTools: false,
+    showsSlotTools: false,
+    showsVersionInfo: false,
+    showsBugReport: false,
+    showsInlineLunFormat: true,
+    showsGenericLunFooter: false,
+  },
+  generic: {
+    requiresSignature: false,
+    digestOptional: true,
+    showsStorage: true,
+    showsSlotChip: true,
+    showsSkipPatch: true,
+    showsGptTools: true,
+    showsSlotTools: true,
+    showsVersionInfo: true,
+    showsBugReport: true,
+    showsInlineLunFormat: false,
+    showsGenericLunFooter: true,
+  },
+};
+
 
 export default function EdlFlashPage({
   title = "EDL刷写",
@@ -89,8 +137,9 @@ export default function EdlFlashPage({
 }: {
   title?: string;
   subtitle?: string;
-  variant?: "generic" | "oplus";
+  variant?: EdlVariant;
 }) {
+  const profile = EDL_PROFILES[variant];
   const [devprg, setDevprg] = useState("");
   const [digest, setDigest] = useState("");
   const [sig, setSig] = useState("");
@@ -113,8 +162,37 @@ export default function EdlFlashPage({
   const [storage, setStorage] = useState<"ufs" | "emmc">("ufs");
   const [exportXml, setExportXml] = useState(true);
   const [protectLun5, setProtectLun5] = useState(true);
+  const [formatDataAfter, setFormatDataAfter] = useState(false);
   const [skipPatch, setSkipPatch] = useState(false);
   const [expectedProduct, setExpectedProduct] = useState("");
+  // ── OCDT local tools (offline, no device) ──
+  const [ocdtOpen, setOcdtOpen] = useState(false);
+  const [ocdtInput, setOcdtInput] = useState("");
+  const [ocdtResult, setOcdtResult] = useState<{
+    version: number;
+    dataOffset: number;
+    dataLength: number;
+    projectIds: number[];
+    projectIdsMatch: boolean;
+    projectIdEmpty: boolean;
+    variant: string;
+    fileType: string;
+    matchedDevice: string | null;
+    mtkNeedsOsig: boolean;
+    hasOsig: boolean;
+    osigVersion: number | null;
+    osigDeviceId: string;
+    osigMd5: string;
+    hasTdcoCopy: boolean;
+    hasRsaSignature: boolean;
+    hasBackupOsig: boolean;
+  } | null>(null);
+  const [genProjId, setGenProjId] = useState("");
+  const [genSize, setGenSize] = useState<"8mb" | "128kb">("128kb");
+  const [genVariant, setGenVariant] = useState("standard");
+  const [genStrId, setGenStrId] = useState("");
+  const [genOsigFile, setGenOsigFile] = useState("");
+  const [genDir, setGenDir] = useState("");
   const [confirmState, setConfirmState] = useState<ConfirmSpec | null>(null);
   const [logs, setLogs] = useState<LogLine[]>([]);
   const logRef = useRef<HTMLDivElement>(null);
@@ -275,6 +353,81 @@ export default function EdlFlashPage({
     if (r?.path) setter(r.path);
   };
 
+  const runRebootToEdl = async () => {
+    if (!port) {
+      pushLog("warn", "请先检测 9008 端口");
+      return;
+    }
+    setOpBusy(true);
+    try {
+      const r = await api.edlRebootToEdl(port, storage);
+      if (!r?.ok) pushLog("error", r?.error || "重启命令发送失败");
+    } catch (e) {
+      pushLog("error", `重启到 EDL 失败：${(e as Error).message}`);
+    }
+    setOpBusy(false);
+  };
+
+  const runOcdtAnalyze = async () => {
+    if (!ocdtInput) {
+      pushLog("warn", "请先选择 OCDT 文件");
+      return;
+    }
+    try {
+      const r = await api.edlOcdtAnalyze(ocdtInput);
+      if (r?.ok && r.analysis) {
+        setOcdtResult(r.analysis);
+        pushLog(
+          "success",
+          `分析完成：${r.analysis.fileType}，projId=[${r.analysis.projectIds.join(", ")}]，变体 ${r.analysis.variant}`
+        );
+      } else {
+        pushLog("error", r?.error || "分析失败");
+      }
+    } catch (e) {
+      pushLog("error", `分析失败：${(e as Error).message}`);
+    }
+  };
+
+  const runOcdtGenerate = async () => {
+    const projId = Number.parseInt(genProjId, 10);
+    if (!projId || projId < 1 || projId > 65535) {
+      pushLog("warn", "请填写 1–65535 的数字项目号");
+      return;
+    }
+    if (!genDir) {
+      pushLog("warn", "请选择输出目录");
+      return;
+    }
+    try {
+      const r = await api.edlOcdtGenerate({
+        projId,
+        size: genSize,
+        variant: genVariant,
+        strId: genStrId.trim() || undefined,
+        osigFile: genOsigFile || undefined,
+        destDir: genDir,
+      });
+      if (r?.ok) pushLog("success", `已生成 OCDT：${r.outputPath}`);
+      else pushLog("error", r?.error || "生成失败");
+    } catch (e) {
+      pushLog("error", `生成失败：${(e as Error).message}`);
+    }
+  };
+
+  const runExportLogs = async () => {
+    const dir = await api.folderPick("选择日志保存目录");
+    if (!dir?.path) return;
+    try {
+      const r = await api.edlExportLogs(dir.path);
+      if (r?.ok)
+        pushLog("success", `会话日志已打包：${r.outputPath}（界面 ${r.uiLines} 行 / 通信 ${r.commLines} 行）`);
+      else pushLog("error", r?.error || "导出失败");
+    } catch (e) {
+      pushLog("error", `导出失败：${(e as Error).message}`);
+    }
+  };
+
   const detectPort = async () => {
     setPortBusy(true);
     pushLog("info", "正在检测 9008 端口...");
@@ -302,30 +455,41 @@ export default function EdlFlashPage({
       pushLog("warn", "请选择设备编程器 devprg*.mbn 文件");
       return;
     }
-    if (variant !== "generic" && !digest) {
+    if (profile.requiresSignature && !digest) {
       pushLog("warn", "请先选择摘要文件 *.bin（必选）");
       return;
     }
-    if (variant !== "generic" && !sig) {
+    if (profile.requiresSignature && !sig) {
       pushLog("warn", "请先选择签名文件 Sig *.bin（必选）");
       return;
     }
     setFlashing(true);
     setProgress(0);
+    let rejectTimeout: ((error: Error) => void) | undefined;
+    const timedOut = new Promise<never>((_, reject) => {
+      rejectTimeout = reject;
+    });
     const watchdog = startDoneWatchdogBudget(300_000, () => {
       pushLog("warn", "进入 Firehose 超时，正在发送停止信号");
       void api.edlStop().catch(() => undefined);
+      rejectTimeout?.(new Error("5 分钟内未建立 Firehose 会话，已发送停止信号"));
     });
     try {
-      const r = await api.invoke<{ ok: boolean; error?: string }>("edl.enterFirehose", {
+      const request = api.invoke<{ ok: boolean; error?: string }>("edl.enterFirehose", {
         port,
         devprg,
         digest: digest || null,
-        sig: variant !== "generic" ? sig : null,
-        requireDigest: variant !== "generic",
-        verify: variant !== "generic",
+        sig: profile.requiresSignature ? sig : null,
+        requireDigest: profile.requiresSignature,
+        verify: profile.requiresSignature,
         storage,
       });
+      // edl.enterFirehose is a long op: the bridge can keep the request pending
+      // for hours after a stopped session, which would hold the busy state far
+      // past the watchdog. Race it so the timeout releases the page, and keep
+      // the request's own failure handled in case it settles later.
+      request.catch(() => undefined);
+      const r = await Promise.race([request, timedOut]);
       if (r.ok) {
         pushLog("success", "Firehose 会话已建立");
       } else {
@@ -335,8 +499,8 @@ export default function EdlFlashPage({
       pushLog("error", `进入 Firehose 失败：${(e as Error).message}`);
     } finally {
       watchdog.clear();
+      setFlashing(false);
     }
-    setFlashing(false);
   };
 
   const loadEncryptedRom = async () => {
@@ -345,6 +509,7 @@ export default function EdlFlashPage({
       "ROM 文件 (*.ofp;*.ops)|*.ofp;*.ops|所有文件 (*.*)|*.*"
     );
     if (!picked?.path) return;
+    setPartitions([]);
     setOpBusy(true);
     pushLog("info", `正在解密解压 ROM 包：${picked.path} ...`);
     try {
@@ -374,8 +539,11 @@ export default function EdlFlashPage({
     }
 
     const dir = parentDir(paths[0]);
+    // A package selection is atomic: never let the previous table survive
+    // against the new XML set or its images directory.
+    setPartitions([]);
     setRawXmls(paths);
-    if (!romFolder) setRomFolder(dir);
+    setRomFolder(dir);
     pushLog("success", `已选择 ${paths.length} 个刷写文件${paths.length > 1 ? "（多 XML）" : ""}`);
     if (paths.length > 1) {
       pushLog("info", paths.map(fileName).join("、"));
@@ -387,8 +555,9 @@ export default function EdlFlashPage({
         (parsed || []).map((p) => ({ ...p, selected: p.selected ?? false }))
       );
       pushLog("info", `解析到 ${parsed?.length ?? 0} 个分区`);
-    } catch {
-      pushLog("warn", "分区解析暂不可用，可先进行刷写");
+    } catch (e) {
+      setPartitions([]);
+      pushLog("error", `分区解析失败：${(e as Error).message}`);
     }
   };
 
@@ -479,24 +648,27 @@ export default function EdlFlashPage({
       pushLog("warn", "请先勾选要刷入的分区");
       return;
     }
-    // Destructive op: confirmation dialog (backend also gates confirm=FLASH-BOOT).
+    // Destructive op: confirmation dialog (backend also gates confirm=FLASH-BOOT;
+    // formatDataAfter additionally requires ERASE, joined by +).
     setConfirmState({
-      title: `刷入 ${sel.length} 个选定分区`,
+      title: `刷入 ${sel.length} 个选定分区${formatDataAfter ? "（刷后格式化）" : ""}`,
       description:
         `将向设备刷写以下分区镜像：\n${sel.slice(0, 8).map((x) => `  · ${x.name}`).join("\n")}${sel.length > 8 ? `\n  · ... 等共 ${sel.length} 个` : ""}\n\n` +
-        `⚠️ 刷写覆盖分区内容，镜像不匹配可能导致设备无法开机。\n` +
+        (formatDataAfter
+          ? `⚠️ 已勾选「完成后格式化数据分区」：刷写成功后将擦除 userdata/metadata/frp，不可恢复。\n`
+          : `⚠️ 刷写覆盖分区内容，镜像不匹配可能导致设备无法开机。\n`) +
         `关键分区（system/super/vendor/GPT/基带等）会被工具拒绝刷写；\n` +
-        `boot/recovery 等引导类分区允许刷写，但确认词为 FLASH-BOOT，请核对上方分区列表后再确认。`,
-      confirmText: "FLASH-BOOT",
+        `boot/recovery 等引导类分区允许刷写，确认词为 ${formatDataAfter ? "FLASH-BOOT+ERASE" : "FLASH-BOOT"}，请核对上方分区列表后再确认。`,
+      confirmText: formatDataAfter ? "FLASH-BOOT+ERASE" : "FLASH-BOOT",
       action: () =>
         runEdlTask(`正在刷入 ${sel.length} 个选定分区...`, "选定分区刷入完成", () =>
           api.edlFlashSelected({
             port: p,
             partitions: sel,
             imagesPath: romFolder || undefined,
-            options: { protectLun5, autoReboot },
+            options: { protectLun5, autoReboot, formatDataAfter },
             storage,
-            confirm: "FLASH-BOOT",
+            confirm: formatDataAfter ? "FLASH-BOOT+ERASE" : "FLASH-BOOT",
           })
         ),
     });
@@ -548,11 +720,11 @@ export default function EdlFlashPage({
       pushLog("warn", "请选择设备编程器 devprg*.mbn 文件");
       return;
     }
-    if (variant !== "generic" && !digest) {
+    if (profile.requiresSignature && !digest) {
       pushLog("warn", "请先选择摘要文件 *.bin（必选）");
       return;
     }
-    if (variant !== "generic" && !sig) {
+    if (profile.requiresSignature && !sig) {
       pushLog("warn", "请先选择签名文件 Sig *.bin（必选）");
       return;
     }
@@ -566,7 +738,7 @@ export default function EdlFlashPage({
     if (requiresBinding && !productCode) {
       pushLog(
         "error",
-        "所选包含 rawprogram XML 或引导类分区，必须填写机型/项目号（expectedProduct），已阻断提交"
+        "所选包含 rawprogram XML 或引导/系统分区，必须填写机型/项目号（expectedProduct），已阻断提交"
       );
       return;
     }
@@ -587,9 +759,9 @@ export default function EdlFlashPage({
               port: p,
               devprg,
               digest: digest || "",
-              sig: variant !== "generic" ? sig : "",
-              requireDigest: variant !== "generic",
-              verify: variant !== "generic",
+              sig: profile.requiresSignature ? sig : "",
+              requireDigest: profile.requiresSignature,
+              verify: profile.requiresSignature,
               storage,
               partitions: sel,
               options: { protectLun5, skipPatch, autoReboot },
@@ -789,18 +961,18 @@ export default function EdlFlashPage({
   return (
     <div className="mx-auto flex min-h-full max-w-[1400px] flex-col px-6 py-6">
       {/* Header */}
-      <div className="mb-6 flex items-start justify-between">
+      <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
         <div>
           <h1 className="page-title">{title}</h1>
           <p className="page-subtitle">
             {subtitle}
           </p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center justify-end gap-2">
           <Chip color={port ? "success" : "default"} variant="soft" size="md">
             {port ? `9008端口：${port}` : "9008端口：未检测到"}
           </Chip>
-          {variant === "generic" && currentSlot && (
+          {profile.showsSlotChip && currentSlot && (
             <Chip color="accent" variant="soft" size="md">
               当前槽位：{currentSlot}
             </Chip>
@@ -812,9 +984,9 @@ export default function EdlFlashPage({
         </div>
       </div>
 
-      <div className="grid grid-cols-[320px_minmax(0,1fr)] items-start gap-4">
+      <div className="grid grid-cols-[320px_minmax(0,1fr)] gap-3">
         {/* Left side column: Firehose config (≤320px) */}
-        <Card>
+        <Card className="order-1">
           <Card.Header>
             <h2 className="card__title flex items-center gap-2 text-[15px]">
               <Cpu size={16} className="text-accent" /> 进入 Firehose 模式
@@ -830,6 +1002,7 @@ export default function EdlFlashPage({
                 <Button
                   variant="secondary"
                   size="sm"
+                  className="shrink-0"
                   onPress={() =>
                     pickFile(
                       setDevprg,
@@ -842,16 +1015,20 @@ export default function EdlFlashPage({
                   浏览
                 </Button>
               </div>
+              <p className="mt-1 text-[11px] text-foreground/50">
+                编程器仅支持本地文件或内置 loader，云端编程器目录不提供。
+              </p>
             </div>
             <div>
-              <Label>摘要文件 Digest *.bin / *.elf{variant === "generic" ? "（可选）" : "（必选）"}</Label>
+              <Label>摘要文件 Digest *.bin / *.elf{profile.digestOptional ? "（可选）" : "（必选）"}</Label>
               <div className="mt-1.5 flex gap-2">
                 <TextField value={digest} onChange={setDigest} isReadOnly className="flex-1">
-                  <Input placeholder={variant === "generic" ? "原版流程可跳过" : "必须选择摘要文件"} />
+                  <Input placeholder={profile.digestOptional ? "原版流程可跳过" : "必须选择摘要文件"} />
                 </TextField>
                 <Button
                   variant="secondary"
                   size="sm"
+                  className="shrink-0"
                   onPress={() =>
                     pickFile(
                       setDigest,
@@ -865,7 +1042,7 @@ export default function EdlFlashPage({
                 </Button>
               </div>
             </div>
-            {variant !== "generic" && (
+            {profile.requiresSignature && (
               <div>
                 <Label>签名文件 Sig *.bin（必选）</Label>
                 <div className="mt-1.5 flex gap-2">
@@ -875,6 +1052,7 @@ export default function EdlFlashPage({
                   <Button
                     variant="secondary"
                     size="sm"
+                    className="shrink-0"
                     onPress={() =>
                       pickFile(setSig, "选择签名文件", "BIN 文件 (*.bin)|*.bin|所有文件 (*.*)|*.*")
                     }
@@ -889,7 +1067,7 @@ export default function EdlFlashPage({
               </div>
             )}
 
-            {variant === "generic" && (
+            {profile.showsStorage && (
               <div>
                 <Label>存储器类型</Label>
                 <Select
@@ -919,11 +1097,21 @@ export default function EdlFlashPage({
                 flashing ||
                 !devprg ||
                 !port ||
-                (variant !== "generic" && (!digest || !sig))
+                (profile.requiresSignature && (!digest || !sig))
               }
             >
               <Upload size={15} />
               进入 Firehose
+            </Button>
+
+            <Button
+              variant="secondary"
+              fullWidth
+              onPress={runRebootToEdl}
+              isDisabled={opBusy || !port}
+            >
+              <RotateCcw size={14} />
+              重启到 EDL
             </Button>
 
             <div className="my-1 h-px bg-foreground/10" />
@@ -992,14 +1180,143 @@ export default function EdlFlashPage({
                 <Input placeholder="如 casablanca / 项目代号" />
               </TextField>
               <p className="mt-1 text-[12px] text-foreground/50">
-                含引导类分区（abl/xbl/xbl_config/aop/tz/hyp/keymaster/bootloader 等）的整包必填，用于与包内/设备项目号比对；纯数据分区包（仅 super/userdata 等）可留空。
+                含 boot/init_boot/vendor_boot/dtbo/vbmeta/super 或 abl/xbl/tz/bootloader 等引导/系统分区的整包必填，用于与包内/设备项目号比对；仅纯用户数据分区包（userdata/metadata/cache 等）可留空。
               </p>
             </div>
           </Card.Content>
         </Card>
 
+        {/* OCDT local tools: offline analyze / generate, no device access */}
+        <Card className="order-3 col-span-2 flex flex-col">
+          <Card.Header className="flex items-center justify-between gap-2">
+            <h2 className="card__title flex items-center gap-2 text-[15px]">
+              <Cpu size={16} className="text-accent" /> OCDT 工具（离线，可选）
+            </h2>
+            <Button
+              variant="ghost"
+              size="sm"
+              onPress={() => setOcdtOpen((open) => !open)}
+              aria-expanded={ocdtOpen}
+            >
+              <ChevronDown size={15} className={`transition-transform ${ocdtOpen ? "rotate-180" : ""}`} />
+              {ocdtOpen ? "收起" : "展开"}
+            </Button>
+          </Card.Header>
+          {ocdtOpen && (
+          <Card.Content className="flex flex-1 flex-col gap-3">
+            <div>
+              <Label>分析 OCDT / TDCO 镜像</Label>
+              <div className="mt-1.5 flex gap-2">
+                <TextField value={ocdtInput} onChange={setOcdtInput} isReadOnly className="min-w-0 flex-1">
+                  <Input placeholder="选择 OCDT 镜像文件" />
+                </TextField>
+                <Button variant="secondary" size="sm" className="shrink-0" onPress={() => pickFile(setOcdtInput, "选择 OCDT 镜像", "OCDT 文件 (*.img;*.bin;*.ocdt)|*.img;*.bin;*.ocdt|所有文件 (*.*)|*.*")}>
+                  <FileText size={13} />
+                  浏览
+                </Button>
+                <Button variant="primary" size="md" onPress={runOcdtAnalyze} isDisabled={!ocdtInput}>
+                  <Search size={13} />
+                  分析
+                </Button>
+              </div>
+              {ocdtResult ? (
+                <div className="mt-2 grid grid-cols-2 gap-x-4 gap-y-0.5 rounded-xl border border-foreground/10 bg-foreground/[0.03] p-3 text-[12px] text-foreground/70">
+                  <div>文件类型：{ocdtResult.fileType}</div>
+                  <div>变体：{ocdtResult.variant}</div>
+                  <div>projId：[{ocdtResult.projectIds.join(", ")}]</div>
+                  <div>项目号一致：{ocdtResult.projectIdsMatch ? "是" : "否"}</div>
+                  {ocdtResult.matchedDevice && <div>匹配机型：{ocdtResult.matchedDevice}</div>}
+                  <div>OSIG：{ocdtResult.hasOsig ? `有（Version=${ocdtResult.osigVersion ?? "?"}）` : "无"}</div>
+                  {ocdtResult.mtkNeedsOsig && <div className="col-span-2 text-amber-500">旧款 MTK，需要有效 OSIG 签名</div>}
+                </div>
+              ) : (
+                <div className="mt-2 flex min-h-[320px] flex-col items-center justify-center gap-1.5 rounded-xl border border-dashed border-foreground/15 bg-foreground/[0.015] px-4 text-center">
+                  <Info size={20} className="text-foreground/25" />
+                  <p className="text-[12px] font-medium text-foreground/55">尚未分析 OCDT 镜像</p>
+                  <p className="text-[11.5px] leading-relaxed text-foreground/40">
+                    选择镜像后点击「分析」，文件类型、项目号与 OSIG 信息会显示在这里。
+                  </p>
+                </div>
+              )}
+            </div>
+
+            <div className="my-1 h-px bg-foreground/10" />
+
+            <div>
+              <Label>生成 OCDT 镜像（本地写入，不访问设备）</Label>
+              <div className="mt-1.5 grid grid-cols-2 gap-2">
+                <TextField value={genProjId} onChange={setGenProjId}>
+                  <Input placeholder="数字项目号 1–65535" inputMode="numeric" />
+                </TextField>
+                <Select value={genSize} onChange={(k) => setGenSize(String(k) === "8mb" ? "8mb" : "128kb")} fullWidth>
+                  <Select.Trigger>
+                    <Select.Value />
+                  </Select.Trigger>
+                  <Select.Popover>
+                    <ListBox>
+                      <ListBox.Item id="128kb">128KB 高通</ListBox.Item>
+                      <ListBox.Item id="8mb">8MB MTK</ListBox.Item>
+                    </ListBox>
+                  </Select.Popover>
+                </Select>
+                <Select value={genVariant} onChange={(k) => setGenVariant(String(k))} fullWidth>
+                  <Select.Trigger>
+                    <Select.Value />
+                  </Select.Trigger>
+                  <Select.Popover>
+                    <ListBox>
+                      <ListBox.Item id="standard">standard</ListBox.Item>
+                      <ListBox.Item id="fill02">fill02</ListBox.Item>
+                      <ListBox.Item id="geyixue_fill">geyixue_fill</ListBox.Item>
+                      <ListBox.Item id="mixed_projid">mixed_projid</ListBox.Item>
+                    </ListBox>
+                  </Select.Popover>
+                </Select>
+                <TextField value={genStrId} onChange={setGenStrId}>
+                  <Input placeholder="字符串项目号（可选，如 LE2100）" />
+                </TextField>
+                <TextField value={genOsigFile} onChange={setGenOsigFile} isReadOnly>
+                  <Input placeholder="OSIG 备份文件（可选）" />
+                </TextField>
+                <Button variant="secondary" size="sm" className="shrink-0" onPress={() => pickFile(setGenOsigFile, "选择 OSIG 备份", "OSIG 文件 (*.bin;*.img)|*.bin;*.img|所有文件 (*.*)|*.*")}>
+                  <FileBox size={13} />
+                  选 OSIG
+                </Button>
+              </div>
+              <div className="mt-2 flex gap-2">
+                <TextField value={genDir} onChange={setGenDir} isReadOnly className="min-w-0 flex-1">
+                  <Input placeholder="选择输出目录" />
+                </TextField>
+                <Button variant="secondary" size="sm" className="shrink-0" onPress={async () => {
+                  const d = await api.folderPick("选择 OCDT 输出目录");
+                  if (d?.path) setGenDir(d.path);
+                }}>
+                  <FolderOpen size={13} />
+                  浏览
+                </Button>
+                <Button variant="primary" size="md" onPress={runOcdtGenerate} isDisabled={!genProjId || !genDir}>
+                  <Save size={13} />
+                  生成
+                </Button>
+              </div>
+              <div className="rounded-xl border border-foreground/10 bg-foreground/[0.02] p-3 text-[11.5px] leading-relaxed text-foreground/50">
+                <span className="font-medium text-foreground/65">参数提示：</span>
+                数字项目号需与机型匹配（1–65535）；字符串项目号用于部分机型的额外标识；OSIG 备份参与签名校验，缺失时按标准镜像处理。
+              </div>
+            </div>
+
+            <div className="mt-auto rounded-xl border border-foreground/10 bg-foreground/[0.02] px-3 py-2.5 text-[11.5px] leading-relaxed text-foreground/50">
+              <p className="mb-0.5 flex items-center gap-1.5 font-medium text-foreground/65">
+                <Info size={13} className="text-accent" /> 离线处理
+              </p>
+              OCDT 分析与生成只读写本地文件，不会访问 9008 设备；生成后的镜像由 Firehose 流程写入。
+            </div>
+          </Card.Content>
+          )}
+        </Card>
+
         {/* Main column: partition table and extras */}
-        <div className="flex min-w-0 flex-col gap-4">
+        <div className="order-2 flex min-w-0 flex-col gap-3">
         <Card className="flex min-h-0 flex-1 flex-col">
           <Card.Header className="flex items-center justify-between gap-2">
             <h2 className="card__title flex items-center gap-2 text-[15px]">
@@ -1026,13 +1343,7 @@ export default function EdlFlashPage({
                   >
                     <Table.Header>
                       <Table.Column className="w-8 pe-0">
-                        <Checkbox aria-label="全选分区" slot="selection">
-                          <Checkbox.Content>
-                            <Checkbox.Control>
-                              <Checkbox.Indicator />
-                            </Checkbox.Control>
-                          </Checkbox.Content>
-                        </Checkbox>
+                        <SelectionCheckbox label="全选分区" />
                       </Table.Column>
                       <Table.Column isRowHeader>名称</Table.Column>
                       <Table.Column>LUN</Table.Column>
@@ -1044,17 +1355,7 @@ export default function EdlFlashPage({
                       {filtered.map((p) => (
                         <Table.Row key={p.name} id={p.name} className="text-[12.5px]">
                           <Table.Cell className="pe-0">
-                            <Checkbox
-                              aria-label={`选择 ${p.name}`}
-                              slot="selection"
-                              variant="secondary"
-                            >
-                              <Checkbox.Content>
-                                <Checkbox.Control>
-                                  <Checkbox.Indicator />
-                                </Checkbox.Control>
-                              </Checkbox.Content>
-                            </Checkbox>
+                            <SelectionCheckbox label={`选择 ${p.name}`} variant="secondary" />
                           </Table.Cell>
                           <Table.Cell className="font-medium">{p.name}</Table.Cell>
                           <Table.Cell className="text-foreground/60">{p.lun}</Table.Cell>
@@ -1136,7 +1437,14 @@ export default function EdlFlashPage({
               >
                 保护 userdata（LUN5）
               </CheckboxOption>
-              {variant === "generic" && (
+              <CheckboxOption
+                isSelected={formatDataAfter}
+                onChange={setFormatDataAfter}
+                className="text-[12px] text-foreground/65"
+              >
+                完成后格式化数据分区（ERASE）
+              </CheckboxOption>
+              {profile.showsSkipPatch && (
                 <>
                   <CheckboxOption
                     isSelected={skipPatch}
@@ -1170,7 +1478,7 @@ export default function EdlFlashPage({
               <RotateCcw size={13} />
               恢复出厂设置
             </Button>
-            {variant === "generic" && (
+            {profile.showsGptTools && (
               <Button
                 variant="secondary"
                 size="sm"
@@ -1194,7 +1502,7 @@ export default function EdlFlashPage({
               <LockOpen size={13} />
               强开 OEM
             </Button>
-            {variant === "generic" && (
+            {profile.showsSlotTools && (
               <Button
                 variant="outline"
                 size="sm"
@@ -1206,7 +1514,7 @@ export default function EdlFlashPage({
                 槽位管理
               </Button>
             )}
-            {variant === "generic" && (
+            {profile.showsVersionInfo && (
               <Button
                 variant="outline"
                 size="sm"
@@ -1218,13 +1526,17 @@ export default function EdlFlashPage({
                 读版本信息
               </Button>
             )}
-            {variant === "generic" && (
+            {profile.showsBugReport && (
               <Button variant="ghost" size="sm" className="justify-center" onPress={openBugReport}>
                 <Bug size={13} />
                 BUG反馈
               </Button>
             )}
-            {variant !== "generic" && (
+            <Button variant="outline" size="sm" className="justify-center" onPress={runExportLogs}>
+              <FileText size={13} />
+              导出会话日志
+            </Button>
+            {profile.showsInlineLunFormat && (
               <div className="flex items-center gap-2.5">
                 <TextField className="w-16" value={lunInput} onChange={(v) => setLunInput(v)}>
                   <Input placeholder="LUN" aria-label="LUN 编号" />
@@ -1235,7 +1547,7 @@ export default function EdlFlashPage({
                 </Button>
               </div>
             )}
-            {variant === "generic" && versionTitle && (
+            {profile.showsVersionInfo && versionTitle && (
               <div className="col-span-3 rounded-xl border border-foreground/10 bg-foreground/[0.03] p-3">
                 <div className="mb-1 flex items-center gap-2 text-[12.5px] font-medium">
                   <Info size={13} className="text-accent" />
@@ -1252,7 +1564,7 @@ export default function EdlFlashPage({
               </div>
             )}
           </Card.Content>
-          {variant === "generic" && (
+          {profile.showsGenericLunFooter && (
             <Card.Footer className="flex flex-wrap items-center justify-start gap-2 border-t border-foreground/10">
               <span className="text-[12px] text-foreground/50">格式化 LUN</span>
               <TextField className="w-20" value={lunInput} onChange={(v) => setLunInput(v)}>
@@ -1270,13 +1582,12 @@ export default function EdlFlashPage({
           variant="primary"
           size="md"
           fullWidth
-          className="col-span-2"
           onPress={flashRom}
           isDisabled={
             opBusy ||
             !port ||
             !devprg ||
-            (variant !== "generic" && (!digest || !sig)) ||
+            (profile.requiresSignature && (!digest || !sig)) ||
             selectedCount === 0
           }
         >
@@ -1286,8 +1597,8 @@ export default function EdlFlashPage({
         </div>
       </div>
 
-      {/* Bottom full-width log bar (with progress and status, fills remaining height) */}
-      <div className="mt-4 flex min-h-40 flex-1 flex-col rounded-2xl border border-foreground/10 bg-foreground/[0.03]">
+      {/* Bottom full-width log bar (compact when idle, scrolls after the cap) */}
+      <div className="mt-3 flex shrink-0 flex-col rounded-2xl border border-foreground/10 bg-foreground/[0.03]">
         <div className="flex items-center gap-3 border-b border-foreground/10 px-4 py-2">
           <FileText size={15} className="text-accent" />
           <span className="text-[13px] font-medium">日志</span>
@@ -1303,7 +1614,7 @@ export default function EdlFlashPage({
         </div>
         <div
           ref={logRef}
-          className="mono-log min-h-0 flex-1 overflow-y-auto p-3 text-[11.5px] leading-relaxed"
+          className="mono-log min-h-24 max-h-48 overflow-y-auto p-3 text-[11.5px] leading-relaxed"
         >
           {logs.length === 0 ? (
             <PageEmpty title="暂无日志" hint="操作日志将在此显示" />

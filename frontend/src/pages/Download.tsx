@@ -40,7 +40,7 @@ interface LogLine {
   ts: number;
 }
 
-const SPLIT_OPTIONS = [4, 8, 16, 32];
+const SPLIT_OPTIONS = [1, 2, 4, 8, 16, 32];
 
 export default function Download() {
   const [url, setUrl] = useState("");
@@ -48,7 +48,7 @@ export default function Download() {
   const [outputDir, setOutputDir] = useState("");
   const [headersText, setHeadersText] = useState("");
   const [sha256, setSha256] = useState("");
-  const [split, setSplit] = useState(8);
+  const [split, setSplit] = useState(16);
 
   const [running, setRunning] = useState(false);
   const [paused, setPaused] = useState(false);
@@ -182,6 +182,15 @@ export default function Download() {
       .map((s) => s.trim())
       .filter((s) => s.length > 0);
 
+    // ROM-38: the save location may be a directory or a full file path with an
+    // explicit output name; a trailing file extension marks the file-path form.
+    const trimmedPath = outputDir.trim();
+    const looksLikeFilePath = /[\\/][^\\/]+\.[A-Za-z0-9]+$/.test(trimmedPath) ||
+      /^[^\\/]+\.[A-Za-z0-9]+$/.test(trimmedPath);
+    const pathArgs = looksLikeFilePath
+      ? { outputPath: trimmedPath }
+      : { outputDir: trimmedPath };
+
     setRunning(true);
     setPaused(false);
     setPercent(0);
@@ -191,7 +200,7 @@ export default function Download() {
     try {
       const r = await api.downloadStart({
         url: trimmed,
-        outputDir: outputDir.trim(),
+        ...pathArgs,
         split,
         headers,
         sha256: sha256.trim(),
@@ -287,10 +296,10 @@ export default function Download() {
         </div>
       </div>
 
-      <div className="flex min-h-0 flex-1 flex-col gap-4">
-        <div className="grid grid-cols-[minmax(0,1fr)_320px] gap-4">
+      <div className="flex min-h-0 flex-1 flex-col gap-3">
+        <div className="grid grid-cols-[minmax(0,1fr)_320px] gap-3">
           {/* Main column: download tasks + current task progress */}
-          <div className="flex min-w-0 flex-col gap-4">
+          <div className="flex min-w-0 flex-col gap-3">
             <Card>
               <Card.Header>
                 <h2 className="card__title flex items-center gap-2 text-[15px]">
@@ -309,10 +318,10 @@ export default function Download() {
                 </TextField>
 
                 <div>
-                  <Label>保存目录</Label>
+                  <Label>保存位置（目录或完整文件路径，可指定输出文件名）</Label>
                   <div className="mt-1.5 flex gap-2">
-                    <TextField value={outputDir} onChange={setOutputDir} isReadOnly className="min-w-0 flex-1">
-                      <Input placeholder="选择保存目录" />
+                    <TextField value={outputDir} onChange={setOutputDir} className="min-w-0 flex-1">
+                      <Input placeholder="选择目录，或填写完整文件路径" />
                     </TextField>
                     <Button variant="outline" size="sm" onPress={pickDir}>
                       <FolderOpen size={14} />
@@ -320,7 +329,7 @@ export default function Download() {
                     </Button>
                     <Button
                       variant="ghost"
-                      size="sm"
+                      size="md"
                       isIconOnly
                       onPress={openDir}
                       aria-label="打开保存目录"
@@ -415,7 +424,7 @@ export default function Download() {
               </div>
 
               <div>
-                <Label>连接数 split（1-32，默认 8）</Label>
+                <Label>连接数 split（1-32，默认 16）</Label>
                 <RadioGroup
                   value={String(split)}
                   onChange={(v) => setSplit(Number(v))}
@@ -472,7 +481,7 @@ export default function Download() {
           </div>
           <div
             ref={logRef}
-            className="mono-log h-44 overflow-y-auto bg-foreground/[0.03] p-3 text-[11.5px] leading-relaxed"
+            className="mono-log min-h-24 max-h-44 overflow-y-auto bg-foreground/[0.03] p-3 text-[11.5px] leading-relaxed"
           >
             {logs.length === 0 ? (
               <PageEmpty title="暂无日志" hint="操作日志将在此显示" />

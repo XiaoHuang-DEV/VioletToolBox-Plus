@@ -11,7 +11,7 @@ public sealed class ToolRegistryContractTests
     [Fact]
     public void RegistryExposesExpectedToolCount()
     {
-        Assert.Equal(76, ToolRegistry.Tools.Count);
+        Assert.Equal(94, ToolRegistry.Tools.Count);
     }
 
     [Fact]
@@ -93,9 +93,11 @@ public sealed class ToolRegistryContractTests
         {
             ["device_status"] = Array.Empty<string>(),
             ["device_reboot"] = new[] { "mode" },
+            ["device_list"] = Array.Empty<string>(),
+            ["notice_fetch"] = Array.Empty<string>(),
+            ["downgrade_package_metadata"] = new[] { "url" },
             ["tool_paths"] = Array.Empty<string>(),
             ["open_external_url"] = new[] { "url" },
-            ["check_update"] = Array.Empty<string>(),
             ["exec_command"] = new[] { "cmd", "args", "cwd", "confirm" },
             ["rom_list_series"] = new[] { "packageType", "brand" },
             ["rom_list_devices"] = new[] { "packageType", "brand", "series" },
@@ -103,11 +105,17 @@ public sealed class ToolRegistryContractTests
             ["rom_get_download_link"] = new[] { "packageType", "brand", "series", "device", "version" },
             ["rom_lenovo_query"] = new[] { "sn", "mtm" },
             ["rom_launch_downloader"] = new[] { "name" },
+            ["rom_lenovo_presets"] = Array.Empty<string>(),
             ["repair_list_series"] = new[] { "brand" },
             ["repair_list_devices"] = new[] { "brand", "series" },
             ["repair_run"] = new[] { "brand", "series", "device", "outDir", "confirm" },
             ["repair_stop"] = Array.Empty<string>(),
             ["repair_confirm"] = new[] { "requestId", "allow" },
+            ["patch_schemes"] = Array.Empty<string>(),
+            ["patch_plan_offline"] = new[] { "sourceImage", "scheme", "kmi" },
+            ["patch_auto_root_probe"] = Array.Empty<string>(),
+            ["root_detect_manager"] = Array.Empty<string>(),
+            ["avb_analyze"] = new[] { "input" },
             ["download_engine_status"] = Array.Empty<string>(),
             ["download_start"] = new[] { "url", "outputDir", "split", "headers", "sha256", "maxBytes" },
             ["download_pause"] = Array.Empty<string>(),
@@ -140,12 +148,16 @@ public sealed class ToolRegistryContractTests
             ["edl_backup_modem_fingerprint"] = new[] { "port", "storage", "destDir" },
             ["edl_force_oem"] = new[] { "port", "storage", "confirm" },
             ["edl_format_lun"] = new[] { "port", "storage", "lun", "confirm" },
+            ["edl_ocdt_analyze"] = new[] { "input", "file" },
+            ["edl_ocdt_generate"] = new[] { "projId", "size", "variant", "strId", "osigFile", "destDir" },
+            ["edl_export_logs"] = new[] { "destDir" },
             ["twrp_read_table"] = Array.Empty<string>(),
             ["twrp_backup_partition"] = new[] { "partition", "destDir" },
             ["twrp_write_partition"] = new[] { "partition", "file", "confirm" },
             ["twrp_erase_partition"] = new[] { "partition", "confirm" },
             ["vf_load_rom_folder"] = new[] { "dir" },
             ["vf_load_rom_file"] = new[] { "file" },
+            ["vf_parse_script"] = new[] { "file", "slotA" },
             ["ouga_detect"] = Array.Empty<string>(),
             ["ouga_load_image_folder"] = new[] { "dir" },
             ["ouga_load_aftersales_folder"] = new[] { "dir" },
@@ -153,9 +165,10 @@ public sealed class ToolRegistryContractTests
             ["ouga_flash_start"] = new[]
             {
                 "mode", "dir", "clearData", "autoReboot", "fbdMode", "partitionTableValidation",
-                "autoBrickRecovery", "partitions", "confirm"
+                "autoBrickRecovery", "aftersalesMode", "expectedProduct", "partitions", "confirm"
             },
             ["ouga_cancel"] = Array.Empty<string>(),
+            ["ouga_arb_check"] = new[] { "mode", "image" },
             ["downgrade_cancel"] = Array.Empty<string>(),
             ["downgrade_run"] = new[]
             {
@@ -173,6 +186,11 @@ public sealed class ToolRegistryContractTests
             ["contacts_export_vcf"] = new[] { "savePath", "confirm" },
             ["transfer_push"] = new[] { "local", "remote", "confirm" },
             ["transfer_pull"] = new[] { "remote", "destDir" },
+            ["fs_root_probe"] = Array.Empty<string>(),
+            ["fs_list"] = new[] { "path", "root" },
+            ["fs_create"] = new[] { "parent", "name", "kind", "root", "confirm" },
+            ["fs_delete"] = new[] { "parent", "name", "recursive", "root", "confirm" },
+            ["fs_preview"] = new[] { "path" },
             ["app_resolve_names"] = new[] { "packages" },
             ["app_root_install"] = new[] { "apk", "confirm" },
             ["basic_adb_exec"] = new[] { "command", "root", "confirm" },
@@ -195,7 +213,7 @@ public sealed class ToolRegistryContractTests
     private static readonly IReadOnlyDictionary<string, string[]> NestedOptionKeys =
         new Dictionary<string, string[]>
         {
-            ["edl_flash_partitions"] = new[] { "protectLun5", "autoReboot" },
+            ["edl_flash_partitions"] = new[] { "protectLun5", "autoReboot", "formatDataAfter" },
             ["edl_flash_rom"] = new[] { "protectLun5", "skipPatch", "autoReboot" }
         };
 
@@ -309,5 +327,21 @@ public sealed class ToolRegistryContractTests
                         !string.IsNullOrWhiteSpace(description.GetString()),
                 $"Tool '{tool.Name}' confirm property has no readable description.");
         }
+    }
+
+    [Fact]
+    public void AvbAnalyze_IsRegistered_ReadOnly()
+    {
+        var tool = ToolRegistry.Tools.FirstOrDefault(t => t.Name == "avb_analyze");
+        Assert.NotNull(tool);
+        Assert.Equal("avb.analyze", tool!.BridgeMethod);
+        Assert.False(tool.Destructive);
+    }
+
+    [Fact]
+    public void AvbSign_IsNotRegistered_InMcp()
+    {
+        Assert.DoesNotContain(ToolRegistry.Tools, t =>
+            t.Name == "avb_sign" || t.BridgeMethod == "avb.sign");
     }
 }

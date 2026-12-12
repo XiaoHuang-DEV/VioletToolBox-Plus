@@ -19,8 +19,11 @@ namespace WpfApp1.MCP;
 /// Fail-closed rules: non-object arguments, an unparseable schema, or a schema
 /// that opens `additionalProperties` are rejected by throwing; the invocation
 /// pipeline converts the rejection into an error envelope instead of running
-/// the bridge. Declared property types and enum values are validated against
-/// the schema; range constraints (minimum/maximum) are not enforced here.
+/// the bridge. Declared property types, enums, constants, patterns, numeric
+/// bounds, string/array lengths and nested required fields are validated here.
+/// Composite schemas currently enforce the `required` clauses of `anyOf`
+/// branches; `$ref`, `allOf`, `oneOf`, `if/then` and nested property-type
+/// expansion remain a separate contract-hardening step.
 /// </summary>
 internal static class McpArgumentFilter
 {
@@ -38,10 +41,12 @@ internal static class McpArgumentFilter
 
         Dictionary<string, string> canonicalByAlias;
         Dictionary<string, JsonElement> propertySchemas;
+        JsonElement rootSchema;
         try
         {
             using var schemaDoc = JsonDocument.Parse(schemaJson);
             var root = schemaDoc.RootElement;
+            rootSchema = root.Clone();
             if (root.TryGetProperty("additionalProperties", out var open) &&
                 open.ValueKind == JsonValueKind.True)
             {
@@ -50,6 +55,9 @@ internal static class McpArgumentFilter
             if (!root.TryGetProperty("properties", out var properties) ||
                 properties.ValueKind != JsonValueKind.Object)
             {
+                var passthrough = JsonNode.Parse(args.GetRawText()) as JsonObject ?? new JsonObject();
+                ValidateRequired(rootSchema, passthrough);
+                ValidateAnyOf(rootSchema, passthrough);
                 return new FilteredArguments(args, Array.Empty<string>());
             }
 
@@ -95,8 +103,63 @@ internal static class McpArgumentFilter
             }
         }
 
+        ValidateRequired(rootSchema, kept);
+        ValidateAnyOf(rootSchema, kept);
         var result = JsonSerializer.SerializeToElement(kept);
         return new FilteredArguments(result, dropped);
+    }
+
+    private static void ValidateAnyOf(JsonElement schema, JsonObject arguments)
+    {
+        if (!schema.TryGetProperty("anyOf", out var anyOf) ||
+            anyOf.ValueKind != JsonValueKind.Array)
+            return;
+
+        var branches = anyOf.EnumerateArray().ToList();
+        if (branches.Count == 0)
+            throw new InvalidOperationException("工具 Schema 的 anyOf 为空，已拒绝调用");
+
+        foreach (var branch in branches)
+        {
+            if (MatchesRequiredClause(branch, arguments))
+                return;
+        }
+
+        throw new InvalidOperationException("参数不满足 Schema 的 anyOf 组合约束");
+    }
+
+    private static bool MatchesRequiredClause(JsonElement branch, JsonObject arguments)
+    {
+        if (branch.ValueKind != JsonValueKind.Object)
+            return false;
+        if (!branch.TryGetProperty("required", out var required) ||
+            required.ValueKind != JsonValueKind.Array)
+            return true;
+
+        foreach (var requiredName in required.EnumerateArray())
+        {
+            if (requiredName.ValueKind != JsonValueKind.String) continue;
+            var name = requiredName.GetString()!;
+            if (!arguments.Any(p => string.Equals(p.Key, name, StringComparison.OrdinalIgnoreCase)))
+                return false;
+        }
+
+        return true;
+    }
+
+    private static void ValidateRequired(JsonElement schema, JsonObject arguments)
+    {
+        if (!schema.TryGetProperty("required", out var requiredElement) ||
+            requiredElement.ValueKind != JsonValueKind.Array)
+            return;
+
+        foreach (var requiredName in requiredElement.EnumerateArray())
+        {
+            if (requiredName.ValueKind != JsonValueKind.String) continue;
+            var name = requiredName.GetString()!;
+            if (!arguments.Any(p => string.Equals(p.Key, name, StringComparison.OrdinalIgnoreCase)))
+                throw new InvalidOperationException($"缺少必填参数 \"{name}\"");
+        }
     }
 
     private static void ValidateProperty(string name, JsonElement value, JsonElement schema)
@@ -141,6 +204,44 @@ internal static class McpArgumentFilter
             }
         }
 
+        if (value.ValueKind == JsonValueKind.Number)
+        {
+            if (schema.TryGetProperty("minimum", out var minimum) && minimum.ValueKind == JsonValueKind.Number &&
+                value.GetDouble() < minimum.GetDouble())
+                throw new InvalidOperationException($"参数 \"{name}\" 小于允许的最小值");
+            if (schema.TryGetProperty("maximum", out var maximum) && maximum.ValueKind == JsonValueKind.Number &&
+                value.GetDouble() > maximum.GetDouble())
+                throw new InvalidOperationException($"参数 \"{name}\" 大于允许的最大值");
+            if (schema.TryGetProperty("exclusiveMinimum", out var exclusiveMinimum) && exclusiveMinimum.ValueKind == JsonValueKind.Number &&
+                value.GetDouble() <= exclusiveMinimum.GetDouble())
+                throw new InvalidOperationException($"参数 \"{name}\" 必须大于允许的最小值");
+            if (schema.TryGetProperty("exclusiveMaximum", out var exclusiveMaximum) && exclusiveMaximum.ValueKind == JsonValueKind.Number &&
+                value.GetDouble() >= exclusiveMaximum.GetDouble())
+                throw new InvalidOperationException($"参数 \"{name}\" 必须小于允许的最大值");
+        }
+
+        if (value.ValueKind == JsonValueKind.String)
+        {
+            var text = value.GetString() ?? "";
+            if (schema.TryGetProperty("minLength", out var minLength) && minLength.ValueKind == JsonValueKind.Number &&
+                text.Length < minLength.GetInt32())
+                throw new InvalidOperationException($"参数 \"{name}\" 长度小于允许的最小值");
+            if (schema.TryGetProperty("maxLength", out var maxLength) && maxLength.ValueKind == JsonValueKind.Number &&
+                text.Length > maxLength.GetInt32())
+                throw new InvalidOperationException($"参数 \"{name}\" 长度大于允许的最大值");
+        }
+
+        if (value.ValueKind == JsonValueKind.Array)
+        {
+            var length = value.GetArrayLength();
+            if (schema.TryGetProperty("minItems", out var minItems) && minItems.ValueKind == JsonValueKind.Number &&
+                length < minItems.GetInt32())
+                throw new InvalidOperationException($"参数 \"{name}\" 少于允许的最小项数");
+            if (schema.TryGetProperty("maxItems", out var maxItems) && maxItems.ValueKind == JsonValueKind.Number &&
+                length > maxItems.GetInt32())
+                throw new InvalidOperationException($"参数 \"{name}\" 多于允许的最大项数");
+        }
+
         if (schema.TryGetProperty("required", out var requiredElement) &&
             value.ValueKind == JsonValueKind.Object &&
             requiredElement.ValueKind == JsonValueKind.Array)
@@ -148,8 +249,9 @@ internal static class McpArgumentFilter
             foreach (var requiredName in requiredElement.EnumerateArray())
             {
                 if (requiredName.ValueKind != JsonValueKind.String) continue;
-                if (!value.TryGetProperty(requiredName.GetString()!, out _))
-                    throw new InvalidOperationException($"参数 \"{name}\" 缺少必填字段 \"{requiredName.GetString()}\"");
+                var nestedName = requiredName.GetString()!;
+                if (!value.EnumerateObject().Any(p => string.Equals(p.Name, nestedName, StringComparison.OrdinalIgnoreCase)))
+                    throw new InvalidOperationException($"参数 \"{name}\" 缺少必填字段 \"{nestedName}\"");
             }
         }
 

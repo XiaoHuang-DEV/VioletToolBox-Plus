@@ -80,16 +80,16 @@ const openSocial = async (url: string) => {
 
 export default function About() {
   return (
-    <div className="mx-auto max-w-[1000px] px-6 py-6">
+    <div className="mx-auto max-w-[1400px] px-6 py-6">
       {/* Header */}
-      <div className="mb-6 flex items-start justify-between">
+      <div className="mb-4 flex items-start justify-between">
         <div>
           <h1 className="page-title">关于</h1>
           <p className="page-subtitle">紫罗兰工具箱 · 开发者与致谢</p>
         </div>
       </div>
 
-      <div className="flex flex-col gap-4">
+      <div className="flex flex-col gap-3">
         {/* Project author */}
         <Card>
           <Card.Header>
@@ -97,7 +97,7 @@ export default function About() {
               <UserRound size={16} className="text-accent" /> 项目作者
             </h2>
           </Card.Header>
-          <Card.Content className="flex items-center gap-4">
+          <Card.Content className="flex flex-row items-center gap-4">
             <div className="flex h-16 w-16 shrink-0 items-center justify-center rounded-full bg-accent/10 text-accent">
               <UserRound size={30} strokeWidth={1.6} />
             </div>

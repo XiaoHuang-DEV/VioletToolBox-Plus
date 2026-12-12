@@ -7,6 +7,7 @@ import {
   Input,
   Label,
   ListBox,
+  ProgressBar,
   Select,
   Spinner,
   TextField,
@@ -19,8 +20,10 @@ import {
   Copy,
   Download,
   ExternalLink,
+  FileDown,
   FileText,
   Filter,
+  FolderOpen,
   Globe,
   Link2,
   RefreshCw,
@@ -28,23 +31,80 @@ import {
   Trash2,
 } from "lucide-react";
 import { PageEmpty } from "../components/PageEmpty";
-import { api } from "../lib/api";
+import { api, onHostEvent, type RomLinkOption } from "../lib/api";
+import {
+  startDoneWatchdogBudget,
+  DoneBuffer,
+  DONE_TIMEOUT_MESSAGE,
+  type DoneWatchdog,
+} from "../lib/awaitDone";
 
 interface LogLine {
   level: "info" | "success" | "warn" | "error";
   text: string;
 }
 
+interface RomExtractDoneEvent {
+  ok?: boolean;
+  imagePath?: string;
+  error?: string;
+  operationId?: number;
+  operation?: string;
+  epoch?: string;
+}
+
+/**
+ * Remote partition extraction downloads the whole cloud package before slicing
+ * one image out, so it is network-bound rather than CPU-bound like the local
+ * raw-extraction categories (module/payload/repair, 10 min). The budget matches
+ * the 20-min tier used by the other network-bound long tasks (edl/ouga/vf) and
+ * restarts on every progress bump so a slow link cannot be killed early.
+ */
+const ROM_EXTRACT_WATCHDOG_BUDGET_MS = 20 * 60_000;
+
 interface RomDownloadResult {
   links: string[];
   requestHeaders: Record<string, string>;
   resolveRoute: string;
+  linkOptions: RomLinkOption[];
 }
 
 type PackageType = "full" | "afterSales";
 
-// Mapping from package type to brand sets
-// After-sales package (afterSales): OPPO/OnePlus/Realme/Xiaomi/Redmi; full package (full) additionally includes Meizu
+const XIAOMI_BRANDS = ["Xiaomi", "Redmi"];
+
+const EXTRACT_PARTITIONS = ["boot", "init_boot", "dtbo", "recovery", "vendor_boot"];
+
+const ROUTE_LABELS: Record<string, string> = {
+  line1: "线路1（官方）",
+  line2: "线路2（备用）",
+};
+
+const isXiaomiBrand = (value?: string | null) =>
+  !!value && XIAOMI_BRANDS.some((b) => b.toLowerCase() === value.toLowerCase());
+
+const resolveRouteLabel = (route: string) =>
+  ROUTE_LABELS[route.trim().toLowerCase()] ?? route;
+
+function optionForLink(options: RomLinkOption[], link: string): RomLinkOption | undefined {
+  const target = link.trim().toLowerCase();
+  return options.find((o) => o.url.trim().toLowerCase() === target);
+}
+
+function primaryLinkOf(links: string[], options: RomLinkOption[]): string | null {
+  const primary = options.find((o) => o.isPrimary && o.url.trim().length > 0);
+  if (
+    primary &&
+    links.some((l) => l.trim().toLowerCase() === primary.url.trim().toLowerCase())
+  ) {
+    return primary.url;
+  }
+  return links[0] ?? null;
+}
+
+// Mapping from package type to brand sets, aligned with upstream RomDownload.cs
+// afterSales series map: OPPO/Realme/OnePlus/Xiaomi/Redmi/魅族 (魅族 via compact index);
+// full package: OPPO/OnePlus/Realme/Xiaomi/Redmi, with 魅族 resolved through its compact entry.
 const PACKAGE_TYPES: { value: PackageType; label: string }[] = [
   { value: "full", label: "全量包" },
   { value: "afterSales", label: "售后包" },
@@ -52,7 +112,7 @@ const PACKAGE_TYPES: { value: PackageType; label: string }[] = [
 
 const BRAND_OPTIONS: Record<PackageType, string[]> = {
   full: ["OPPO", "OnePlus", "Realme", "Xiaomi", "Redmi", "魅族"],
-  afterSales: ["OPPO", "OnePlus", "Realme", "Xiaomi", "Redmi"],
+  afterSales: ["OPPO", "OnePlus", "Realme", "Xiaomi", "Redmi", "魅族"],
 };
 
 // Legacy ROM backend default address (overridable via env: VIOLET_ROM_API_BASE)
@@ -82,9 +142,21 @@ export default function Rom() {
   const [lenovoMtm, setLenovoMtm] = useState("");
   const [lenovoLoading, setLenovoLoading] = useState(false);
   const [lenovoResult, setLenovoResult] = useState<{
-    items: { name: string; url: string; note: string }[];
+    items: { name: string; url: string; note: string; password?: string; matchedMtm?: string }[];
     machine?: string;
+    resolvedMtm?: string;
   } | null>(null);
+  const [presets, setPresets] = useState<{ label: string; mtm: string }[]>([]);
+  const [presetLabel, setPresetLabel] = useState<string | null>(null);
+
+  const [extractPartition, setExtractPartition] = useState("boot");
+  const [extractDir, setExtractDir] = useState("");
+  const [extracting, setExtracting] = useState(false);
+  const [extractProgress, setExtractProgress] = useState(0);
+  const [extractResult, setExtractResult] = useState<string | null>(null);
+  const extractOpRef = useRef<number | null>(null);
+  const extractDoneBufferRef = useRef<DoneBuffer<RomExtractDoneEvent>>(new DoneBuffer());
+  const watchdogRef = useRef<DoneWatchdog | null>(null);
 
   const seriesSeqRef = useRef(0);
   const devicesSeqRef = useRef(0);
@@ -96,11 +168,80 @@ export default function Rom() {
     setLogs((l) => [...l.slice(-499), { level, text }]);
   }, []);
 
+  // Settle the extract gate for a matched done event: stop the watchdog, clear
+  // the tracked operation, and release the button regardless of ok/failure.
+  const applyExtractDone = useCallback(
+    (d: RomExtractDoneEvent) => {
+      watchdogRef.current?.clear();
+      watchdogRef.current = null;
+      extractOpRef.current = null;
+      setExtracting(false);
+      if (d.ok) {
+        setExtractResult(d.imagePath ?? null);
+        setExtractProgress(100);
+        pushLog("success", `分区提取完成：${d.imagePath ?? ""}`);
+        toast.success("分区提取完成");
+      } else {
+        setExtractResult(null);
+        pushLog("error", `分区提取失败：${d.error || "未知错误"}`);
+        toast.danger("分区提取失败");
+      }
+    },
+    [pushLog]
+  );
+
+  // Missing done backstop: release the gate, warn that status is unknown, and
+  // ask the backend to cancel so a stalled task does not keep running.
+  const onExtractWatchdogTimeout = useCallback(() => {
+    watchdogRef.current = null;
+    extractOpRef.current = null;
+    setExtracting(false);
+    pushLog("warn", DONE_TIMEOUT_MESSAGE);
+    void api.romExtractCancel().catch(() => undefined);
+  }, [pushLog]);
+
   // Invalidate any in-flight submit request when the page unmounts.
   useEffect(() => () => {
     resolveSeqRef.current++;
     lenovoSeqRef.current++;
+    watchdogRef.current?.clear();
+    watchdogRef.current = null;
   }, []);
+
+  // ROM-17: load the Lenovo preset model -> MTM table once on mount.
+  useEffect(() => {
+    let cancelled = false;
+    api.romLenovoPresets().then((r) => {
+      if (!cancelled && r?.ok) setPresets(r.presets ?? []);
+    }).catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // ROM-12: remote partition extraction progress / done events.
+  useEffect(() => {
+    return onHostEvent((ev) => {
+      if (ev.method === "romExtract.progress") {
+        const p = ev.args as { percent?: number; operationId?: number };
+        if (typeof p?.percent === "number") {
+          setExtractProgress(Math.min(100, Math.max(0, p.percent)));
+          watchdogRef.current?.bump();
+        }
+      }
+      if (ev.method === "romExtract.done") {
+        const d = ev.args as RomExtractDoneEvent;
+        if (typeof d?.operationId !== "number") return;
+        if (extractOpRef.current === d.operationId) {
+          applyExtractDone(d);
+        } else {
+          // Late event arriving before the waiter subscribes: buffer it so the
+          // next submission can match instead of losing the completion.
+          extractDoneBufferRef.current.store(d);
+        }
+      }
+    });
+  }, [applyExtractDone, pushLog]);
 
   useEffect(() => {
     logRef.current?.scrollTo({ top: logRef.current.scrollHeight });
@@ -259,7 +400,12 @@ export default function Rom() {
         version,
       });
       if (seq !== resolveSeqRef.current) return;
-      setResult(r || { links: [], requestHeaders: {}, resolveRoute: "" });
+      setResult({
+        links: r?.links ?? [],
+        requestHeaders: r?.requestHeaders ?? {},
+        resolveRoute: r?.resolveRoute ?? "",
+        linkOptions: r?.linkOptions ?? [],
+      });
       const count = r?.links?.length ?? 0;
       if (count > 0) {
         pushLog("success", `解析到 ${count} 条下载链接`);
@@ -282,6 +428,27 @@ export default function Rom() {
       await navigator.clipboard.writeText(link);
       pushLog("success", "链接已复制到剪贴板");
       toast.success("链接已复制到剪贴板");
+    } catch {
+      pushLog("warn", "剪贴板不可用，请手动选择复制");
+    }
+  };
+
+  const copyPrimaryLink = async () => {
+    if (!result || result.links.length === 0) return;
+    const primary = primaryLinkOf(result.links, result.linkOptions);
+    if (!primary) return;
+    const recommended = result.linkOptions.some(
+      (o) => o.isPrimary && o.url.trim().toLowerCase() === primary.trim().toLowerCase()
+    );
+    try {
+      await navigator.clipboard.writeText(primary);
+      pushLog(
+        "success",
+        recommended
+          ? "已复制线路一链接到剪贴板，请复制链接到下载器下载"
+          : "已复制线路二链接到剪贴板，请复制链接到下载器下载"
+      );
+      toast.success("主链已复制到剪贴板");
     } catch {
       pushLog("warn", "剪贴板不可用，请手动选择复制");
     }
@@ -310,11 +477,12 @@ export default function Rom() {
     }
   };
 
-  // Lenovo SN/MTM lookup
-  const queryLenovo = async () => {
+  // Lenovo SN/MTM lookup; <paramref name="mtmOverride"/> lets a preset selection
+  // query immediately without waiting for the controlled state to settle.
+  const queryLenovo = async (mtmOverride?: string) => {
     if (lenovoLoading) return;
     const sn = lenovoSn.trim();
-    const mtm = lenovoMtm.trim();
+    const mtm = (mtmOverride ?? lenovoMtm).trim();
     if (!sn && !mtm) {
       pushLog("warn", "请输入 SN 序列号或 MTM 机型编号");
       return;
@@ -329,7 +497,11 @@ export default function Rom() {
       });
       if (seq !== lenovoSeqRef.current) return;
       if (r?.ok) {
-        setLenovoResult({ items: r.items || [], machine: r.machine });
+        setLenovoResult({
+          items: r.items || [],
+          machine: r.machine,
+          resolvedMtm: r.resolvedMtm,
+        });
         pushLog("success", `Lenovo 查询返回 ${(r.items || []).length} 条刷机包信息`);
         toast.success(`查询到 ${(r.items || []).length} 条刷机包信息`);
       } else {
@@ -344,6 +516,106 @@ export default function Rom() {
       toast.danger("Lenovo 查询失败");
     } finally {
       if (seq === lenovoSeqRef.current) setLenovoLoading(false);
+    }
+  };
+
+  // ROM-17: preset model selection writes the mapped MTM and queries at once.
+  const onPresetChange = (label: string) => {
+    const preset = presets.find((p) => p.label === label);
+    setPresetLabel(label || null);
+    if (!preset) return;
+    setLenovoMtm(preset.mtm);
+    setLenovoSn("");
+    void queryLenovo(preset.mtm);
+  };
+
+  const copyPassword = async (password: string) => {
+    try {
+      await navigator.clipboard.writeText(password);
+      pushLog("success", "解压密码已复制到剪贴板");
+      toast.success("解压密码已复制");
+    } catch {
+      pushLog("warn", "剪贴板不可用，请手动选择复制");
+    }
+  };
+
+  // ROM-12: fetch the remote package link and extract one partition image.
+  const startExtract = async () => {
+    if (extracting) return;
+    if (!ready) {
+      pushLog("warn", "请先完整选择 品牌 / 系列 / 机型 / 版本");
+      return;
+    }
+    if (!extractDir.trim()) {
+      pushLog("warn", "请选择本地保存目录");
+      return;
+    }
+    setExtracting(true);
+    setExtractProgress(0);
+    setExtractResult(null);
+    pushLog("info", `开始提取分区 ${extractPartition}，保存到 ${extractDir.trim()}`);
+    try {
+      const r = await api.romExtractPartition({
+        packageType,
+        brand: brand!,
+        series: series!,
+        device: device!,
+        version: version!,
+        partition: extractPartition,
+        saveDir: extractDir.trim(),
+      });
+      if (r?.ok && typeof r.operationId === "number") {
+        const buffered = extractDoneBufferRef.current.take({ operationId: r.operationId });
+        // Drop leftovers from the superseded task before arming the watchdog.
+        extractDoneBufferRef.current.clear();
+        if (buffered) {
+          applyExtractDone(buffered);
+        } else {
+          extractOpRef.current = r.operationId;
+          watchdogRef.current?.clear();
+          watchdogRef.current = startDoneWatchdogBudget(
+            ROM_EXTRACT_WATCHDOG_BUDGET_MS,
+            onExtractWatchdogTimeout
+          );
+        }
+      } else {
+        watchdogRef.current?.clear();
+        watchdogRef.current = null;
+        setExtracting(false);
+        pushLog("error", `提取启动失败：${r?.error || "未知错误"}`);
+        toast.danger("提取启动失败");
+      }
+    } catch (e) {
+      watchdogRef.current?.clear();
+      watchdogRef.current = null;
+      setExtracting(false);
+      pushLog("error", `提取启动失败：${(e as Error).message}`);
+      toast.danger("提取启动失败");
+    }
+  };
+
+  const cancelExtract = async () => {
+    try {
+      const r = await api.romExtractCancel();
+      // Accepted cancellation releases the local gate immediately; the backend
+      // still sends romExtract.done when it settles, which the buffer absorbs.
+      if (r?.ok) {
+        watchdogRef.current?.clear();
+        watchdogRef.current = null;
+        extractOpRef.current = null;
+        setExtracting(false);
+      }
+      pushLog("warn", "已请求取消分区提取");
+    } catch {
+      pushLog("warn", "取消请求失败");
+    }
+  };
+
+  const pickExtractDir = async () => {
+    const r = await api.folderPick("选择分区镜像保存目录");
+    if (r?.path) {
+      setExtractDir(r.path);
+      pushLog("info", `保存目录：${r.path}`);
     }
   };
 
@@ -382,11 +654,11 @@ export default function Rom() {
   return (
     <div className="mx-auto max-w-[1400px] px-6 py-6">
       {/* Header */}
-      <div className="mb-6 flex items-start justify-between">
+      <div className="mb-4 flex items-start justify-between">
         <div>
           <h1 className="page-title">ROM 专区</h1>
           <p className="page-subtitle">
-            官方 ROM 检索与下载链接解析（数据源：{ROM_API_BASE}）
+            官方 ROM 检索与下载链接解析
           </p>
         </div>
         <div className="flex items-center gap-3">
@@ -412,10 +684,10 @@ export default function Rom() {
         </div>
       </div>
 
-      <div className="flex flex-col gap-4">
-        <div className="grid grid-cols-[minmax(0,1fr)_320px] gap-4">
+      <div className="flex flex-col gap-3">
+        <div className="grid grid-cols-[minmax(0,1fr)_320px] gap-3">
           {/* Primary column: core actions */}
-          <div className="flex min-w-0 flex-col gap-4">
+          <div className="flex min-w-0 flex-col gap-3">
             {/* Filter conditions */}
             <Card>
               <Card.Header>
@@ -502,20 +774,28 @@ export default function Rom() {
             </Card>
 
             {/* Download link results */}
-            <Card>
+            <Card className="flex flex-1 flex-col">
               <Card.Header className="flex items-center justify-between gap-2">
                 <h2 className="card__title flex items-center gap-2 text-[15px]">
                   <Link2 size={16} className="text-accent" /> 下载链接
                 </h2>
-                {result?.resolveRoute && (
-                  <span className="text-[12px] text-foreground/50">
-                    解析路线：{result.resolveRoute}
-                  </span>
-                )}
+                <div className="flex items-center gap-3">
+                  {isXiaomiBrand(brand) && result && result.links.length > 0 && (
+                    <Button variant="outline" size="sm" onPress={copyPrimaryLink}>
+                      <Copy size={13} />
+                      复制主链
+                    </Button>
+                  )}
+                  {result?.resolveRoute && (
+                    <span className="text-[12px] text-foreground/50">
+                      解析路线：{resolveRouteLabel(result.resolveRoute)}
+                    </span>
+                  )}
+                </div>
               </Card.Header>
-              <Card.Content>
+              <Card.Content className="flex flex-1 flex-col">
                 {(!result || result.links.length === 0) && (
-                  <div className="flex flex-col items-center justify-center gap-2 py-10 text-center">
+                  <div className="flex flex-1 flex-col items-center justify-center gap-2 py-10 text-center">
                     <Link2 size={22} className="text-foreground/25" />
                     <p className="text-[12.5px] text-foreground/45">
                       {ready
@@ -536,33 +816,48 @@ export default function Rom() {
 
                 {result && result.links.length > 0 && (
                   <div className="flex flex-col gap-2">
-                    {result.links.map((link, i) => (
-                      <div
-                        key={i}
-                        className="flex items-center gap-2 rounded-xl border border-foreground/10 bg-surface px-3 py-2 transition-colors hover:bg-accent/5"
-                      >
-                        <span className="min-w-0 flex-1 truncate font-mono text-[12px] text-foreground/75">
-                          {link}
-                        </span>
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          onPress={() => openExternal(link)}
+                    {result.links.map((link, i) => {
+                      const option = optionForLink(result.linkOptions, link);
+                      const label =
+                        option?.label.trim() || (isXiaomiBrand(brand) ? "线路二" : "");
+                      return (
+                        <div
+                          key={i}
+                          className="flex items-center gap-2 rounded-xl border border-foreground/10 bg-surface px-3 py-2 transition-colors hover:bg-accent/5"
                         >
-                          <ExternalLink size={13} />
-                          打开
-                        </Button>
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          isIconOnly
-                          onPress={() => copyLink(link)}
-                          aria-label="复制链接"
-                        >
-                          <Copy size={13} />
-                        </Button>
-                      </div>
-                    ))}
+                          {label && (
+                            <span className="shrink-0 rounded-md bg-accent/10 px-1.5 py-0.5 text-[11px] font-medium text-accent">
+                              {label}
+                            </span>
+                          )}
+                          {option?.isPrimary && (
+                            <span className="shrink-0 rounded-md bg-success/10 px-1.5 py-0.5 text-[11px] font-medium text-success">
+                              主链
+                            </span>
+                          )}
+                          <span className="min-w-0 flex-1 truncate font-mono text-[12px] text-foreground/75">
+                            {link}
+                          </span>
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            onPress={() => openExternal(link)}
+                          >
+                            <ExternalLink size={13} />
+                            打开
+                          </Button>
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            isIconOnly
+                            onPress={() => copyLink(link)}
+                            aria-label="复制链接"
+                          >
+                            <Copy size={13} />
+                          </Button>
+                        </div>
+                      );
+                    })}
 
                     {result.requestHeaders &&
                       Object.keys(result.requestHeaders).length > 0 && (
@@ -590,10 +885,11 @@ export default function Rom() {
                 )}
               </Card.Content>
             </Card>
+
           </div>
 
           {/* Narrow column: auxiliary area */}
-          <div className="flex flex-col gap-4">
+          <div className="flex flex-col gap-3">
             <Card>
               <Card.Header>
                 <h2 className="card__title flex items-center gap-2 text-[15px]">
@@ -627,6 +923,15 @@ export default function Rom() {
                 </h2>
               </Card.Header>
               <Card.Content className="flex flex-col gap-3">
+                {presets.length > 0 && (
+                  <RomSelect
+                    label="预设机型（选中即查询）"
+                    value={presetLabel}
+                    onChange={onPresetChange}
+                    options={presets.map((p) => [p.label, p.label] as [string, string])}
+                    placeholder="Y700 二代 / 三代 / 四代 / 五代"
+                  />
+                )}
                 <TextField value={lenovoSn} onChange={setLenovoSn}>
                   <Label>SN 序列号</Label>
                   <Input placeholder="输入主机 SN" />
@@ -640,7 +945,7 @@ export default function Rom() {
                   size="sm"
                   isPending={lenovoLoading}
                   isDisabled={lenovoLoading}
-                  onPress={queryLenovo}
+                  onPress={() => queryLenovo()}
                 >
                   <Search size={14} />
                   查询
@@ -669,6 +974,21 @@ export default function Rom() {
                               {it.note}
                             </span>
                           )}
+                          {it.password && (
+                            <span className="flex w-full items-center gap-1.5 text-[11.5px]">
+                              <span className="text-foreground/55">解压密码：</span>
+                              <span className="font-mono text-accent">{it.password}</span>
+                              <Button
+                                variant="ghost"
+                                size="sm"
+                                isIconOnly
+                                onPress={() => copyPassword(it.password!)}
+                                aria-label="复制解压密码"
+                              >
+                                <Copy size={12} />
+                              </Button>
+                            </span>
+                          )}
                           <Button
                             variant="ghost"
                             size="sm"
@@ -684,6 +1004,66 @@ export default function Rom() {
                 )}
               </Card.Content>
             </Card>
+
+            {/* ROM-12: remote full-package partition extraction */}
+            <Card>
+              <Card.Header>
+                <h2 className="card__title flex items-center gap-2 text-[15px]">
+                  <FileDown size={16} className="text-accent" /> 分区直出
+                </h2>
+              </Card.Header>
+              <Card.Content className="flex flex-col gap-3">
+                <div className="flex flex-col gap-3">
+                  <RomSelect
+                    label="提取分区"
+                    value={extractPartition}
+                    onChange={setExtractPartition}
+                    options={EXTRACT_PARTITIONS.map((p) => [p, p] as [string, string])}
+                  />
+                  <TextField value={extractDir} onChange={setExtractDir}>
+                    <Label>保存目录</Label>
+                    <Input placeholder="选择本地保存目录" />
+                  </TextField>
+                </div>
+                <div className="flex items-center gap-2">
+                  <Button variant="outline" size="sm" onPress={pickExtractDir}>
+                    <FolderOpen size={13} />
+                    浏览
+                  </Button>
+                  <Button
+                    variant="primary"
+                    size="sm"
+                    isPending={extracting}
+                    isDisabled={!ready || extracting}
+                    onPress={startExtract}
+                  >
+                    <FileDown size={13} />
+                    提取分区
+                  </Button>
+                  {extracting && (
+                    <Button variant="ghost" size="sm" onPress={cancelExtract}>
+                      取消
+                    </Button>
+                  )}
+                </div>
+                {extracting && (
+                  <ProgressBar
+                    value={extractProgress}
+                    color={extractProgress >= 100 ? "success" : "accent"}
+                    size="md"
+                  />
+                )}
+                {extractResult && (
+                  <p className="truncate font-mono text-[12px] text-success" title={extractResult}>
+                    已保存：{extractResult}
+                  </p>
+                )}
+                <p className="text-[11.5px] leading-relaxed text-foreground/45">
+                  从云端全量包远程读取并提取 boot / init_boot / dtbo / recovery /
+                  vendor_boot 镜像，无需整包下载；保存目录受路径策略约束。
+                </p>
+              </Card.Content>
+            </Card>
           </div>
         </div>
 
@@ -696,6 +1076,12 @@ export default function Rom() {
           自动经 C16 本地动态服务解析直链（失败回退原链），魅族固件自动跟随
           flyme 重定向解析；Lenovo 查询使用官方配置查询接口（SN /
           MTM），结果链接由系统浏览器打开。
+        </div>
+
+        {/* ROM-16: network troubleshooting hint only; no privilege-escalation DNS script, no backend method */}
+        <div className="rounded-2xl border border-amber-500/20 bg-amber-500/5 p-3 text-[12px] leading-relaxed text-amber-700 dark:text-amber-400">
+          <span className="font-semibold">网络异常：</span>
+          请手动修改 DNS 并刷新缓存后重试，本页不提供提权改 DNS 的脚本或接口。
         </div>
 
         {/* Log strip (full-width bottom) */}
@@ -717,7 +1103,7 @@ export default function Rom() {
           <Card.Content className="p-0">
             <div
               ref={logRef}
-              className="mono-log h-44 overflow-y-auto bg-foreground/[0.03] p-3 text-[11.5px] leading-relaxed"
+              className="mono-log min-h-24 max-h-44 overflow-y-auto bg-foreground/[0.03] p-3 text-[11.5px] leading-relaxed"
             >
               {logs.length === 0 ? (
                 <PageEmpty title="暂无日志" hint="操作日志将在此显示" />

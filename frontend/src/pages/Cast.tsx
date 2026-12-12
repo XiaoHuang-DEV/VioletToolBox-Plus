@@ -25,6 +25,9 @@ import {
   Monitor,
   AlertTriangle,
   Terminal,
+  ArrowLeft,
+  Home,
+  LayoutGrid,
 } from "lucide-react";
 import { PageEmpty } from "../components/PageEmpty";
 import { RadioOption, SwitchOption } from "../components/Choice";
@@ -51,6 +54,22 @@ const ORIENTATIONS = [
   { value: "180", label: "旋转 180°" },
 ];
 
+// Custom window-title fields: the backend MirrorTitleBuilder joins selected parts
+// in this fixed order. Battery level has no device source, so its value stays empty
+// and the part is skipped rather than faked.
+const TITLE_FIELDS: { key: string; label: string; value: (d: DeviceInfo) => string }[] = [
+  { key: "deviceCode", label: "设备代号", value: (d) => d.deviceCode },
+  { key: "androidVersion", label: "安卓版本", value: (d) => d.androidVersion },
+  { key: "slot", label: "槽位", value: (d) => d.abPartition },
+  { key: "serial", label: "序列号", value: (d) => d.serial },
+  { key: "deviceName", label: "型号", value: (d) => d.deviceName },
+  { key: "buildInfo", label: "版本信息", value: (d) => d.versionInfo },
+  { key: "unlock", label: "解锁状态", value: (d) => d.unlockStatus },
+  { key: "batteryTemp", label: "电池温度", value: (d) => (d.batteryTemp > 0 ? `${d.batteryTemp}℃` : "") },
+  { key: "batteryLevel", label: "电量", value: () => "" },
+  { key: "storage", label: "存储占用", value: (d) => (d.storageUsedPercent > 0 ? `${d.storageUsedPercent}%` : "") },
+];
+
 export default function Cast() {
   const [dev, setDev] = useState<DeviceInfo | null>(null);
   const [bitrate, setBitrate] = useState(8); // Legacy default 8 Mbps.
@@ -63,6 +82,8 @@ export default function Cast() {
   const [fullscreen, setFullscreen] = useState(false);
   const [topmost, setTopmost] = useState(false);
   const [orientation, setOrientation] = useState("0");
+  const [autoReconnect, setAutoReconnect] = useState(false);
+  const [titleFields, setTitleFields] = useState<Set<string>>(new Set());
   const [starting, setStarting] = useState(false);
   const [running, setRunning] = useState(false);
   const [toolsOk, setToolsOk] = useState<boolean | null>(null);
@@ -163,6 +184,8 @@ export default function Cast() {
         fullscreen,
         topmost,
         captureOrientation: parseInt(orientation, 10),
+        autoReconnect,
+        titleFields: buildTitleFields(),
       });
       if (r?.ok) {
         setRunning(true);
@@ -176,9 +199,55 @@ export default function Cast() {
     setStarting(false);
   };
 
+  // Virtual navigation keys: dedicated mirror.keyEvent with a backend keycode whitelist.
+  const sendKey = async (keycode: number, label: string) => {
+    if (!dev?.connected) {
+      pushLog("warn", "请先连接设备");
+      return;
+    }
+    try {
+      const r = await api.mirrorKeyEvent(keycode);
+      if (r?.ok) pushLog("success", `已发送${r.label || label}`);
+      else pushLog("error", "按键发送失败");
+    } catch (e) {
+      pushLog("error", `按键发送失败: ${(e as Error).message}`);
+    }
+  };
+
+  // Selected device-info parts for the custom window title; empty values are dropped backend-side.
+  const buildTitleFields = () => {
+    if (!dev || titleFields.size === 0) return undefined;
+    return TITLE_FIELDS.filter((f) => titleFields.has(f.key)).map((f) => ({
+      key: f.key,
+      value: f.value(dev),
+    }));
+  };
+
+  const toggleAutoReconnect = async (v: boolean) => {
+    setAutoReconnect(v);
+    try {
+      await api.mirrorAutoReconnect(v);
+      pushLog("info", v ? "自动重连已开启：scrcpy 退出后将按原参数重启" : "自动重连已关闭");
+    } catch (e) {
+      pushLog("error", `自动重连设置失败: ${(e as Error).message}`);
+    }
+  };
+
   // Stop mirrors the legacy StopMirrorButton_Click: taskkill kills scrcpy*.
   const stopMirror = async () => {
     pushLog("info", "正在停止 scrcpy 投屏...");
+    try {
+      await api.mirrorAutoReconnect(false);
+    } catch {
+      /* watchdog already disabled backend-side */
+    }
+    try {
+      // Dedicated stop entry kills the tracked session; the taskkill sweep below stays
+      // as a fallback for processes started before this page loaded.
+      await api.mirrorStop();
+    } catch {
+      /* session may already be gone */
+    }
     for (const im of ["scrcpy.exe", "scrcpy-server.exe"]) {
       try {
         await api.exec("taskkill", ["/f", "/im", im]);
@@ -195,7 +264,7 @@ export default function Cast() {
   return (
     <div className="mx-auto max-w-[1400px] px-6 py-6">
       {/* Header */}
-      <div className="mb-6 flex items-start justify-between">
+      <div className="mb-4 flex items-start justify-between">
         <div>
           <h1 className="page-title">投屏</h1>
           <p className="page-subtitle">
@@ -236,7 +305,7 @@ export default function Cast() {
       )}
 
       {/* Core area: main controls + right parameter side column */}
-      <div className="grid grid-cols-[minmax(0,1fr)_320px] gap-4">
+      <div className="grid grid-cols-[minmax(0,1fr)_320px] gap-3">
         {/* Main column: mirror controls */}
         <Card className="flex flex-col">
           <Card.Header>
@@ -285,6 +354,24 @@ export default function Cast() {
               <Play size={15} />
               启动投屏
             </Button>
+
+            <div>
+              <div className="mb-1.5 text-[12.5px] text-foreground/60">虚拟按键</div>
+              <div className="flex items-center gap-2">
+                <Button variant="secondary" size="sm" onPress={() => void sendKey(4, "返回键")} isDisabled={!dev?.connected}>
+                  <ArrowLeft size={14} />
+                  返回
+                </Button>
+                <Button variant="secondary" size="sm" onPress={() => void sendKey(3, "主页键")} isDisabled={!dev?.connected}>
+                  <Home size={14} />
+                  主页
+                </Button>
+                <Button variant="secondary" size="sm" onPress={() => void sendKey(187, "多任务键")} isDisabled={!dev?.connected}>
+                  <LayoutGrid size={14} />
+                  多任务
+                </Button>
+              </div>
+            </div>
 
             <div className="mt-auto rounded-xl bg-foreground/[0.03] p-3 text-[11.5px] leading-relaxed text-foreground/50">
               <p className="mb-1 font-medium text-foreground/65">投屏准备</p>
@@ -394,13 +481,42 @@ export default function Cast() {
                   onChange={o.set}
                 />
               ))}
+              <SwitchOption
+                label="自动重连（退出后按原参数重启）"
+                labelClassName="text-[12.5px] text-foreground/70"
+                isSelected={autoReconnect}
+                onChange={(v) => void toggleAutoReconnect(v)}
+              />
+            </div>
+
+            <div>
+              <div className="mb-1.5 text-[12.5px] text-foreground/60">窗口标题字段（勾选组合 --window-title）</div>
+              <div className="grid grid-cols-2 gap-1.5">
+                {TITLE_FIELDS.map((f) => (
+                  <label key={f.key} className="flex items-center gap-1.5 text-[12.5px] text-foreground/70">
+                    <input
+                      type="checkbox"
+                      checked={titleFields.has(f.key)}
+                      onChange={() =>
+                        setTitleFields((prev) => {
+                          const next = new Set(prev);
+                          if (next.has(f.key)) next.delete(f.key);
+                          else next.add(f.key);
+                          return next;
+                        })
+                      }
+                    />
+                    {f.label}
+                  </label>
+                ))}
+              </div>
             </div>
           </Card.Content>
         </Card>
       </div>
 
       {/* Log: full-width bottom bar */}
-      <div className="mt-4 shrink-0">
+      <div className="mt-3 shrink-0">
         <div className="mb-1.5 flex items-center justify-between">
           <span className="text-[12.5px] font-medium text-foreground/60">日志</span>
           <Tooltip delay={0}><Button
@@ -415,7 +531,7 @@ export default function Cast() {
         </div>
         <div
           ref={logRef}
-          className="mono-log h-48 overflow-y-auto rounded-2xl border border-foreground/10 bg-foreground/[0.03] p-3 text-[11.5px] leading-relaxed"
+          className="mono-log min-h-24 max-h-48 overflow-y-auto rounded-2xl border border-foreground/10 bg-foreground/[0.03] p-3 text-[11.5px] leading-relaxed"
         >
           {logs.length === 0 ? (
             <PageEmpty title="暂无日志" hint="操作日志将在此显示" />

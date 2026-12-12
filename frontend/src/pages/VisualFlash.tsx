@@ -14,6 +14,8 @@ import {
   Database,
   Download,
   Eraser,
+  FilePlay,
+  FileText,
   FolderOpen,
   HardDrive,
   RefreshCw,
@@ -24,9 +26,10 @@ import {
 } from "lucide-react";
 import { PageEmpty } from "../components/PageEmpty";
 import { SwitchOption } from "../components/Choice";
+import { SelectionCheckbox } from "../components/SelectionCheckbox";
 import ConfirmDialog, { type ConfirmSpec } from "../components/ConfirmDialog";
 import { api, onHostEvent } from "../lib/api";
-import type { VfDoneEvent, VfMode, VfPartition } from "../lib/api";
+import type { VfDoneEvent, VfMode, VfPartition, VfScriptStep } from "../lib/api";
 import {
   DoneBuffer,
   DONE_TIMEOUT_MESSAGE,
@@ -70,6 +73,18 @@ export default function VisualFlash() {
   const [extension, setExtension] = useState<"img" | "bin">("img");
   const [exportXml, setExportXml] = useState(true);
   const [autoReboot, setAutoReboot] = useState(false);
+  const [includeFingerprint, setIncludeFingerprint] = useState(true);
+  // Xiaomi flash-all script replay (EDL-52/53/55)
+  const [scriptPath, setScriptPath] = useState("");
+  const [scriptSteps, setScriptSteps] = useState<VfScriptStep[]>([]);
+  const [slotA, setSlotA] = useState(false);
+  const [scriptSelected, setScriptSelected] = useState<Set<number>>(new Set());
+  const [scriptLoading, setScriptLoading] = useState(false);
+  const [optWipeData, setOptWipeData] = useState(false);
+  const [optLockBl, setOptLockBl] = useState(false);
+  const [optSwitchSlotA, setOptSwitchSlotA] = useState(false);
+  const [optAutoReboot, setOptAutoReboot] = useState(false);
+  const [optSkipCrc, setOptSkipCrc] = useState(false);
   const [confirmState, setConfirmState] = useState<ConfirmSpec | null>(null);
 
   const logRef = useRef<HTMLDivElement>(null);
@@ -114,6 +129,10 @@ export default function VisualFlash() {
       pushLog("success", "选定分区写入完成");
     } else if (event.subOperation === "erase") {
       pushLog("success", "选定分区擦除完成");
+    } else if (event.subOperation === "script-replay") {
+      pushLog("success", "小米线刷脚本回放完成");
+    } else if (event.subOperation === "backup-batch") {
+      pushLog("success", `批量备份完成${event.files?.length ? `，共 ${event.files.length} 个分区` : ""}`);
     } else {
       pushLog("success", "操作完成");
     }
@@ -348,6 +367,128 @@ export default function VisualFlash() {
     );
   }, [deviceMode, exportXml, pushLog, runVfTask, serial]);
 
+  // ── Xiaomi flash-all script parse / controlled replay (EDL-52/53/55) ──
+
+  const parseScript = useCallback(async (path?: string, reapplySlotA?: boolean) => {
+    if (busy) return;
+    let target = path || scriptPath;
+    if (!target) {
+      const picked = await api.filePick(
+        "选择 flash_all*.bat 线刷脚本",
+        "线刷脚本 (*.bat;*.cmd)|*.bat;*.cmd|所有文件 (*.*)|*.*"
+      );
+      if (!picked?.path) return;
+      target = picked.path;
+    }
+    setScriptLoading(true);
+    try {
+      const result = await api.vfParseScript(target, reapplySlotA ?? slotA);
+      setScriptPath(target);
+      setScriptSteps(result.steps || []);
+      const pre = new Set<number>();
+      for (const step of result.steps || []) {
+        if (!step.blocked && !step.crcList) pre.add(step.index);
+      }
+      setScriptSelected(pre);
+      pushLog("success", `解析到 ${result.steps?.length ?? 0} 个步骤`);
+    } catch (error) {
+      pushLog("error", `脚本解析失败：${(error as Error).message}`);
+    } finally {
+      setScriptLoading(false);
+    }
+  }, [busy, pushLog, scriptPath, slotA]);
+
+  const toggleScriptStep = useCallback((index: number) => {
+    setScriptSelected((current) => {
+      const next = new Set(current);
+      if (next.has(index)) next.delete(index);
+      else next.add(index);
+      return next;
+    });
+  }, []);
+
+  const changeSlotA = useCallback((value: boolean) => {
+    setSlotA(value);
+    if (scriptPath) void parseScript(scriptPath, value);
+  }, [parseScript, scriptPath]);
+
+  const replayScript = useCallback(() => {
+    if (deviceMode !== "fastboot") {
+      pushLog("warn", "脚本回放需要设备处于 Fastboot 模式");
+      return;
+    }
+    const chosen = scriptSteps.filter((step) => scriptSelected.has(step.index));
+    if (chosen.length === 0) {
+      pushLog("warn", "请先勾选要回放的脚本步骤");
+      return;
+    }
+    const blocked = chosen.filter((step) => step.blocked);
+    if (blocked.length > 0) {
+      pushLog("error", `存在被门禁拒绝的步骤：${blocked.map((step) => `#${step.index + 1} ${step.reason}`).join("；")}`);
+      return;
+    }
+    const tokens = new Set<string>();
+    for (const step of chosen) {
+      if (step.action === "flash") tokens.add("FLASH-BOOT");
+      else if (step.action === "erase") tokens.add("ERASE");
+      else if (step.action === "set_active") tokens.add("SWITCH-SLOT");
+    }
+    if (optWipeData) tokens.add("WIPE-DATA");
+    if (optLockBl) tokens.add("BL-LOCK");
+    if (optSwitchSlotA) tokens.add("SWITCH-SLOT");
+    const confirm = [...tokens].join("+");
+    const blockedCount = scriptSteps.filter((step) => step.blocked).length;
+    setConfirmState({
+      title: `回放 ${chosen.length} 个脚本步骤`,
+      description:
+        `将按脚本顺序执行勾选步骤：\n${chosen.slice(0, 8).map((step) => `  · #${step.index + 1} ${step.action} ${step.partition}${step.image ? ` <- ${fileName(step.image)}` : ""}`).join("\n")}${chosen.length > 8 ? `\n  · ... 等共 ${chosen.length} 步` : ""}\n\n` +
+        (blockedCount > 0 ? `另有 ${blockedCount} 个步骤被门禁拒绝，未勾选也不会执行。\n` : "") +
+        `⚠️ 每步都会在后端重新过 fastboot 参数门禁与分区名校验；失败即停，不静默。\n` +
+        `本操作需要确认词：${confirm}`,
+      confirmText: confirm,
+      action: () => void runVfTask(
+        () => api.vfReplayScript({
+          file: scriptPath,
+          slotA,
+          selected: chosen.map((step) => step.index),
+          options: {
+            wipeData: optWipeData,
+            lockBl: optLockBl,
+            switchSlotA: optSwitchSlotA,
+            autoReboot: optAutoReboot,
+            skipCrc: optSkipCrc,
+          },
+          confirm,
+          serial,
+        }),
+        `回放 ${chosen.length} 个步骤`
+      ),
+    });
+  }, [deviceMode, optAutoReboot, optLockBl, optSwitchSlotA, optSkipCrc, optWipeData, pushLog, runVfTask, scriptPath, scriptSelected, scriptSteps, serial, slotA]);
+
+  // ── ADB batch backup (EDL-54): explicit selection or full GPT table, read-only ──
+
+  const backupBatch = useCallback(async () => {
+    if (deviceMode !== "adb") {
+      pushLog("warn", "批量备份需要 ADB + root");
+      return;
+    }
+    const folder = await api.folderPick("选择批量备份输出目录");
+    if (!folder?.path) return;
+    const explicit = selectedRows();
+    await runVfTask(
+      () => api.vfBackupBatch({
+        destDir: folder.path,
+        extension,
+        exportXml,
+        includeFingerprint,
+        serial,
+        partitions: explicit.length > 0 ? explicit : undefined,
+      }),
+      explicit.length > 0 ? `批量备份 ${explicit.length} 个分区` : "全分区批量备份"
+    );
+  }, [deviceMode, extension, exportXml, includeFingerprint, pushLog, runVfTask, selectedRows, serial]);
+
   const writeSelected = useCallback(() => {
     if (deviceMode === "none") {
       pushLog("warn", "请先连接设备");
@@ -437,13 +578,13 @@ export default function VisualFlash() {
   const allReadOnly = partitions.length > 0 && partitions.every((part) => !part.writable);
 
   return (
-    <>
-      <div className="mb-5 flex items-start justify-between gap-4">
+    <div className="mx-auto max-w-[1400px] px-6 py-6">
+      <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
         <div>
           <h1 className="page-title">可视刷写</h1>
           <p className="page-subtitle">ADB / Fastboot 分区表 · 回读 / 写入 / 擦除 · GPT 与 XML 备份</p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center justify-end gap-2">
           <Chip color={modeColor} variant="soft" size="md">
             <Usb size={13} className="me-1" />
             {modeLabel}
@@ -457,28 +598,28 @@ export default function VisualFlash() {
 
       <div className="mb-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
         <Card>
-          <Card.Content className="px-4 py-3">
+          <Card.Content className="p-0">
             <div className="text-[11px] uppercase tracking-[0.14em] text-foreground/45">连接模式</div>
             <div className="mt-1 text-[14px] font-semibold">{modeLabel}</div>
             <div className="mt-0.5 truncate text-[11.5px] text-foreground/50">{serial || "未检测到设备"}</div>
           </Card.Content>
         </Card>
         <Card>
-          <Card.Content className="px-4 py-3">
+          <Card.Content className="p-0">
             <div className="text-[11px] uppercase tracking-[0.14em] text-foreground/45">机型 / 项目</div>
             <div className="mt-1 truncate text-[14px] font-semibold">{product || "-"}</div>
             <div className="mt-0.5 text-[11.5px] text-foreground/50">{slot ? `槽位 ${slot}` : "槽位未知"}</div>
           </Card.Content>
         </Card>
         <Card>
-          <Card.Content className="px-4 py-3">
+          <Card.Content className="p-0">
             <div className="text-[11px] uppercase tracking-[0.14em] text-foreground/45">Bootloader</div>
             <div className="mt-1 text-[14px] font-semibold">{unlocked || "-"}</div>
             <div className="mt-0.5 text-[11.5px] text-foreground/50">写入前会复核安全门禁</div>
           </Card.Content>
         </Card>
         <Card>
-          <Card.Content className="px-4 py-3">
+          <Card.Content className="p-0">
             <div className="text-[11px] uppercase tracking-[0.14em] text-foreground/45">分区表</div>
             <div className="mt-1 text-[14px] font-semibold">{partitions.length ? `${partitions.length} 个分区` : "尚未读取"}</div>
             <div className="mt-0.5 text-[11.5px] text-foreground/50">
@@ -488,7 +629,7 @@ export default function VisualFlash() {
         </Card>
       </div>
 
-      <div className="grid grid-cols-1 items-start gap-4 xl:grid-cols-[minmax(0,1fr)_360px]">
+      <div className="mt-3 flex flex-col gap-3">
         <Card className="flex min-w-0 flex-col">
           <Card.Header className="flex flex-wrap items-center justify-between gap-2">
             <h2 className="card__title flex items-center gap-2 text-[15px]">
@@ -509,7 +650,7 @@ export default function VisualFlash() {
               </Button>
             </div>
           </Card.Header>
-          <Card.Content className="min-h-[420px] overflow-auto">
+          <Card.Content className="min-h-[200px] flex-1 overflow-auto">
             {filtered.length === 0 ? (
               <PageEmpty
                 icon={<Database size={22} />}
@@ -536,7 +677,7 @@ export default function VisualFlash() {
                   >
                     <Table.Header>
                       <Table.Column className="w-10 pe-0">
-                        <Checkbox slot="selection" aria-label="全选" />
+                        <SelectionCheckbox label="全选" />
                       </Table.Column>
                       <Table.Column isRowHeader>分区</Table.Column>
                       <Table.Column>LUN</Table.Column>
@@ -550,7 +691,7 @@ export default function VisualFlash() {
                       {filtered.map((part) => (
                         <Table.Row key={rowKey(part)} id={rowKey(part)}>
                           <Table.Cell className="pe-0">
-                            <Checkbox slot="selection" aria-label={`选择 ${part.name}`} />
+                            <SelectionCheckbox label={`选择 ${part.name}`} />
                           </Table.Cell>
                           <Table.Cell>
                             <div className="font-medium">{part.name}</div>
@@ -595,8 +736,7 @@ export default function VisualFlash() {
           <Card.Footer className="flex flex-wrap items-center gap-2 border-t border-foreground/10">
             <Button
               variant="primary"
-              size="sm"
-              className="flex-1"
+              size="md"
               onPress={writeSelected}
               isDisabled={busy || deviceMode === "none" || allReadOnly}
             >
@@ -605,8 +745,7 @@ export default function VisualFlash() {
             </Button>
             <Button
               variant="tertiary"
-              size="sm"
-              className="flex-1"
+              size="md"
               onPress={() => void readSelected()}
               isDisabled={busy || deviceMode !== "adb"}
             >
@@ -615,26 +754,36 @@ export default function VisualFlash() {
             </Button>
             <Button
               variant="tertiary"
-              size="sm"
-              className="flex-1"
+              size="md"
               onPress={() => void backupGpt()}
               isDisabled={busy || deviceMode !== "adb"}
             >
               <ShieldCheck size={13} />
               备份 GPT
             </Button>
-            <Button variant="danger" size="sm" className="flex-1" onPress={eraseSelected} isDisabled={busy || deviceMode === "none"}>
-              <Eraser size={13} />
-              擦除选定
+            <Button
+              variant="tertiary"
+              size="md"
+              onPress={() => void backupBatch()}
+              isDisabled={busy || deviceMode !== "adb"}
+            >
+              <Download size={13} />
+              批量备份
             </Button>
-            <Button variant="tertiary" size="sm" onPress={() => void stopTask()} isDisabled={!busy}>
-              <Square size={13} />
-              停止
-            </Button>
+            <div className="ml-auto flex items-center gap-2">
+              <Button variant="danger" size="md" onPress={eraseSelected} isDisabled={busy || deviceMode === "none"}>
+                <Eraser size={13} />
+                擦除选定
+              </Button>
+              <Button variant="tertiary" size="md" onPress={() => void stopTask()} isDisabled={!busy}>
+                <Square size={13} />
+                停止
+              </Button>
+            </div>
           </Card.Footer>
         </Card>
 
-        <div className="flex flex-col gap-4">
+        <div className="grid gap-3 lg:grid-cols-3">
           <Card>
             <Card.Header>
               <h2 className="card__title flex items-center gap-2 text-[15px]">
@@ -666,6 +815,12 @@ export default function VisualFlash() {
                 isSelected={exportXml}
                 onChange={setExportXml}
                 label="回读后生成 rawprogram XML"
+                labelClassName="text-[12.5px] text-foreground/70"
+              />
+              <SwitchOption
+                isSelected={includeFingerprint}
+                onChange={setIncludeFingerprint}
+                label="全分区备份时包含基带指纹（modemst1/modemst2）"
                 labelClassName="text-[12.5px] text-foreground/70"
               />
               <p className="text-[11.5px] leading-relaxed text-foreground/45">
@@ -718,7 +873,152 @@ export default function VisualFlash() {
         </div>
       </div>
 
-      <Card className="mt-4">
+      <Card className="mt-3">
+        <Card.Header className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="card__title flex items-center gap-2 text-[15px]">
+            <FilePlay size={16} className="text-accent" /> 小米线刷脚本回放（受控）
+          </h2>
+          <div className="flex items-center gap-2">
+            <Button
+              variant="secondary"
+              size="sm"
+              onPress={() => void parseScript()}
+              isDisabled={busy || scriptLoading}
+            >
+              <FileText size={13} />
+              选择 flash_all*.bat
+            </Button>
+            <SwitchOption
+              isSelected={slotA}
+              onChange={changeSlotA}
+              label="Slot A（_ab → _a）"
+              labelClassName="text-[12.5px] text-foreground/70"
+            />
+          </div>
+        </Card.Header>
+        <Card.Content className="flex flex-col gap-3">
+          {scriptPath ? (
+            <div className="max-w-full truncate text-[12px] text-foreground/55" title={scriptPath}>
+              脚本：{scriptPath}
+            </div>
+          ) : (
+            <p className="text-[12px] text-foreground/45">
+              选择小米线刷 BAT 后逐条解析；镜像缺失、分区名非法、路径越界或被门禁拒绝的步骤会标红且不可勾选。回放仅在 Fastboot 模式执行。
+            </p>
+          )}
+          {scriptSteps.length > 0 ? (
+            <div className="max-h-72 overflow-auto rounded-xl border border-foreground/10">
+              <Table>
+                <Table.ScrollContainer>
+                  <Table.Content aria-label="脚本步骤清单" className="text-[12.5px]">
+                    <Table.Header>
+                      <Table.Column className="w-10 pe-0">选</Table.Column>
+                      <Table.Column className="w-12">#</Table.Column>
+                      <Table.Column>动作</Table.Column>
+                      <Table.Column>分区</Table.Column>
+                      <Table.Column>镜像</Table.Column>
+                      <Table.Column>状态</Table.Column>
+                    </Table.Header>
+                    <Table.Body>
+                      {scriptSteps.map((step) => (
+                        <Table.Row key={step.index} id={`script-${step.index}`}>
+                          <Table.Cell className="pe-0">
+                            <Checkbox
+                              aria-label={`选择步骤 ${step.index + 1}`}
+                              isSelected={scriptSelected.has(step.index)}
+                              onChange={() => toggleScriptStep(step.index)}
+                              isDisabled={busy || step.blocked}
+                            >
+                              <Checkbox.Content>
+                                <Checkbox.Control>
+                                  <Checkbox.Indicator />
+                                </Checkbox.Control>
+                              </Checkbox.Content>
+                            </Checkbox>
+                          </Table.Cell>
+                          <Table.Cell className="text-foreground/60">{step.index + 1}</Table.Cell>
+                          <Table.Cell className="whitespace-nowrap">{step.action}</Table.Cell>
+                          <Table.Cell className="font-medium">{step.partition || "-"}</Table.Cell>
+                          <Table.Cell className="max-w-44 truncate text-foreground/60">
+                            <div className="truncate" title={step.image || ""}>
+                              {step.image ? fileName(step.image) : step.action === "erase" || step.action === "set_active" ? "-" : "缺失"}
+                            </div>
+                          </Table.Cell>
+                          <Table.Cell>
+                            {step.blocked ? (
+                              <Chip color="danger" variant="soft" size="sm">拒绝</Chip>
+                            ) : step.crcList ? (
+                              <Chip color="default" variant="soft" size="sm">CRC 列表</Chip>
+                            ) : (
+                              <Chip color="success" variant="soft" size="sm">可执行</Chip>
+                            )}
+                            {step.blocked ? (
+                              <div className="mt-0.5 text-[11px] text-danger/80">{step.reason}</div>
+                            ) : null}
+                          </Table.Cell>
+                        </Table.Row>
+                      ))}
+                    </Table.Body>
+                  </Table.Content>
+                </Table.ScrollContainer>
+              </Table>
+            </div>
+          ) : null}
+          <div className="flex flex-wrap items-center gap-x-5 gap-y-3">
+            <SwitchOption
+              isSelected={optWipeData}
+              onChange={setOptWipeData}
+              label="清除数据（WIPE-DATA）"
+              labelClassName="text-[12.5px] text-foreground/70"
+              fullWidth={false}
+            />
+            <SwitchOption
+              isSelected={optLockBl}
+              onChange={setOptLockBl}
+              label="锁 BL（BL-LOCK）"
+              labelClassName="text-[12.5px] text-foreground/70"
+              fullWidth={false}
+            />
+            <SwitchOption
+              isSelected={optSwitchSlotA}
+              onChange={setOptSwitchSlotA}
+              label="切 A 槽（SWITCH-SLOT）"
+              labelClassName="text-[12.5px] text-foreground/70"
+              fullWidth={false}
+            />
+            <SwitchOption
+              isSelected={optSkipCrc}
+              onChange={setOptSkipCrc}
+              label="跳过 CRC 列表镜像"
+              labelClassName="text-[12.5px] text-foreground/70"
+              fullWidth={false}
+            />
+            <SwitchOption
+              isSelected={optAutoReboot}
+              onChange={setOptAutoReboot}
+              label="完成后自动重启"
+              labelClassName="text-[12.5px] text-foreground/70"
+              fullWidth={false}
+            />
+          </div>
+          <div className="rounded-xl border border-foreground/10 bg-foreground/[0.03] px-3 py-2.5 text-[11.5px] leading-relaxed text-foreground/55">
+            禁 DM 校验仅作用于 vbmeta 写入；本页写入门禁已拒绝 vbmeta，故不提供该选项。跳过 CRC 只影响是否勾选 crclist/sparsecrclist 步骤，不改动校验日志。
+          </div>
+          <div className="flex justify-end gap-2">
+            <Button
+              variant="primary"
+              size="sm"
+              onPress={replayScript}
+              isDisabled={busy || scriptSteps.length === 0 || deviceMode !== "fastboot"}
+            >
+              <FilePlay size={13} />
+              回放勾选步骤
+            </Button>
+          </div>
+        </Card.Content>
+      </Card>
+
+      <Card className="mt-3">
         <Card.Header className="flex items-center justify-between">
           <h2 className="card__title flex items-center gap-2 text-[15px]">
             <RefreshCw size={16} className="text-accent" /> 运行日志
@@ -729,7 +1029,7 @@ export default function VisualFlash() {
           {busy || progress > 0 ? (
             <ProgressBar value={progress} color={progress >= 100 ? "success" : "accent"} size="md" />
           ) : null}
-          <div ref={logRef} className="max-h-64 min-h-32 overflow-auto rounded-xl border border-foreground/10 bg-foreground/[0.02] p-3 font-mono text-[11.5px] leading-relaxed">
+          <div ref={logRef} className="max-h-64 min-h-24 overflow-auto rounded-xl border border-foreground/10 bg-foreground/[0.02] p-3 font-mono text-[11.5px] leading-relaxed">
             {logs.length === 0 ? (
               <div className="text-foreground/40">操作日志会显示在这里。</div>
             ) : (
@@ -751,6 +1051,6 @@ export default function VisualFlash() {
       </Card>
 
       <ConfirmDialog spec={confirmState} onClose={() => setConfirmState(null)} />
-    </>
+    </div>
   );
 }

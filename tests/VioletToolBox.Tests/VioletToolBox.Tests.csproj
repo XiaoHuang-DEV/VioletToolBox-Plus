@@ -14,16 +14,35 @@
     <Compile Include="..\..\src\Core\EdlPartitionRules.cs" Link="Core\EdlPartitionRules.cs" />
     <Compile Include="..\..\src\Core\SuperSizeGate.cs" Link="Core\SuperSizeGate.cs" />
     <Compile Include="..\..\src\Core\RebootModes.cs" Link="Core\RebootModes.cs" />
+    <Compile Include="..\..\src\Core\RebootExtraCommands.cs" Link="Core\RebootExtraCommands.cs" />
+    <Compile Include="..\..\src\Core\WirelessDebugEndpoint.cs" Link="Core\WirelessDebugEndpoint.cs" />
+    <Compile Include="..\..\src\Core\FastbootSlot.cs" Link="Core\FastbootSlot.cs" />
+    <Compile Include="..\..\src\Core\BroadcastNoticeFeed.cs" Link="Core\BroadcastNoticeFeed.cs" />
     <Compile Include="..\..\src\EdlCore\PartitionEntry.cs" Link="EdlCore\PartitionEntry.cs" />
     <Compile Include="..\..\src\EdlCore\GptParser.cs" Link="EdlCore\GptParser.cs" />
     <Compile Include="..\..\src\EdlCore\FirmwareIntegrityVerifier.cs" Link="EdlCore\FirmwareIntegrityVerifier.cs" />
+    <Compile Include="..\..\src\EdlCore\ProcessRunner.cs" Link="EdlCore\ProcessRunner.cs" />
+    <Compile Include="..\..\src\EdlCore\OcdtAnalyzer.cs" Link="EdlCore\OcdtAnalyzer.cs" />
+    <Compile Include="..\..\src\EdlCore\OcdtGenerator.cs" Link="EdlCore\OcdtGenerator.cs" />
+    <Compile Include="..\..\src\EdlCore\SaharaProgrammerManifest.cs" Link="EdlCore\SaharaProgrammerManifest.cs" />
     <Compile Include="..\..\src\MCP\ToolRegistry.cs" Link="MCP\ToolRegistry.cs" />
     <Compile Include="..\..\src\Bridge\WebUISafety.cs" Link="Bridge\WebUISafety.cs" />
     <Compile Include="..\..\src\PayloadDumper\Core\IRandomAccessReader.cs" Link="Payload\IRandomAccessReader.cs" />
     <Compile Include="..\..\src\PayloadDumper\Core\ZipStoredEntryLocator.cs" Link="Payload\ZipStoredEntryLocator.cs" />
+    <Compile Include="..\..\src\PayloadDumper\Core\DeviceCodeModelMap.cs" Link="Payload\DeviceCodeModelMap.cs" />
+    <Compile Include="..\..\src\PayloadDumper\Core\MeizuPayloadSource.cs" Link="Payload\MeizuPayloadSource.cs" />
+    <Compile Include="..\..\src\PayloadDumper\Core\ZipEntryPathGuard.cs" Link="Payload\ZipEntryPathGuard.cs" />
     <Compile Include="..\..\src\PayloadDumper\Core\Crc32.cs" Link="Payload\Crc32.cs" />
     <Compile Include="..\..\src\SuperRepair\CloudEntryIntegrity.cs" Link="SuperRepair\CloudEntryIntegrity.cs" />
     <Compile Include="..\..\src\Core\BoundedStreams.cs" Link="Core\BoundedStreams.cs" />
+    <Compile Include="..\..\src\Core\DeviceEntryPolicy.cs" Link="Core\DeviceEntryPolicy.cs" />
+    <Compile Include="..\..\src\Core\FsOperationPolicy.cs" Link="Core\FsOperationPolicy.cs" />
+    <Compile Include="..\..\src\Core\DeviceOperationGateAccess.cs" Link="Core\DeviceOperationGateAccess.cs" />
+    <Compile Include="..\..\src\EdlCore\MiscImageBuilder.cs" Link="EdlCore\MiscImageBuilder.cs" />
+    <Compile Include="..\..\src\Rom\RomBrandPolicy.cs" Link="Rom\RomBrandPolicy.cs" />
+    <Compile Include="..\..\src\Core\BatchTaskSummary.cs" Link="Core\BatchTaskSummary.cs" />
+    <Compile Include="..\..\src\Core\MirrorKeycode.cs" Link="Core\MirrorKeycode.cs" />
+    <Compile Include="..\..\src\Core\MirrorTitleBuilder.cs" Link="Core\MirrorTitleBuilder.cs" />
     <Compile Include="..\..\src\Core\VisualFlashXml.cs" Link="Core\VisualFlashXml.cs" />
     <Compile Include="..\..\src\Bridge\VisualFlashCompletion.cs" Link="Bridge\VisualFlashCompletion.cs" />
     <Compile Include="..\..\src\MCP\McpArgumentFilter.cs" Link="MCP\McpArgumentFilter.cs" />
@@ -34,8 +53,14 @@
     <Compile Include="..\..\src\MCP\McpInvocation.cs" Link="MCP\McpInvocation.cs" />
     <Compile Include="..\..\src\EdlVersionInfo\EdlBounds.cs" Link="EdlVersionInfo\EdlBounds.cs" />
     <Compile Include="..\..\src\EdlCore\GptSlotTransaction.cs" Link="EdlCore\GptSlotTransaction.cs" />
+    <Compile Include="..\..\src\EdlCore\XiaomiFlashScriptParser.cs" Link="EdlCore\XiaomiFlashScriptParser.cs" />
+    <Compile Include="..\..\src\EdlCore\VfConfirmGrammar.cs" Link="EdlCore\VfConfirmGrammar.cs" />
     <Compile Include="..\..\src\PayloadDumper\Core\PayloadBounds.cs" Link="Payload\PayloadBounds.cs" />
     <Compile Include="..\..\src\Avb\AvbAtomicReplace.cs" Link="Avb\AvbAtomicReplace.cs" />
+    <Compile Include="..\..\src\Avb\AvbKeyStore.cs" Link="Avb\AvbKeyStore.cs" />
+    <Compile Include="..\..\src\Avb\NativeAvbRebuilder.cs" Link="Avb\NativeAvbRebuilder.cs" />
+    <Compile Include="..\..\src\Avb\AvbArtifactVerifier.cs" Link="Avb\AvbArtifactVerifier.cs" />
+    <Compile Include="..\..\src\Avb\AvbSignatureVerifier.cs" Link="Avb\AvbSignatureVerifier.cs" />
     <Compile Include="..\..\src\Bridge\WholeRomPolicy.cs" Link="Bridge\WholeRomPolicy.cs" />
     <Compile Include="..\..\src\Bridge\BridgePathPolicy.cs" Link="Bridge\BridgePathPolicy.cs" />
     <Compile Include="..\..\src\Bridge\BridgeErrorText.cs" Link="Bridge\BridgeErrorText.cs" />
@@ -44,6 +69,8 @@
     <Compile Include="..\..\src\Bridge\DoneEventContract.cs" Link="Bridge\DoneEventContract.cs" />
     <Compile Include="..\..\src\Bridge\VCardFormatter.cs" Link="Bridge\VCardFormatter.cs" />
     <Compile Include="..\..\src\Core\BoundedProcessOutput.cs" Link="Core\BoundedProcessOutput.cs" />
+    <Compile Include="..\..\src\Core\ProcessOutputEncoding.cs" Link="Core\ProcessOutputEncoding.cs" />
+    <Compile Include="..\..\src\Core\ShellLaunch.cs" Link="Core\ShellLaunch.cs" />
     <Compile Include="..\..\src\MCP\EventBuffer.cs" Link="MCP\EventBuffer.cs" />
     <Compile Include="..\..\src\EdlVersionInfo\ByteReaders.cs" Link="EdlVersionInfo\ByteReaders.cs" />
     <Compile Include="..\..\src\EdlVersionInfo\LpMetadataParser.cs" Link="EdlVersionInfo\LpMetadataParser.cs" />
@@ -60,6 +87,28 @@
     <Compile Include="..\..\src\PayloadDumper\Core\RandomAccessReaders.cs" Link="Payload\RandomAccessReaders.cs" />
     <Compile Include="..\..\src\Services\Aria2DownloadService.cs" Link="Services\Aria2DownloadService.cs" />
     <Compile Include="..\..\src\Services\DowngradeTool.cs" Link="Services\DowngradeTool.cs" />
+    <Compile Include="..\..\src\Rom\RomLinkClassifier.cs" Link="Rom\RomLinkClassifier.cs" />
+    <Compile Include="..\..\src\Rom\LenovoPackageMatcher.cs" Link="Rom\LenovoPackageMatcher.cs" />
+    <Compile Include="..\..\src\Rom\DriverListParser.cs" Link="Rom\DriverListParser.cs" />
+    <Compile Include="..\..\src\Rom\RomOutputPath.cs" Link="Rom\RomOutputPath.cs" />
+    <Compile Include="..\..\src\Ouga\Core\OugaPlatformClassifier.cs" Link="Ouga\OugaPlatformClassifier.cs" />
+    <Compile Include="..\..\src\Ouga\Core\OugaPartitionResolver.cs" Link="Ouga\OugaPartitionResolver.cs" />
+    <Compile Include="..\..\src\Ouga\Core\OugaFlashSlotPolicy.cs" Link="Ouga\OugaFlashSlotPolicy.cs" />
+    <Compile Include="..\..\src\Ouga\Core\AfterSalesImageCatalog.cs" Link="Ouga\AfterSalesImageCatalog.cs" />
+    <Compile Include="..\..\src\Ouga\Core\AfterSalesSuperMarker.cs" Link="Ouga\AfterSalesSuperMarker.cs" />
+    <Compile Include="..\..\src\Ouga\Core\FixFastbootDImageResolver.cs" Link="Ouga\FixFastbootDImageResolver.cs" />
+    <Compile Include="..\..\src\Ouga\Core\XblConfigArbParser.cs" Link="Ouga\XblConfigArbParser.cs" />
+    <Compile Include="..\..\src\Ouga\Core\ArbRiskEvaluator.cs" Link="Ouga\ArbRiskEvaluator.cs" />
+    <Compile Include="..\..\src\Ouga\Core\FlashScriptGenerator.cs" Link="Ouga\FlashScriptGenerator.cs" />
+    <Compile Include="..\..\src\Ouga\Core\RomVersionSelector.cs" Link="Ouga\RomVersionSelector.cs" />
+    <Compile Include="..\..\src\Ouga\Core\OfpSegmentedSuperMerger.cs" Link="Ouga\OfpSegmentedSuperMerger.cs" />
+    <Compile Include="..\..\src\Ouga\Core\OugaConfirmWords.cs" Link="Ouga\OugaConfirmWords.cs" />
+    <Compile Include="..\..\src\Patch\PatchSchemes.cs" Link="Patch\PatchSchemes.cs" />
+    <Compile Include="..\..\src\Patch\AutoRootKernel.cs" Link="Patch\AutoRootKernel.cs" />
+    <Compile Include="..\..\src\Patch\PatchResourceResolver.cs" Link="Patch\PatchResourceResolver.cs" />
+    <Compile Include="..\..\src\Patch\OfflinePatchPlan.cs" Link="Patch\OfflinePatchPlan.cs" />
+    <Compile Include="..\..\src\Patch\RootManagerDetector.cs" Link="Patch\RootManagerDetector.cs" />
+    <Compile Include="..\..\src\Patch\HiddenRootPlan.cs" Link="Patch\HiddenRootPlan.cs" />
   </ItemGroup>
 
   <ItemGroup>

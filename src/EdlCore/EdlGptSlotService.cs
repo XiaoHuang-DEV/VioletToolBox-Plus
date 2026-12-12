@@ -135,34 +135,53 @@ namespace OplusEdlTool.Services
             var outcomes = new Dictionary<int, GptWriteOutcome>();
             foreach (var image in switchable)
             {
-                var primaryWritten = await _service.WriteRawImageAsync(
-                    _port,
-                    image.Lun,
-                    GptPrimaryStartSector,
-                    image.Image,
-                    _rwMode,
-                    cancellationToken);
-                if (primaryWritten)
-                    _log("success", $"LUN{image.Lun} 主 GPT 写入完成");
-                else
-                    _log("error", $"LUN{image.Lun} 主 GPT 写入失败");
+                GptWriteOutcome outcome;
+                try
+                {
+                    var primaryWritten = await _service.WriteRawImageAsync(
+                        _port,
+                        image.Lun,
+                        GptPrimaryStartSector,
+                        image.Image,
+                        _rwMode,
+                        cancellationToken);
+                    if (primaryWritten)
+                        _log("success", $"LUN{image.Lun} 主 GPT 写入完成");
+                    else
+                        _log("error", $"LUN{image.Lun} 主 GPT 写入失败");
 
-                var mirrorState = primaryWritten
-                    ? await TryMirrorBackupGptAsync(image, cancellationToken)
-                    : BackupMirrorState.None;
-                var backupWritten = mirrorState != BackupMirrorState.None;
-                var backupEntriesWritten = mirrorState != BackupMirrorState.None;
-                var backupHeaderWritten = mirrorState == BackupMirrorState.Complete;
+                    var mirrorState = primaryWritten
+                        ? await TryMirrorBackupGptAsync(image, cancellationToken)
+                        : BackupMirrorState.None;
+                    var backupWritten = mirrorState != BackupMirrorState.None;
+                    var backupEntriesWritten = mirrorState != BackupMirrorState.None;
+                    var backupHeaderWritten = mirrorState == BackupMirrorState.Complete;
 
-                var primaryCrcValid = primaryWritten &&
-                    await VerifyPrimaryCrcAsync(image, cancellationToken);
-                var snapshot = backupSnapshots[image.Lun];
-                var backupCrcValid = backupWritten && snapshot != null &&
-                    await VerifyBackupCrcAsync(image, snapshot, cancellationToken);
+                    var primaryCrcValid = primaryWritten &&
+                        await VerifyPrimaryCrcAsync(image, cancellationToken);
+                    var snapshot = backupSnapshots[image.Lun];
+                    var backupCrcValid = backupWritten && snapshot != null &&
+                        await VerifyBackupCrcAsync(image, snapshot, cancellationToken);
 
-                outcomes[image.Lun] = new GptWriteOutcome(
-                    primaryWritten, backupWritten, primaryCrcValid, backupCrcValid,
-                    backupEntriesWritten, backupHeaderWritten);
+                    outcome = new GptWriteOutcome(
+                        primaryWritten, backupWritten, primaryCrcValid, backupCrcValid,
+                        backupEntriesWritten, backupHeaderWritten);
+                }
+                catch (OperationCanceledException)
+                {
+                    throw;
+                }
+                catch (Exception ex)
+                {
+                    // Any failure inside this LUN must still reach the rollback pass below:
+                    // the primary table may already be on disk. Report the primary as written
+                    // so the planner restores it from the pre-write snapshot instead of
+                    // assuming the sectors were left untouched.
+                    _log("error", $"LUN{image.Lun} GPT 写入中断：{ex.Message}");
+                    outcome = new GptWriteOutcome(true, false, false, false, false, false);
+                }
+
+                outcomes[image.Lun] = outcome;
             }
 
             var results = new List<GptSlotTransactionResult>();
@@ -662,7 +681,10 @@ namespace OplusEdlTool.Services
             }
 
             var entryBuffer = new byte[checked((int)(entrySectors * (ulong)sectorSize))];
-            Buffer.BlockCopy(backupEntries, 0, entryBuffer, 0, backupEntries.Length);
+            // fh_loader is expected to return exactly the requested sectors. Clamp anyway: a
+            // longer reply used to throw out of the write loop after the primary table had
+            // already reached the device, which skipped the rollback pass entirely.
+            Buffer.BlockCopy(backupEntries, 0, entryBuffer, 0, Math.Min(backupEntries.Length, entryBuffer.Length));
             Buffer.BlockCopy(gptImage, entryArrayOffset, entryBuffer, 0, entryArrayLength);
 
             var entryCrc = ComputeGptCrc32(entryBuffer.AsSpan(0, entryArrayLength));

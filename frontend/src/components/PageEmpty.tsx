@@ -10,11 +10,13 @@ export function PageEmpty({
   icon,
   title,
   hint,
+  action,
   className,
 }: {
   icon?: React.ReactNode;
   title: string;
   hint?: string;
+  action?: React.ReactNode;
   className?: string;
 }) {
   return (
@@ -30,6 +32,7 @@ export function PageEmpty({
           {hint}
         </p>
       ) : null}
+      {action ? <div className="mt-1">{action}</div> : null}
     </EmptyState>
   );
 }

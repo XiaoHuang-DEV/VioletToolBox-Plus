@@ -168,9 +168,10 @@ namespace WpfApp1
             if (string.IsNullOrWhiteSpace(file) || !File.Exists(file)) throw new InvalidOperationException("缺少有效的镜像文件");
             file = VioletToolBox.Core.SafePath.ValidateUserOutputFile(file, "file");
             file = BridgePathPolicy.EnsureRegularFile(file, "file");
-            // Safety gate: critical partitions reject writes; writable partitions require manual partition-name confirmation (backend strong validation)
+            // Safety gate: critical partitions reject writes; boot/recovery and irreplaceable
+            // state partitions require the shared FLASH-BOOT word, not the partition name.
             GuardPartitionWrite(partition);
-            RequireConfirm(args, partition);
+            RequireConfirm(args, "FLASH-BOOT");
             var cts = new CancellationTokenSource();
             _basicCts.Replace(cts);
             if (!_basicCts.TryGetToken(out var ct))
