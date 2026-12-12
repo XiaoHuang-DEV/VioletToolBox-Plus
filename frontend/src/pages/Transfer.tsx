@@ -37,7 +37,7 @@ import { api, onHostEvent } from "../lib/api";
 import type { DeviceInfo } from "../lib/api";
 import { useI18n } from "../i18n";
 import { clampPercent } from "../lib/percent";
-import { startDoneWatchdog, DONE_TIMEOUT_MESSAGE, type DoneWatchdog } from "../lib/awaitDone";
+import { startDoneWatchdog, doneTimeoutMessage, type DoneWatchdog } from "../lib/awaitDone";
 import { validateDeviceRemotePath } from "../lib/devicePath";
 import {
   FS_LOCATION_PRESET,
@@ -207,7 +207,7 @@ export default function Transfer() {
       watchdogRef.current = null;
       setBusy(false);
       setSpeed("");
-      pushLog("warn", `${DONE_TIMEOUT_MESSAGE}${t("transfer.watchdogSuffix")}`);
+      pushLog("warn", `${doneTimeoutMessage()}${t("transfer.watchdogSuffix")}`);
     });
   }, [pushLog, t]);
 
@@ -619,7 +619,7 @@ export default function Transfer() {
             >
               {(Object.keys(FS_LOCATION_PRESET) as FsLocation[]).map((key) => (
                 <RadioOption key={key} value={key}>
-                  {FS_LOCATION_PRESET[key].label}
+                  {t(FS_LOCATION_PRESET[key].labelKey)}
                 </RadioOption>
               ))}
             </RadioGroup>

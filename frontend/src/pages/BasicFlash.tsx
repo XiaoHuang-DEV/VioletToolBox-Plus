@@ -41,7 +41,7 @@ import { CheckboxOption, RadioOption } from "../components/Choice";
 import { SelectionCheckbox } from "../components/SelectionCheckbox";
 import { api, onHostEvent } from "../lib/api";
 import { clampPercent } from "../lib/percent";
-import { startDoneWatchdog, DONE_TIMEOUT_MESSAGE, type DoneWatchdog } from "../lib/awaitDone";
+import { startDoneWatchdog, doneTimeoutMessage, type DoneWatchdog } from "../lib/awaitDone";
 import { buildXiaomiFlashConfirmToken } from "../lib/xiaomiFlash";
 import ConfirmDialog, { ConfirmSpec } from "../components/ConfirmDialog";
 import { useI18n } from "../i18n";
@@ -112,7 +112,7 @@ export default function BasicFlash() {
   const onWatchdogTimeout = useCallback(() => {
     watchdogRef.current = null;
     setBusy(false);
-    pushLog("warn", DONE_TIMEOUT_MESSAGE);
+    pushLog("warn", doneTimeoutMessage());
     void api.basicStop().catch(() => undefined);
   }, [pushLog, setBusy]);
 

@@ -37,7 +37,7 @@ import {
   startDoneWatchdog,
   DoneBuffer,
   OPERATION,
-  DONE_TIMEOUT_MESSAGE,
+  doneTimeoutMessage,
   type DoneWatchdog,
 } from "../lib/awaitDone";
 
@@ -295,7 +295,7 @@ export default function Payload() {
           activePayloadRef.current = null;
           setExtracting(false);
           setStatus("失败"); // i18n-ignore: state-machine literal
-          pushLog("warn", `${DONE_TIMEOUT_MESSAGE}${t("payload.watchdogSuffix")}`);
+          pushLog("warn", `${doneTimeoutMessage()}${t("payload.watchdogSuffix")}`);
           void api.payloadCancel().catch(() => undefined);
         });
       }

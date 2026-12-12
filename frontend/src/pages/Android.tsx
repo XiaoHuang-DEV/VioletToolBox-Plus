@@ -28,7 +28,7 @@ import {
   startDoneWatchdogBudget,
   DoneBuffer,
   OPERATION,
-  DONE_TIMEOUT_MESSAGE,
+  doneTimeoutMessage,
   type DoneWatchdog,
 } from "../lib/awaitDone";
 import { twrpWatchdogBudget, type TwrpWatchdogOp } from "../lib/twrpWatchdog";
@@ -109,7 +109,7 @@ export default function Android() {
     setTwrpBusy(false);
     try {
       await api.basicStop();
-      pushLog("warn", t("android.twrp.stopRequested", { message: DONE_TIMEOUT_MESSAGE }));
+      pushLog("warn", t("android.twrp.stopRequested", { message: doneTimeoutMessage() }));
     } catch (e) {
       pushLog("error", t("android.error.stopFailed", { error: (e as Error).message }));
     }
