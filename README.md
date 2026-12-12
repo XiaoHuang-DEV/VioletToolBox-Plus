@@ -2,7 +2,7 @@
 
 Windows 10/11 x64 上的 Android 设备刷写与维修工具。把 Fastboot、ADB、TWRP、高通 EDL 9008、OFP/OPS/Payload 解包、Super 修复、模块安装、投屏和 MCP 接入整合进一个桌面界面。
 
-当前版本：3.3.1
+当前版本：3.3.2
 
 ## 功能
 
@@ -18,7 +18,7 @@ Windows 10/11 x64 上的 Android 设备刷写与维修工具。把 Fastboot、AD
 
 ## 下载与安装
 
-从 [GitHub Releases](https://github.com/XiaoHuang-DEV/VioletToolBox-Plus/releases) 下载 `VioletToolBox-3.3.1-x64-Setup.exe`。
+从 [GitHub Releases](https://github.com/XiaoHuang-DEV/VioletToolBox-Plus/releases) 下载 `VioletToolBox-3.3.2-x64-Setup.exe`。
 
 运行环境：
 
@@ -69,7 +69,7 @@ npm run build
 powershell -ExecutionPolicy Bypass -File installer\build-installer.ps1
 ```
 
-输出 `dist\installer\VioletToolBox-3.3.1-x64-Setup.exe`。打包脚本只读取 `dist\publish` 发布目录，不从仓库根目录取文件；发布前会清理 PDB、XML、源码、项目文件、多架构运行时、非中文语言资源与未使用的 vendor 脚本，并校验发布目录中不存在仓库目录或构建缓存。
+输出 `dist\installer\VioletToolBox-3.3.2-x64-Setup.exe`。打包脚本只读取 `dist\publish` 发布目录，不从仓库根目录取文件；发布前会清理 PDB、XML、源码、项目文件、多架构运行时、非中文语言资源与未使用的 vendor 脚本，并校验发布目录中不存在仓库目录或构建缓存。
 
 发布包规则与验收步骤见 [docs/PACKAGING.md](docs/PACKAGING.md)。
 
