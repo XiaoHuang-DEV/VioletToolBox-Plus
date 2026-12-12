@@ -345,9 +345,12 @@ namespace OplusEdlTool.Services
                 start = ParseSectorValue(item, "SizeInSectorInSrc", pagesize);
             if (start < 0) return;
 
+            // Some OFP packages describe the entry size only in sectors. The previous code
+            // parsed that attribute and discarded the result, so such entries were extracted
+            // as zero-byte files.
             long rlength = ParseByteLength(item, "SizeInByteInSrc");
-            if (item.Attribute("SizeInSectorInSrc") != null)
-                ParseSectorValue(item, "SizeInSectorInSrc", pagesize);
+            if (rlength == 0 && item.Attribute("SizeInSectorInSrc") != null)
+                rlength = ParseSectorValue(item, "SizeInSectorInSrc", pagesize);
 
             string[] copyTags = { "DigestsToSign", "ChainedTableOfDigests", "Firmware" };
             if (Array.Exists(copyTags, t => t == parentTag))
@@ -359,6 +362,8 @@ namespace OplusEdlTool.Services
         private void CopyFile(string srcFile, string destPath, string wfilename, long start, long length)
         {
             Log($"Extracting {wfilename}");
+            if (length <= 0)
+                throw new InvalidDataException($"OFP 条目缺少有效大小，拒绝写出空文件: {wfilename}");
             string destFile = SafePath.CombineUnderRoot(destPath, wfilename);
             Directory.CreateDirectory(Path.GetDirectoryName(destFile) ?? destPath);
             using var rf = new FileStream(srcFile, FileMode.Open, FileAccess.Read);
@@ -382,6 +387,8 @@ namespace OplusEdlTool.Services
         private void DecryptFile(byte[] key, byte[] iv, string srcFile, string destPath, string wfilename, long start, long rlength, long decryptSize)
         {
             Log($"Decrypting {wfilename}");
+            if (rlength <= 0)
+                throw new InvalidDataException($"OFP 条目缺少有效大小，拒绝写出空文件: {wfilename}");
             string destFile = SafePath.CombineUnderRoot(destPath, wfilename);
             Directory.CreateDirectory(Path.GetDirectoryName(destFile) ?? destPath);
 
