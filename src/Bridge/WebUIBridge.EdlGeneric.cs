@@ -120,7 +120,7 @@ namespace WpfApp1
                 try { doc = XDocument.Load(xmlPath); }
                 catch (Exception ex)
                 {
-                    throw new InvalidOperationException($"rawprogram XML 解析失败：{Path.GetFileName(xmlPath)}：{ex.Message}");
+                    throw new InvalidOperationException($"rawprogram XML 解析失败：{Path.GetFileName(xmlPath)}：{BridgeErrorText.Sanitize(ex.Message)}");
                 }
 
                 foreach (var program in doc.Descendants("program"))
