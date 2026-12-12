@@ -4,10 +4,11 @@
 
 ## 界面语言
 
-- 余下 18 个页面仍为硬编码中文，共 1615 行，需迁入 `frontend/src/i18n/{zh,en}.ts`
-- 迁移基线是当前主线，旧分支 `w2-i18n` 的成果基于 3.3.0 之前的代码，单独挑拣会回退后续修复，只能重做
-- 键覆盖检查：`node scripts/check-i18n-keys.mjs frontend`，缺键或两侧键集不等即退出非 0
-- 页面内残留的中文注释一并按英文重写
+已完成。页面、壳层组件与共享工具函数（路径与名称校验、修补方案提示、完成回执提示）全部走 `zh` / `en` 字典，标题栏可切换语言，扫描口径覆盖 `src/**/*.{ts,tsx}`。
+
+- 残留检查：`node frontend/scripts/check-i18n.mjs --strict`，有残留即失败
+- 键覆盖检查：`node scripts/check-i18n-keys.mjs frontend`，缺键或两侧键集不等即失败
+- 后端日志与异常文本仍为中文，属开发者可见内容，不随界面语言切换
 
 ## 功能缺口
 
@@ -22,7 +23,8 @@
 ## 发布
 
 - 安装包在 Linux 侧用 Inno Setup 6.4.3 编译（Wine 10 wow64 承载 `ISCC.exe`），产物为 `dist/installer/VioletToolBox-<版本>-x64-Setup.exe`
-- 安装包与可执行文件均未签名，首次运行会有 SmartScreen 提示；代码签名证书到位后再补签名步骤
+- 便携包与安装包同源，均由 `dist/publish` 生成
+- 两者均未签名，首次运行会有 SmartScreen 提示；代码签名证书到位后再补签名步骤
 - `dist/` 只作构建输出，不纳入版本库；`scripts/` 下的导出与检查脚本随仓库维护
 
 ## 公开库
