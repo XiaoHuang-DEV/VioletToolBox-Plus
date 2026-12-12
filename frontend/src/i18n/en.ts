@@ -1017,7 +1017,7 @@ const en = {
   "android.log.rebootSent": "Reboot command sent: {label}",
   "android.error.rebootFailed": "Reboot failed: {error}",
   "android.slot.unparseable": "Cannot parse current slot (device may be A/B or not in Fastboot mode)",
-  "android.slot.switched": "Active slot switched → {target} · exit code {code}",
+  "android.slot.switched": "Active slot switched to {target}",
   "android.slot.failed": "Slot switch failed: {error}",
   "android.log.fastbootExit": "Step finished",
   "android.error.fastbootArgFailed": "fastboot {arg} failed: {error}",

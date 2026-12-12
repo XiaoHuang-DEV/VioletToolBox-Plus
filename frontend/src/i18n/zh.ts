@@ -1017,7 +1017,7 @@ export const zh = {
   "android.log.rebootSent": "重启指令已下发：{label}",
   "android.error.rebootFailed": "重启失败：{error}",
   "android.slot.unparseable": "无法解析当前槽位（设备可能为 A/B 槽位或不在 Fastboot 模式）",
-  "android.slot.switched": "切换活动槽位 → {target} · 退出码 {code}",
+  "android.slot.switched": "已切换活动槽位 → {target}",
   "android.slot.failed": "切换槽位失败：{error}",
   "android.log.fastbootExit": "本步执行结束",
   "android.error.fastbootArgFailed": "fastboot {arg} 失败：{error}",
