@@ -338,6 +338,8 @@ export const api = {
   }) => invoke<{ ok: boolean; error?: string }>("mirror.start", args),
   mirrorKeyEvent: (keycode: number) =>
     invoke<{ ok: boolean; keycode: number; label: string }>("mirror.keyEvent", { keycode }),
+  mirrorScreenshot: (serial: string) =>
+    invoke<{ ok: boolean; path?: string; error?: string }>("mirror.screenshot", { serial }),
   mirrorAutoReconnect: (enabled: boolean, params?: Record<string, unknown>) =>
     invoke<{ ok: boolean; enabled: boolean }>("mirror.autoReconnect", { enabled, params }),
   mirrorStop: () => invoke<{ ok: boolean }>("mirror.stop"),

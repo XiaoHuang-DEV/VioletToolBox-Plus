@@ -852,6 +852,58 @@ namespace WpfApp1
 
 
         // ════════════════════════ Screen mirroring (scrcpy) ════════════════════════
+        /// <summary>
+        /// Captures the screen through `adb shell screencap`, pulls the PNG into the
+        /// user's Pictures folder, then removes the copy on the device. The capture is
+        /// read-only, so it runs outside the destructive-operation gate; only the
+        /// serial is sanitized because it ends up on the adb command line.
+        /// </summary>
+        private async Task<object> MirrorScreenshotImpl(JsonElement args)
+        {
+            var serial = Str(args, "serial");
+            if (!string.IsNullOrEmpty(serial) && !Regex.IsMatch(serial, @"^[A-Za-z0-9._:-]+$"))
+                return new { ok = false, error = "serial 包含非法字符，已拒绝" };
+
+            var now = DateTime.Now;
+            var remote = ScreenshotPath.Remote(now);
+            var prefix = string.IsNullOrEmpty(serial) ? new List<string>() : new List<string> { "-s", serial };
+
+            try
+            {
+                var capture = new List<string>(prefix) { "shell", "screencap", "-p", remote };
+                var (code, _, err) = await RunProcessWithArgsAsync(_adbExe, capture, timeoutSeconds: 30);
+                if (code != 0)
+                    return new { ok = false, error = BridgeErrorText.Sanitize(err) };
+
+                var directory = ScreenshotDirectory();
+                Directory.CreateDirectory(directory);
+                var local = Path.Combine(directory, ScreenshotPath.LocalFileName(now));
+
+                var pull = new List<string>(prefix) { "pull", remote, local };
+                var (pullCode, _, pullErr) = await RunProcessWithArgsAsync(_adbExe, pull, timeoutSeconds: 60);
+                if (pullCode != 0)
+                    return new { ok = false, error = BridgeErrorText.Sanitize(pullErr) };
+
+                var cleanup = new List<string>(prefix) { "shell", "rm", "-f", remote };
+                await RunProcessWithArgsAsync(_adbExe, cleanup, timeoutSeconds: 15);
+
+                return new { ok = true, path = local };
+            }
+            catch (Exception ex)
+            {
+                return new { ok = false, error = BridgeErrorText.Sanitize(ex.Message) };
+            }
+        }
+
+        /// <summary>Pictures\VioletToolBox, falling back to the profile folder when Pictures is unavailable.</summary>
+        private static string ScreenshotDirectory()
+        {
+            var pictures = Environment.GetFolderPath(Environment.SpecialFolder.MyPictures);
+            if (string.IsNullOrEmpty(pictures))
+                pictures = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+            return Path.Combine(pictures, "VioletToolBox");
+        }
+
         private object MirrorStart(JsonElement args)
         {
             var scrcpy = ResolveScrcpy();

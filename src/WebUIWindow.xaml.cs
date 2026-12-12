@@ -616,6 +616,7 @@ namespace WpfApp1
                     "mirror.start" => MirrorStart(args),
                     "mirror.stop" => MirrorStop(args),
                     "mirror.keyEvent" => await MirrorKeyEventImpl(args),
+                    "mirror.screenshot" => await MirrorScreenshotImpl(args),
                     "mirror.autoReconnect" => MirrorAutoReconnect(args),
                     // ── Ouga fastboot flash ──
                     "ouga.detect" => await OugaDetectAsync(),

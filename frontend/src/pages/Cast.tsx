@@ -28,6 +28,7 @@ import {
   ArrowLeft,
   Home,
   LayoutGrid,
+  Camera,
 } from "lucide-react";
 import { PageEmpty } from "../components/PageEmpty";
 import { RadioOption, SwitchOption } from "../components/Choice";
@@ -88,6 +89,7 @@ export default function Cast() {
   const [titleFields, setTitleFields] = useState<Set<string>>(new Set());
   const [starting, setStarting] = useState(false);
   const [running, setRunning] = useState(false);
+  const [shooting, setShooting] = useState(false);
   const [toolsOk, setToolsOk] = useState<boolean | null>(null);
   const [logs, setLogs] = useState<LogLine[]>([]);
   const logRef = useRef<HTMLDivElement>(null);
@@ -237,6 +239,26 @@ export default function Cast() {
     }
   };
 
+  // One-shot capture: the backend writes the PNG under Pictures\VioletToolBox and
+  // reports the absolute path, so the log line is the only place the user sees it.
+  const takeScreenshot = async () => {
+    if (!dev?.connected || !dev.serial) {
+      pushLog("warn", t("cast.log.needDeviceSimple"));
+      return;
+    }
+    setShooting(true);
+    pushLog("info", t("cast.log.screenshotting", { serial: dev.serial }));
+    try {
+      const r = await api.mirrorScreenshot(dev.serial);
+      if (r?.ok && r.path) pushLog("success", t("cast.log.screenshotSaved", { path: r.path }));
+      else pushLog("error", t("cast.log.screenshotFailed", { error: r?.error || t("cast.log.unknownError") }));
+    } catch (e) {
+      pushLog("error", t("cast.log.screenshotFailed", { error: (e as Error).message }));
+    } finally {
+      setShooting(false);
+    }
+  };
+
   // Stop mirrors the legacy StopMirrorButton_Click: taskkill kills scrcpy*.
   const stopMirror = async () => {
     pushLog("info", t("cast.log.stopping"));
@@ -290,6 +312,15 @@ export default function Cast() {
           <Button variant="danger" size="sm" onPress={stopMirror} isDisabled={!running}>
             <Square size={14} />
             {t("cast.button.stop")}
+          </Button>
+          <Button
+            variant="secondary"
+            size="sm"
+            onPress={takeScreenshot}
+            isDisabled={!dev?.connected || shooting}
+          >
+            <Camera size={14} />
+            {t("cast.button.screenshot")}
           </Button>
           <Button variant="secondary" size="sm" onPress={refresh}>
             <RefreshCw size={14} />
