@@ -25,7 +25,7 @@ Windows 10/11 x64 上的 Android 设备刷写与维修工具。把 Fastboot、AD
 - Windows 10/11 x64
 - Microsoft Edge WebView2 Runtime
 - 高通 9008 驱动按机型自备
-- 高通专有工具 `fh_loader.exe`、`QSaharaServer.exe` 需自行放入安装目录的 `Tools\`（EDL 功能），`Neko.exe`、`NDM.exe` 放入 `exe\`（下载专区）；安装包不随附，缺件时界面给出中文提示
+- 高通专有工具 `fh_loader.exe`、`QSaharaServer.exe` 需自行放入安装目录的 `Tools\`（EDL 功能），`Neko.exe`、`NDM.exe` 放入 `exe\`（下载专区）；安装包不随附，缺件时界面会提示安装可能不完整
 - 安装包自带 .NET 运行时；从源码运行需要 .NET 10 SDK 与 Node.js 22
 
 发布包只包含程序运行所需的文件，不包含源码、文档、测试、构建缓存或仓库元数据。固件与 ROM 不在仓库和安装包内提供。
@@ -36,7 +36,7 @@ Windows 10/11 x64 上的 Android 设备刷写与维修工具。把 Fastboot、AD
 
 - 关键分区与未知分区的写入、擦除默认拒绝
 - `persist`、`sns`、`secdata` 擦除拒绝；LUN0 格式化拒绝
-- 破坏性操作需要确认词，后端会再校验一次
+- 破坏性操作需要输入确认词，程序提交时再校验一次
 - 欧加 EDL 进入 Firehose 必须同时提供编程器、摘要和签名文件
 - EDL 的 `patch*.xml` 由 `fh_loader` 直接执行，未做逐条语义校验；只使用原厂包
 - 设备侧行为未在本项目中完成真机验证，本机测试与构建结果不等同真机验收
