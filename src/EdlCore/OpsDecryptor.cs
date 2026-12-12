@@ -77,7 +77,7 @@ namespace OplusEdlTool.Services
                         string wfilename = item.Attribute("Path")?.Value ?? "";
                         if (string.IsNullOrEmpty(wfilename)) continue;
                         long start = ParseSectorOffset(item, "FileOffsetInSrc");
-                        long length = ParseByteLength(item, "SizeInByteInSrc");
+                        long length = ParseEntryLength(item);
                         DecryptFile(opsFilePath, extractPath, wfilename, start, length);
                     }
                 }
@@ -88,7 +88,7 @@ namespace OplusEdlTool.Services
                         string wfilename = item.Attribute("Path")?.Value ?? "";
                         if (string.IsNullOrEmpty(wfilename)) continue;
                         long start = ParseSectorOffset(item, "FileOffsetInSrc");
-                        long length = ParseByteLength(item, "SizeInByteInSrc");
+                        long length = ParseEntryLength(item);
                         CopyFile(opsFilePath, extractPath, wfilename, start, length);
                     }
                 }
@@ -118,6 +118,7 @@ namespace OplusEdlTool.Services
                     startSectors > long.MaxValue / 0x200 ||
                     !long.TryParse(lengthText, out length) || length < 0)
                     throw new InvalidDataException($"OPS 文件条目范围无效: {startText}/{lengthText}");
+                if (length == 0) length = ParseEntryLength(item);
                 long start = startSectors * 0x200;
                 CopyFile(srcFile, destPath, wfilename, start, length);
             }
@@ -134,6 +135,7 @@ namespace OplusEdlTool.Services
                         startSectors > long.MaxValue / 0x200 ||
                         !long.TryParse(lengthText, out length) || length < 0)
                         throw new InvalidDataException($"OPS 文件条目范围无效: {startText}/{lengthText}");
+                    if (length == 0) length = ParseEntryLength(subitem);
                     long start = startSectors * 0x200;
                     CopyFile(srcFile, destPath, subFilename, start, length);
                 }
@@ -258,7 +260,9 @@ namespace OplusEdlTool.Services
         {
             const long maxFileBytes = 8L * 1024 * 1024 * 1024;
             Log($"Extracting {wfilename}");
-            if (length < 0 || length > maxFileBytes)
+            if (length <= 0)
+                throw new InvalidDataException($"OPS 条目缺少有效大小，拒绝写出空文件: {wfilename}");
+            if (length > maxFileBytes)
                 throw new InvalidDataException($"待解包文件大小非法或超过上限: {wfilename} ({length} 字节)");
             string destFile = SafePath.CombineUnderRoot(destPath, wfilename);
             var root = Path.GetPathRoot(destFile);
@@ -286,6 +290,8 @@ namespace OplusEdlTool.Services
         private void DecryptFile(string srcFile, string destPath, string wfilename, long start, long length)
         {
             Log($"Decrypting {wfilename}");
+            if (length <= 0)
+                throw new InvalidDataException($"OPS 条目缺少有效大小，拒绝写出空文件: {wfilename}");
             string destFile = SafePath.CombineUnderRoot(destPath, wfilename);
             Directory.CreateDirectory(Path.GetDirectoryName(destFile) ?? destPath);
             using var rf = new FileStream(srcFile, FileMode.Open, FileAccess.Read);
@@ -329,6 +335,20 @@ namespace OplusEdlTool.Services
             if (!long.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var length) || length < 0)
                 throw new InvalidDataException($"OPS 属性 {attribute} 非法: {value}");
             return length;
+        }
+
+        /// <summary>
+        /// Resolves the byte length of a file entry. Packages that omit
+        /// <c>SizeInByteInSrc</c> but carry <c>SizeInSectorInSrc</c> would otherwise be
+        /// extracted as zero-byte files, so the sector count is used as the fallback.
+        /// </summary>
+        private static long ParseEntryLength(XElement item)
+        {
+            var byteLength = ParseByteLength(item, "SizeInByteInSrc");
+            if (byteLength > 0) return byteLength;
+            return item.Attribute("SizeInSectorInSrc") == null
+                ? byteLength
+                : ParseSectorOffset(item, "SizeInSectorInSrc");
         }
 
         private static void ValidateRange(FileStream stream, long start, long length, string name)
