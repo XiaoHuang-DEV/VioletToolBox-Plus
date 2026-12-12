@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Megaphone, ExternalLink, X } from "lucide-react";
 import { Button } from "@heroui/react";
 import { api } from "../lib/api";
+import { useI18n } from "../i18n";
 import { noticeNextIndex } from "../lib/homeTools";
 import {
   NOTICE_DISMISS_KEY,
@@ -23,6 +24,7 @@ const ROTATE_MS = 6000;
  * shell.openExternal.
  */
 export default function NoticeBanner() {
+  const { t } = useI18n();
   const [items, setItems] = useState<NoticeItem[]>([]);
   const [index, setIndex] = useState(0);
   const [openError, setOpenError] = useState<string | null>(null);
@@ -85,7 +87,7 @@ export default function NoticeBanner() {
     try {
       await api.shellOpenExternal(current.url);
     } catch (e) {
-      setOpenError(`打开链接失败：${(e as Error).message}`);
+      setOpenError(t("notice.openFailed", { error: (e as Error).message }));
     }
   };
 
@@ -122,7 +124,7 @@ export default function NoticeBanner() {
         size="sm"
         className={`${items.length > 1 ? "" : "ml-auto"} h-7 w-7 min-w-0 shrink-0 rounded-lg text-foreground/40 hover:bg-foreground/5 hover:text-foreground`}
         onPress={dismiss}
-        aria-label="关闭公告"
+        aria-label={t("notice.dismiss")}
       >
         <X size={14} />
       </Button>

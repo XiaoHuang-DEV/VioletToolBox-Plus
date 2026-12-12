@@ -21,6 +21,8 @@ export const zh = {
   "nav.download": "断点续传",
   "nav.transfer": "文件传输",
   "nav.repair": "脱机修补",
+  "nav.rootPatch": "ROOT 修补",
+  "nav.avbTools": "AVB 工具",
   "nav.appMgr": "应用管理",
   "nav.android": "安卓通用",
   "nav.payload": "Payload",
@@ -56,6 +58,7 @@ export const zh = {
   "confirm.phraseLabel": "确认词",
 
   "notice.openFailed": "打开链接失败：{error}",
+  "notice.dismiss": "关闭公告",
 
   // ── Repair (offline Super patch) ──
   "repair.brand.onePlus": "一加",

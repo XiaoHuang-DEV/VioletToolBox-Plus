@@ -21,6 +21,8 @@ const en = {
   "nav.download": "Downloader",
   "nav.transfer": "Files",
   "nav.repair": "Offline Patch",
+  "nav.rootPatch": "Root Patch",
+  "nav.avbTools": "AVB Tools",
   "nav.appMgr": "Apps",
   "nav.android": "Android",
   "nav.payload": "Payload",
@@ -56,6 +58,7 @@ const en = {
   "confirm.phraseLabel": "Confirmation phrase",
 
   "notice.openFailed": "Failed to open link: {error}",
+  "notice.dismiss": "Dismiss notice",
 
   // ── Repair (offline Super patch) ──
   "repair.brand.onePlus": "OnePlus",
