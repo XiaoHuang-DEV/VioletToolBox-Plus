@@ -87,7 +87,8 @@ export default function NoticeBanner() {
     try {
       await api.shellOpenExternal(current.url);
     } catch (e) {
-      setOpenError(t("notice.openFailed", { error: (e as Error).message }));
+      console.error("[notice] openExternal failed:", e);
+      setOpenError(t("notice.openFailed"));
     }
   };
 

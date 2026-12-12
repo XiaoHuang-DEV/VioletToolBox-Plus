@@ -58,7 +58,7 @@ export const zh = {
   "confirm.prompt": "此操作不可恢复，请输入确认词「{phrase}」以继续：",
   "confirm.phraseLabel": "确认词",
 
-  "notice.openFailed": "打开链接失败：{error}",
+  "notice.openFailed": "打开链接失败，请稍后重试。",
   "notice.dismiss": "关闭公告",
 
   // ── Repair (offline Super patch) ──
@@ -1737,9 +1737,8 @@ export const zh = {
   "about.social.aria": "{name}：泡菜学不会",
   "about.card.contributors": "特别鸣谢以下成员对代码的贡献（按加入时间排序）",
   "about.contributors.vacant": "虚位以待...",
-  "about.card.oss": "技术栈与开源致谢",
-  "about.env.title": "核心开发环境",
-  "about.oss.title": "特别鸣谢开源项目（名称按A~Z排序）",
+  "about.card.oss": "开源许可",
+  "about.oss.title": "本程序包含的第三方组件与许可条款，见安装目录下的 THIRD_PARTY_NOTICES.md。",
   "about.card.donate": "赞助与支持",
   "about.donate.thanks": "感谢以下用户的慷慨捐赠，你们的支持是工具持续免费维护的动力！",
   "about.donate.anonymous": "以及众多未留名的爱心网友，致以最诚挚的感谢！",
