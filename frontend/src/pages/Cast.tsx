@@ -24,7 +24,6 @@ import {
   Scaling,
   Monitor,
   AlertTriangle,
-  Terminal,
   ArrowLeft,
   Home,
   LayoutGrid,
@@ -34,6 +33,7 @@ import { PageEmpty } from "../components/PageEmpty";
 import { RadioOption, SwitchOption } from "../components/Choice";
 import { api, onHostEvent } from "../lib/api";
 import type { DeviceInfo } from "../lib/api";
+import { userMessage } from "../lib/userMessage";
 import { useI18n, type I18nKey } from "../i18n";
 
 interface LogLine {
@@ -143,23 +143,6 @@ export default function Cast() {
     });
   }, [pushLog, t]);
 
-  // Argument preview equivalent to legacy BuildScrcpyLaunchArgumentsAsync (the actual call goes through the mirror.start bridge).
-  const previewArgs = (serial: string) => {
-    const parts: string[] = [];
-    if (serial) parts.push(`-s ${serial}`);
-    parts.push(`--video-bit-rate ${bitrate}M`);
-    parts.push(`--max-fps ${maxFps}`);
-    const opt = SIZE_OPTIONS.find((o) => o.value === sizeOption);
-    if (opt && opt.maxSize > 0) parts.push(`--max-size ${opt.maxSize}`);
-    if (sizeOption === "custom") parts.push(`--window-width ${customW || "?"} --window-height ${customH || "?"}`);
-    if (!clipboardSync) parts.push("--no-clipboard-autosync");
-    if (stayAwake) parts.push("--stay-awake");
-    if (fullscreen) parts.push("--fullscreen");
-    if (topmost) parts.push("--always-on-top");
-    if (orientation !== "0") parts.push(`--capture-orientation ${orientation}`);
-    return parts.join(" ");
-  };
-
   const startMirror = async () => {
     if (starting || running) return;
     if (!dev?.connected || !dev.serial) {
@@ -176,7 +159,6 @@ export default function Cast() {
     }
     setStarting(true);
     pushLog("info", t("cast.log.starting", { serial: dev.serial }));
-    pushLog("info", t("cast.log.commandPreview", { args: previewArgs(dev.serial) }));
     try {
       const r = await api.mirrorStart({
         serial: dev.serial,
@@ -197,10 +179,10 @@ export default function Cast() {
         setRunning(true);
         pushLog("success", t("cast.log.started"));
       } else {
-        pushLog("error", r?.error || t("cast.log.startFailed"));
+        pushLog("error", userMessage(r?.error) || t("cast.log.startFailed"));
       }
     } catch (e) {
-      pushLog("error", t("cast.log.startMirrorFailed", { error: (e as Error).message }));
+      pushLog("error", t("cast.log.startMirrorFailed", { error: userMessage((e as Error).message) }));
     }
     setStarting(false);
   };
@@ -216,7 +198,7 @@ export default function Cast() {
       if (r?.ok) pushLog("success", t("cast.log.keySent", { key: r.label || label }));
       else pushLog("error", t("cast.log.keyFailed"));
     } catch (e) {
-      pushLog("error", t("cast.log.keyFailedDetail", { error: (e as Error).message }));
+      pushLog("error", t("cast.log.keyFailedDetail", { error: userMessage((e as Error).message) }));
     }
   };
 
@@ -235,7 +217,7 @@ export default function Cast() {
       await api.mirrorAutoReconnect(v);
       pushLog("info", v ? t("cast.log.reconnectOn") : t("cast.log.reconnectOff"));
     } catch (e) {
-      pushLog("error", t("cast.log.reconnectFailed", { error: (e as Error).message }));
+      pushLog("error", t("cast.log.reconnectFailed", { error: userMessage((e as Error).message) }));
     }
   };
 
@@ -371,15 +353,6 @@ export default function Cast() {
                   ? t("cast.status.running", { serial })
                   : t("cast.status.idle")}
               </p>
-            </div>
-
-            <div>
-              <div className="mb-1.5 flex items-center gap-1.5 text-[12.5px] text-foreground/60">
-                <Terminal size={13} className="text-foreground/45" /> {t("cast.label.preview")}
-              </div>
-              <div className="rounded-xl bg-foreground/[0.03] p-3 font-mono text-[11.5px] leading-relaxed text-foreground/65 break-all">
-                scrcpy.exe {serial ? previewArgs(serial) : t("cast.preview.afterConnect")}
-              </div>
             </div>
 
             <Button

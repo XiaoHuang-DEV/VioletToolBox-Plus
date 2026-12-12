@@ -27,6 +27,7 @@ import {
 import { PageEmpty } from "../components/PageEmpty";
 import { api, onHostEvent } from "../lib/api";
 import { clampPercent } from "../lib/percent";
+import { userMessage } from "../lib/userMessage";
 import { startDoneWatchdog, doneTimeoutMessage, type DoneWatchdog } from "../lib/awaitDone";
 import { useI18n, type I18nKey } from "../i18n";
 
@@ -74,7 +75,7 @@ export default function Repair() {
     watchdogRef.current = null;
     setRunning(false);
     pushLog("warn", doneTimeoutMessage());
-    api.repairStop().catch((e) => pushLog("error", t("repair.watchdogStopFailed", { error: (e as Error).message })));
+    api.repairStop().catch((e) => pushLog("error", t("repair.watchdogStopFailed", { error: userMessage((e as Error).message) })));
   }, [pushLog, t]);
 
   // Clear the pending watchdog when the page unmounts.
@@ -123,7 +124,7 @@ export default function Repair() {
           pushLog("success", t("repair.log.resetDone"));
         } else {
           setStatusText(t("repair.status.failed"));
-          pushLog("error", `[Error] ${d?.error || t("repair.log.canceledOrFailed")}`);
+          pushLog("error", `[Error] ${userMessage(d?.error) || t("repair.log.canceledOrFailed")}`);
         }
       }
     });
@@ -136,8 +137,7 @@ export default function Repair() {
         const r = await api.toolPaths();
         const ok = !!r?.fastboot;
         setFastbootReady(ok);
-        const shortPath = r?.fastboot ? r.fastboot.split(/[\\/]/).slice(-2).join("/") : "";
-        pushLog(ok ? "success" : "warn", ok ? t("repair.log.fastbootTool", { path: shortPath }) : t("repair.log.fastbootMissing"));
+        pushLog(ok ? "success" : "warn", ok ? t("repair.log.fastbootTool") : t("repair.log.fastbootMissing"));
       } catch {
         setFastbootReady(false);
         pushLog("warn", t("repair.log.fastbootUnavailable"));
@@ -170,7 +170,7 @@ export default function Repair() {
         );
       } catch (e) {
         if (seq !== catalogSeqRef.current) return;
-        pushLog("error", t("repair.log.loadModelsFailed", { error: (e as Error).message }));
+        pushLog("error", t("repair.log.loadModelsFailed", { error: userMessage((e as Error).message) }));
         setStatusText(t("repair.status.loadModelsFailed"));
       } finally {
         if (seq === catalogSeqRef.current) setCatalogBusy(false);
@@ -199,7 +199,7 @@ export default function Repair() {
         if (s) await loadDevices(b, s);
       } catch (e) {
         if (seq !== catalogSeqRef.current) return;
-        pushLog("error", t("repair.log.loadSeriesFailed", { error: (e as Error).message }));
+        pushLog("error", t("repair.log.loadSeriesFailed", { error: userMessage((e as Error).message) }));
         setStatusText(t("repair.status.loadSeriesFailed"));
       } finally {
         if (seq === catalogSeqRef.current) setCatalogBusy(false);
@@ -242,7 +242,7 @@ export default function Repair() {
       setStatusText(t("repair.status.started"));
       pushLog("info", t("repair.log.accepted"));
     } catch (e) {
-      pushLog("error", `[Error] ${(e as Error).message}`);
+      pushLog("error", `[Error] ${userMessage((e as Error).message)}`);
       setStatusText(t("repair.status.repairFailed"));
       setRunning(false);
     }
@@ -258,7 +258,7 @@ export default function Repair() {
       pushLog(allow ? "warn" : "info", allow ? t("repair.log.userConfirmed") : t("repair.log.userCanceled"));
     } catch (e) {
       // Keep the dialog open so the user can retry instead of leaving the backend waiting.
-      pushLog("error", t("repair.log.confirmFailed", { error: (e as Error).message }));
+      pushLog("error", t("repair.log.confirmFailed", { error: userMessage((e as Error).message) }));
     }
   };
 

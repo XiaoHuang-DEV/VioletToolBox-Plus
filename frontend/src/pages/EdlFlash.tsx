@@ -46,6 +46,7 @@ import { PageEmpty } from "../components/PageEmpty";
 import { CheckboxOption } from "../components/Choice";
 import { SelectionCheckbox } from "../components/SelectionCheckbox";
 import { api, onHostEvent } from "../lib/api";
+import { userMessage } from "../lib/userMessage";
 import { clampPercent } from "../lib/percent";
 import {
   startDoneWatchdog,
@@ -268,7 +269,8 @@ export default function EdlFlashPage({
         if (!result.ok) throw new Error(result.error || t("edlFlash.error.taskFailed"));
         pushLog("success", t(successKey));
       } catch (e) {
-        pushLog("error", t(failKey, { error: (e as Error).message }));
+        console.error(e);
+        pushLog("error", t(failKey));
       } finally {
         watchdogRef.current?.clear();
         watchdogRef.current = null;
@@ -369,9 +371,9 @@ export default function EdlFlashPage({
     setOpBusy(true);
     try {
       const r = await api.edlRebootToEdl(port, storage);
-      if (!r?.ok) pushLog("error", r?.error || t("edlFlash.error.rebootSendFailed"));
+      if (!r?.ok) pushLog("error", userMessage(r?.error) || t("edlFlash.error.rebootSendFailed"));
     } catch (e) {
-      pushLog("error", t("edlFlash.error.rebootEdl", { error: (e as Error).message }));
+      pushLog("error", t("edlFlash.error.rebootEdl", { error: userMessage((e as Error).message) }));
     }
     setOpBusy(false);
   };
@@ -394,10 +396,10 @@ export default function EdlFlashPage({
           })
         );
       } else {
-        pushLog("error", r?.error || t("edlFlash.error.analyzeFailed"));
+        pushLog("error", userMessage(r?.error) || t("edlFlash.error.analyzeFailed"));
       }
     } catch (e) {
-      pushLog("error", t("edlFlash.error.analyzeFailedDetail", { error: (e as Error).message }));
+      pushLog("error", t("edlFlash.error.analyzeFailedDetail", { error: userMessage((e as Error).message) }));
     }
   };
 
@@ -420,10 +422,10 @@ export default function EdlFlashPage({
         osigFile: genOsigFile || undefined,
         destDir: genDir,
       });
-      if (r?.ok) pushLog("success", t("edlFlash.log.ocdtGenerated", { path: r.outputPath }));
-      else pushLog("error", r?.error || t("edlFlash.error.generateFailed"));
+      if (r?.ok) pushLog("success", t("edlFlash.log.ocdtGenerated"));
+      else pushLog("error", userMessage(r?.error) || t("edlFlash.error.generateFailed"));
     } catch (e) {
-      pushLog("error", t("edlFlash.error.generateFailedDetail", { error: (e as Error).message }));
+      pushLog("error", t("edlFlash.error.generateFailedDetail", { error: userMessage((e as Error).message) }));
     }
   };
 
@@ -435,11 +437,11 @@ export default function EdlFlashPage({
       if (r?.ok)
         pushLog(
           "success",
-          t("edlFlash.log.exported", { path: r.outputPath, ui: r.uiLines, comm: r.commLines })
+          t("edlFlash.log.exported")
         );
-      else pushLog("error", r?.error || t("edlFlash.error.exportFailed"));
+      else pushLog("error", userMessage(r?.error) || t("edlFlash.error.exportFailed"));
     } catch (e) {
-      pushLog("error", t("edlFlash.error.exportFailedDetail", { error: (e as Error).message }));
+      pushLog("error", t("edlFlash.error.exportFailedDetail", { error: userMessage((e as Error).message) }));
     }
   };
 
@@ -453,10 +455,10 @@ export default function EdlFlashPage({
         pushLog("success", t("edlFlash.log.portFound", { port: r.port }));
       } else {
         setPort(null);
-        pushLog("warn", r?.error || t("edlFlash.warn.portNotFound"));
+        pushLog("warn", userMessage(r?.error) || t("edlFlash.warn.portNotFound"));
       }
     } catch (e) {
-      pushLog("error", t("edlFlash.error.detectFailed", { error: (e as Error).message }));
+      pushLog("error", t("edlFlash.error.detectFailed", { error: userMessage((e as Error).message) }));
     }
     setPortBusy(false);
   };
@@ -508,10 +510,10 @@ export default function EdlFlashPage({
       if (r.ok) {
         pushLog("success", t("edlFlash.log.firehoseReady"));
       } else {
-        pushLog("error", r.error || t("edlFlash.error.enterFirehoseFailed"));
+        pushLog("error", userMessage(r.error) || t("edlFlash.error.enterFirehoseFailed"));
       }
     } catch (e) {
-      pushLog("error", t("edlFlash.error.enterFirehoseFailedDetail", { error: (e as Error).message }));
+      pushLog("error", t("edlFlash.error.enterFirehoseFailedDetail", { error: userMessage((e as Error).message) }));
     } finally {
       watchdog.clear();
       setFlashing(false);
@@ -526,17 +528,17 @@ export default function EdlFlashPage({
     if (!picked?.path) return;
     setPartitions([]);
     setOpBusy(true);
-    pushLog("info", t("edlFlash.log.decrypting", { path: picked.path }));
+    pushLog("info", t("edlFlash.log.decrypting"));
     try {
       const r = await api.vfLoadRomFile(picked.path);
       setRomFolder(r.imagesPath || r.romPath);
       setRawXmls((r.xmlFiles || []).map((x) => x.path));
       pushLog(
         "success",
-        t("edlFlash.log.romLoaded", { path: r.romPath, count: r.xmlFiles?.length ?? 0 })
+        t("edlFlash.log.romLoaded", { count: r.xmlFiles?.length ?? 0 })
       );
     } catch (e) {
-      pushLog("error", t("edlFlash.error.romDecryptFailed", { error: (e as Error).message }));
+      pushLog("error", t("edlFlash.error.romDecryptFailed", { error: userMessage((e as Error).message) }));
     } finally {
       setOpBusy(false);
     }
@@ -581,7 +583,7 @@ export default function EdlFlashPage({
       pushLog("info", t("edlFlash.log.parsedPartitions", { count: parsed?.length ?? 0 }));
     } catch (e) {
       setPartitions([]);
-      pushLog("error", t("edlFlash.error.parseFailed", { error: (e as Error).message }));
+      pushLog("error", t("edlFlash.error.parseFailed", { error: userMessage((e as Error).message) }));
     }
   };
 
@@ -636,7 +638,7 @@ export default function EdlFlashPage({
       );
       pushLog("success", t("edlFlash.log.tableRead", { count: rows.length }));
     } catch (e) {
-      pushLog("error", t("edlFlash.error.tableReadFailed", { error: (e as Error).message }));
+      pushLog("error", t("edlFlash.error.tableReadFailed", { error: userMessage((e as Error).message) }));
     }
     setOpBusy(false);
   };
@@ -664,7 +666,7 @@ export default function EdlFlashPage({
           exportXml,
           storage,
         }),
-      { count: sel.length, dir: dir.path }
+      { count: sel.length }
     );
   };
 
@@ -774,7 +776,7 @@ export default function EdlFlashPage({
       await api.edlStop();
       pushLog("success", t("edlFlash.log.stopped"));
     } catch (e) {
-      pushLog("error", t("edlFlash.error.stopFailed", { error: (e as Error).message }));
+      pushLog("error", t("edlFlash.error.stopFailed", { error: userMessage((e as Error).message) }));
     }
   };
 
@@ -1035,7 +1037,7 @@ export default function EdlFlashPage({
       });
       pushLog("info", t("edlFlash.log.bugReportOpened"));
     } catch (e) {
-      pushLog("error", t("edlFlash.error.bugReportOpenFailed", { error: (e as Error).message }));
+      pushLog("error", t("edlFlash.error.bugReportOpenFailed", { error: userMessage((e as Error).message) }));
     }
   };
 
@@ -1223,7 +1225,7 @@ export default function EdlFlashPage({
                       const r = await api.folderPick(t("edlFlash.pick.romFolder"));
                       if (r?.path) {
                         setRomFolder(r.path);
-                        pushLog("success", t("edlFlash.log.romDir", { path: r.path }));
+                        pushLog("success", t("edlFlash.log.romDir"));
                       }
                     }}
                   >

@@ -33,6 +33,7 @@ import {
 import { PageEmpty } from "../components/PageEmpty";
 import ConfirmDialog, { ConfirmSpec } from "../components/ConfirmDialog";
 import { api, onHostEvent, type RomLinkOption } from "../lib/api";
+import { userMessage } from "../lib/userMessage";
 import { useI18n, type I18nKey } from "../i18n";
 import {
   startDoneWatchdogBudget,
@@ -114,8 +115,6 @@ const BRAND_OPTIONS: Record<PackageType, string[]> = {
   afterSales: ["OPPO", "OnePlus", "Realme", "Xiaomi", "Redmi", "魅族"], // i18n-ignore: backend brand protocol values sent to the ROM API; kept verbatim
 };
 
-// Legacy ROM backend default address (overridable via env: VIOLET_ROM_API_BASE)
-const ROM_API_BASE = "https://violettool.top/rom-api";
 
 export default function Rom() {
   const { t } = useI18n();
@@ -215,11 +214,11 @@ export default function Rom() {
       if (d.ok) {
         setExtractResult(d.imagePath ?? null);
         setExtractProgress(100);
-        pushLog("success", t("rom.log.extractDone", { path: d.imagePath ?? "" }));
+        pushLog("success", t("rom.log.extractDone"));
         toast.success(t("rom.toast.extractDone"));
       } else {
         setExtractResult(null);
-        pushLog("error", t("rom.log.extractFailed", { error: d.error || t("rom.log.unknownError") }));
+        pushLog("error", t("rom.log.extractFailed", { error: userMessage(d.error) || t("rom.log.unknownError") }));
         toast.danger(t("rom.toast.extractFailed"));
       }
     },
@@ -296,7 +295,7 @@ export default function Rom() {
       } catch (e) {
         if (seq !== seriesSeqRef.current) return;
         setSeriesList([]);
-        pushLog("warn", t("rom.log.seriesLoadFailed", { error: (e as Error).message }));
+        pushLog("warn", t("rom.log.seriesLoadFailed", { error: userMessage((e as Error).message) }));
       } finally {
         if (seq === seriesSeqRef.current) setLoadingSeries(false);
       }
@@ -317,7 +316,7 @@ export default function Rom() {
       } catch (e) {
         if (seq !== devicesSeqRef.current) return;
         setDeviceList([]);
-        pushLog("warn", t("rom.log.devicesLoadFailed", { error: (e as Error).message }));
+        pushLog("warn", t("rom.log.devicesLoadFailed", { error: userMessage((e as Error).message) }));
       } finally {
         if (seq === devicesSeqRef.current) setLoadingDevices(false);
       }
@@ -338,7 +337,7 @@ export default function Rom() {
       } catch (e) {
         if (seq !== versionsSeqRef.current) return;
         setVersionList([]);
-        pushLog("warn", t("rom.log.versionsLoadFailed", { error: (e as Error).message }));
+        pushLog("warn", t("rom.log.versionsLoadFailed", { error: userMessage((e as Error).message) }));
       } finally {
         if (seq === versionsSeqRef.current) setLoadingVersions(false);
       }
@@ -453,8 +452,8 @@ export default function Rom() {
     } catch (e) {
       if (seq !== resolveSeqRef.current) return;
       setResult(null);
-      pushLog("error", t("rom.log.resolveFailed", { error: (e as Error).message }));
-      toast.danger(t("rom.toast.resolveFailed", { error: (e as Error).message }));
+      pushLog("error", t("rom.log.resolveFailed", { error: userMessage((e as Error).message) }));
+      toast.danger(t("rom.toast.resolveFailed", { error: userMessage((e as Error).message) }));
     } finally {
       if (seq === resolveSeqRef.current) setResolving(false);
     }
@@ -505,10 +504,10 @@ export default function Rom() {
       if (r?.ok) {
         pushLog("success", t("rom.log.launched", { label }));
       } else {
-        pushLog("error", t("rom.log.launchFailed", { label, error: r?.error || t("rom.error.programNotFound") }));
+        pushLog("error", t("rom.log.launchFailed", { label, error: userMessage(r?.error) || t("rom.error.programNotFound") }));
       }
     } catch (e) {
-      pushLog("error", t("rom.log.launchFailed", { label, error: (e as Error).message }));
+      pushLog("error", t("rom.log.launchFailed", { label, error: userMessage((e as Error).message) }));
     }
   };
 
@@ -541,13 +540,13 @@ export default function Rom() {
         toast.success(t("rom.toast.lenovoFound", { count: (r.items || []).length }));
       } else {
         setLenovoResult(null);
-        pushLog("error", t("rom.log.lenovoFailed", { error: r?.error || t("rom.log.unknownError") }));
+        pushLog("error", t("rom.log.lenovoFailed", { error: userMessage(r?.error) || t("rom.log.unknownError") }));
         toast.danger(t("rom.toast.lenovoFailed"));
       }
     } catch (e) {
       if (seq !== lenovoSeqRef.current) return;
       setLenovoResult(null);
-      pushLog("error", t("rom.log.lenovoFailed", { error: (e as Error).message }));
+      pushLog("error", t("rom.log.lenovoFailed", { error: userMessage((e as Error).message) }));
       toast.danger(t("rom.toast.lenovoFailed"));
     } finally {
       if (seq === lenovoSeqRef.current) setLenovoLoading(false);
@@ -588,7 +587,7 @@ export default function Rom() {
     setExtracting(true);
     setExtractProgress(0);
     setExtractResult(null);
-    pushLog("info", t("rom.log.extractStart", { partition: extractPartition, dir: extractDir.trim() }));
+    pushLog("info", t("rom.log.extractStart", { partition: extractPartition }));
     try {
       const r = await api.romExtractPartition({
         packageType,
@@ -617,14 +616,14 @@ export default function Rom() {
         watchdogRef.current?.clear();
         watchdogRef.current = null;
         setExtracting(false);
-        pushLog("error", t("rom.log.extractStartFailed", { error: r?.error || t("rom.log.unknownError") }));
+        pushLog("error", t("rom.log.extractStartFailed", { error: userMessage(r?.error) || t("rom.log.unknownError") }));
         toast.danger(t("rom.toast.extractStartFailed"));
       }
     } catch (e) {
       watchdogRef.current?.clear();
       watchdogRef.current = null;
       setExtracting(false);
-      pushLog("error", t("rom.log.extractStartFailed", { error: (e as Error).message }));
+      pushLog("error", t("rom.log.extractStartFailed", { error: userMessage((e as Error).message) }));
       toast.danger(t("rom.toast.extractStartFailed"));
     }
   };
@@ -650,7 +649,7 @@ export default function Rom() {
     const r = await api.folderPick(t("rom.pick.saveDir"));
     if (r?.path) {
       setExtractDir(r.path);
-      pushLog("info", t("rom.log.saveDir", { path: r.path }));
+      pushLog("info", t("rom.log.saveDir"));
     }
   };
 
@@ -703,7 +702,7 @@ export default function Rom() {
         </div>
         <div className="flex items-center gap-3">
           <Chip color="default" variant="soft" size="md">
-            {t("rom.card.dataSource", { base: ROM_API_BASE })}
+            {t("rom.card.dataSource")}
           </Chip>
           <Chip
             color={resolving ? "accent" : result ? "success" : "default"}
@@ -1108,7 +1107,7 @@ export default function Rom() {
         {/* Notice bar */}
         <div className="rounded-2xl border border-foreground/10 bg-surface p-3 text-[12px] leading-relaxed text-foreground/50">
           <span className="font-semibold text-foreground/70">{t("rom.notice.title")}</span>
-          {t("rom.notice.body", { base: ROM_API_BASE })}
+          {t("rom.notice.body")}
         </div>
 
         {/* ROM-16: network troubleshooting — manual hint plus an elevated DNS repair action */}

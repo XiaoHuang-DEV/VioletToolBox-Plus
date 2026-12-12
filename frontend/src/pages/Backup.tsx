@@ -35,6 +35,7 @@ import { api, DeviceInfo, EMPTY_DEVICE } from "../lib/api";
 import { useI18n } from "../i18n";
 import { parseContactQueryLine } from "../lib/contacts";
 import { sanitizeDeviceFileName } from "../lib/devicePath";
+import { redactDetail, userMessage } from "../lib/userMessage";
 
 /* ===== Backup endpoint constants ===== */
 /** Photo source directory (PhonePhotoPath) */
@@ -202,13 +203,13 @@ export default function Backup() {
       const r = await api.toolPaths();
       if (r?.adb) {
         setAdbPath(r.adb);
-        pushLog("success", t("backup.log.adbFound", { path: r.adb }));
+        pushLog("success", t("backup.log.adbFound"));
         return r.adb;
       }
       pushLog("warn", t("backup.log.adbMissing"));
       return null;
     } catch (e) {
-      pushLog("error", t("backup.log.adbResolveFailed", { error: (e as Error).message }));
+      pushLog("error", t("backup.log.adbResolveFailed", { error: userMessage((e as Error).message) }));
       return null;
     } finally {
       setAdbPending(false);
@@ -256,7 +257,7 @@ export default function Backup() {
           : t("backup.log.noneFound")
       );
     } catch (e) {
-      pushLog("error", t("backup.log.listFailed", { error: (e as Error).message }));
+      pushLog("error", t("backup.log.listFailed", { error: userMessage((e as Error).message) }));
     }
     setLoadingList(false);
   };
@@ -285,7 +286,7 @@ export default function Backup() {
     setTotal(selected.length);
     let okCount = 0;
     const fails: string[] = [];
-    pushLog("info", t("backup.log.backupStart", { count: selected.length, dir: targetDir }));
+    pushLog("info", t("backup.log.backupStart", { count: selected.length }));
 
     for (const f of selected) {
       const localPath = `${targetDir.replace(/[\\/]+$/, "")}\\${f.name}`;
@@ -296,18 +297,18 @@ export default function Backup() {
           pushLog("success", `✓ ${f.name}`);
         } else {
           fails.push(f.name);
-          pushLog("error", t("backup.log.itemFailed", { name: f.name, error: (r.err || r.out || t("backup.log.unknownError")).trim() }));
+          pushLog("error", t("backup.log.itemFailed", { name: f.name, error: redactDetail((r.err || r.out || t("backup.log.unknownError")).trim()) }));
         }
       } catch (e) {
         fails.push(f.name);
-        pushLog("error", t("backup.log.itemFailed", { name: f.name, error: (e as Error).message }));
+        pushLog("error", t("backup.log.itemFailed", { name: f.name, error: userMessage((e as Error).message) }));
       }
       setDone((d) => d + 1);
     }
 
     pushLog(
       fails.length === 0 ? "success" : "warn",
-      t("backup.log.backupDone", { ok: okCount, failed: fails.length, dir: targetDir })
+      t("backup.log.backupDone", { ok: okCount, failed: fails.length })
     );
     if (fails.length === 0) {
       toastOk(t("backup.toast.backupDone", { ok: okCount }));
@@ -333,7 +334,7 @@ export default function Backup() {
       setContacts(rows);
       pushLog(rows.length ? "success" : "warn", t("backup.log.contactsRead", { count: rows.length }));
     } catch (e) {
-      pushLog("error", t("backup.log.contactsReadFailed", { error: (e as Error).message }));
+      pushLog("error", t("backup.log.contactsReadFailed", { error: userMessage((e as Error).message) }));
     }
     setRunning(false);
   };
@@ -343,7 +344,7 @@ export default function Backup() {
     const r = await api.filePick(t("backup.pick.vcfTitle"), t("backup.filter.vcf"));
     if (r?.path) {
       setVcfPath(r.path);
-      pushLog("info", t("backup.log.pickedVcf", { path: r.path }));
+      pushLog("info", t("backup.log.pickedVcf"));
     }
   };
 
@@ -367,10 +368,10 @@ export default function Backup() {
       if (up.code === 0 && !(up.err || "").includes("error")) {
         pushLog("success", t("backup.log.vcfUploaded", { fileName }));
       } else {
-        pushLog("error", t("backup.log.uploadFailed", { error: (up.err || up.out || t("backup.log.unknownError")).trim() }));
+        pushLog("error", t("backup.log.uploadFailed", { error: redactDetail((up.err || up.out || t("backup.log.unknownError")).trim()) }));
       }
     } catch (e) {
-      pushLog("error", t("backup.log.uploadFailed", { error: (e as Error).message }));
+      pushLog("error", t("backup.log.uploadFailed", { error: userMessage((e as Error).message) }));
     }
     setRunning(false);
   };
@@ -385,15 +386,15 @@ export default function Backup() {
     try {
       const res = await api.contactsExportVcf(savePath);
       if (res.ok) {
-        pushLog("success", t("backup.log.exportDone", { count: res.count, path: savePath }));
+        pushLog("success", t("backup.log.exportDone", { count: res.count }));
         toastOk(t("backup.toast.exportDone", { count: res.count }), savePath);
       } else {
-        pushLog("error", t("backup.log.exportFailed", { error: res.error || t("backup.log.unknownError") }));
-        toastDanger(t("backup.toast.exportFailed"), res.error || t("backup.log.unknownError"));
+        pushLog("error", t("backup.log.exportFailed", { error: userMessage(res.error) || t("backup.log.unknownError") }));
+        toastDanger(t("backup.toast.exportFailed"), userMessage(res.error) || t("backup.log.unknownError"));
       }
     } catch (e) {
-      pushLog("error", t("backup.log.exportFailed", { error: (e as Error).message }));
-      toastDanger(t("backup.toast.exportFailed"), (e as Error).message);
+      pushLog("error", t("backup.log.exportFailed", { error: userMessage((e as Error).message) }));
+      toastDanger(t("backup.toast.exportFailed"), userMessage((e as Error).message));
     }
     setRunning(false);
   };
@@ -619,7 +620,7 @@ export default function Backup() {
                         const r = await api.folderPick(t("backup.pick.saveTitle", { kind: kindLabel() }));
                         if (r?.path) {
                           setDestDir(r.path);
-                          pushLog("info", t("backup.log.saveDir", { path: r.path }));
+                          pushLog("info", t("backup.log.saveDir"));
                         }
                       }}
                     >

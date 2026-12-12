@@ -31,6 +31,7 @@ import {
 } from "lucide-react";
 import { PageEmpty } from "../components/PageEmpty";
 import { api, onHostEvent } from "../lib/api";
+import { userMessage } from "../lib/userMessage";
 import { useI18n, type I18nKey } from "../i18n";
 
 interface LogLine {
@@ -47,62 +48,53 @@ interface ResourceItem {
 const CATEGORIES: {
   key: string;
   labelKey: I18nKey;
-  src: string;
   icon: typeof HardDrive;
 }[] = [
   {
     key: "driver",
     labelKey: "downloadZone.category.driver",
-    src: "https://gitee.com/smartpaocai/smart-tool/blob/master/download/qudong.json",
     icon: HardDrive,
   },
   {
     key: "root",
     labelKey: "downloadZone.category.root",
-    src: "https://gitee.com/smartpaocai/smart-tool/blob/master/download/rootmanager.json",
     icon: ShieldCheck,
   },
   {
     key: "kernel4",
     labelKey: "downloadZone.category.kernel4",
-    src: "https://gitee.com/smartpaocai/smart-tool/blob/master/download/kernel4.json",
     icon: Cpu,
   },
   {
     key: "oneplusak3",
     labelKey: "downloadZone.category.oneplusAk3",
-    src: "https://gitee.com/smartpaocai/smart-tool/blob/master/download/oneplusak3",
     icon: FolderArchive,
   },
   {
     key: "oujiaak3",
     labelKey: "downloadZone.category.oujiaAk3",
-    src: "https://gitee.com/smartpaocai/smart-tool/blob/master/download/oujia.json",
     icon: FolderArchive,
   },
   {
     key: "androidak3",
     labelKey: "downloadZone.category.androidAk3",
-    src: "https://gitee.com/smartpaocai/smart-tool/blob/master/download/android.json",
     icon: FolderArchive,
   },
   {
     key: "software",
     labelKey: "downloadZone.category.software",
-    src: "https://gitee.com/smartpaocai/smart-tool/blob/master/download/apk.json",
     icon: Wrench,
   },
   {
     key: "userupload",
     labelKey: "downloadZone.category.userUpload",
-    src: "https://violettool.top/public.json",
     icon: CloudUpload,
   },
 ];
 
-const LAUNCHERS: { key: "neko" | "ndm"; labelKey: I18nKey; note: string; icon: typeof Download }[] = [
-  { key: "neko", labelKey: "downloadZone.launcher.neko", note: "exe/Neko.exe", icon: Download },
-  { key: "ndm", labelKey: "downloadZone.launcher.ndm", note: "NDM.exe", icon: DownloadCloud },
+const LAUNCHERS: { key: "neko" | "ndm"; labelKey: I18nKey; icon: typeof Download }[] = [
+  { key: "neko", labelKey: "downloadZone.launcher.neko", icon: Download },
+  { key: "ndm", labelKey: "downloadZone.launcher.ndm", icon: DownloadCloud },
 ];
 
 export default function DownloadZone() {
@@ -151,16 +143,16 @@ export default function DownloadZone() {
         pushLog("success", t("downloadZone.log.loaded", { count: r.items.length, label: t(cat.labelKey) }));
       } else {
         setZoneStatus("error");
-        setLoadError(r?.error || t("downloadZone.log.noEntries"));
-        pushLog("warn", r?.error || t("downloadZone.log.listEmpty"));
-        toast.warning(t("downloadZone.toast.listEmpty", { label: t(cat.labelKey) }), { description: r?.error });
+        setLoadError(userMessage(r?.error) || t("downloadZone.log.noEntries"));
+        pushLog("warn", userMessage(r?.error) || t("downloadZone.log.listEmpty"));
+        toast.warning(t("downloadZone.toast.listEmpty", { label: t(cat.labelKey) }), { description: userMessage(r?.error) || undefined });
       }
     } catch (e) {
       if (seq !== loadSeqRef.current) return;
       setZoneStatus("error");
-      setLoadError((e as Error).message);
-      pushLog("error", t("downloadZone.log.fetchFailed", { label: t(cat.labelKey), error: (e as Error).message }));
-      toast.danger(t("downloadZone.toast.fetchFailed", { label: t(cat.labelKey) }), { description: (e as Error).message });
+      setLoadError(userMessage((e as Error).message));
+      pushLog("error", t("downloadZone.log.fetchFailed", { label: t(cat.labelKey), error: userMessage((e as Error).message) }));
+      toast.danger(t("downloadZone.toast.fetchFailed", { label: t(cat.labelKey) }), { description: userMessage((e as Error).message) });
     } finally {
       if (seq === loadSeqRef.current) setLoading(false);
     }
@@ -175,8 +167,8 @@ export default function DownloadZone() {
       await api.shellOpenExternal(item.url);
       pushLog("info", t("downloadZone.log.opened", { url: item.url }));
     } catch (e) {
-      pushLog("error", t("downloadZone.log.openFailed", { error: (e as Error).message }));
-      toast.danger(t("downloadZone.toast.openFailed"), { description: (e as Error).message });
+      pushLog("error", t("downloadZone.log.openFailed", { error: userMessage((e as Error).message) }));
+      toast.danger(t("downloadZone.toast.openFailed"), { description: userMessage((e as Error).message) });
     }
   };
 
@@ -188,11 +180,11 @@ export default function DownloadZone() {
         pushLog("success", t("downloadZone.log.launched", { label: t(l.labelKey) }));
         toast.success(t("downloadZone.toast.launched", { label: t(l.labelKey) }));
       } else {
-        pushLog("error", r?.error || t("downloadZone.log.exeMissing", { exe: l.key.toUpperCase() }));
-        toast.warning(r?.error || t("downloadZone.log.exeMissing", { exe: l.key.toUpperCase() }));
+        pushLog("error", userMessage(r?.error) || t("downloadZone.log.exeMissing"));
+        toast.warning(userMessage(r?.error) || t("downloadZone.log.exeMissing"));
       }
     } catch (e) {
-      pushLog("error", t("downloadZone.log.launchFailed", { label: t(l.labelKey), error: (e as Error).message }));
+      pushLog("error", t("downloadZone.log.launchFailed", { label: t(l.labelKey), error: userMessage((e as Error).message) }));
     }
   };
 
@@ -200,7 +192,7 @@ export default function DownloadZone() {
     try {
       await api.shellOpenExternal("https://violettool.top/upload.html");
     } catch (e) {
-      pushLog("error", t("downloadZone.log.openSiteFailed", { error: (e as Error).message }));
+      pushLog("error", t("downloadZone.log.openSiteFailed", { error: userMessage((e as Error).message) }));
     }
   };
 
@@ -249,9 +241,6 @@ export default function DownloadZone() {
                   </div>
                   <div className="w-full min-w-0">
                     <div className="truncate text-[13.5px] font-semibold">{t(c.labelKey)}</div>
-                    <div className="mt-0.5 truncate text-[11px] text-foreground/45" title={c.src}>
-                      {c.src}
-                    </div>
                   </div>
                 </Card.Content>
                 <Card.Footer className="pt-0">
@@ -283,7 +272,6 @@ export default function DownloadZone() {
               <Button key={l.key} variant="outline" size="sm" onPress={() => launchExe(l)}>
                 <Icon size={14} />
                 {t(l.labelKey)}
-                <span className="text-foreground/40">({l.note})</span>
               </Button>
             );
           })}
@@ -323,9 +311,6 @@ export default function DownloadZone() {
                     <p className="text-[12.5px] font-medium text-foreground/70">{t("downloadZone.error.loadFailed")}</p>
                     <p className="max-w-md text-[12px] leading-relaxed text-foreground/45">
                       {loadError || t("downloadZone.error.retry")}
-                      {" · "}
-                      {t("downloadZone.error.source")}
-                      {active.src}
                     </p>
                   </>
                 ) : (

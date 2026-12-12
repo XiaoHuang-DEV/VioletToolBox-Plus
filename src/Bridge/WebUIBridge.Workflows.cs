@@ -2394,7 +2394,7 @@ namespace WpfApp1
                     }
                     else
                     {
-                        PushEventSafe("transfer.done", new { ok = false, error = $"adb 退出码 {process.ExitCode}", operation = transferTail.Operation, epoch = transferTail.Epoch });
+                        PushEventSafe("transfer.done", new { ok = false, error = "传输未完成，请重试。", operation = transferTail.Operation, epoch = transferTail.Epoch });
                     }
                 }
                 catch (OperationCanceledException)
@@ -2873,7 +2873,7 @@ namespace WpfApp1
                 using var resp = await BridgeHttp.PostAsync(LenovoPackageQueryUrl, content);
                 var body = await ReadBoundedStringAsync(resp);
                 if (!resp.IsSuccessStatusCode)
-                    return new { ok = false, items = Array.Empty<object>(), error = $"HTTP {(int)resp.StatusCode}" };
+                    return new { ok = false, items = Array.Empty<object>(), error = "服务暂时不可用，请稍后重试。" };
                 using var pdoc = JsonDocument.Parse(body);
                 if (TryGetInt(pdoc.RootElement, "code") != 200 ||
                     !pdoc.RootElement.TryGetProperty("data", out var pData))

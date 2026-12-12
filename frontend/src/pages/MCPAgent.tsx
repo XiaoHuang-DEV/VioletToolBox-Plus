@@ -8,7 +8,6 @@ import {
   toast,
 } from "@heroui/react";
 import {
-  Braces,
   Check,
   Clipboard,
   Cpu,
@@ -16,7 +15,6 @@ import {
   RefreshCw,
   ShieldAlert,
   ShieldCheck,
-  Terminal,
   Workflow,
 } from "lucide-react";
 import { api, isBridgeAvailable } from "../lib/api";
@@ -27,8 +25,8 @@ import { useI18n } from "../i18n";
 // Exposes the registered flashing / repair tools over a standard MCP stdio
 // server (`--mcp-stdio`); any MCP-compatible agent can connect and call them.
 
-// stdio launch command (resolved against the actual install directory)
-const EXE_COMMAND = "VioletToolBox.exe";
+// Stdio launch payload copied into the client's MCP config; the install path
+// marker below is replaced by the user on their own machine.
 const INSTALL_PLACEHOLDER = "<安装目录>"; // i18n-ignore: install path placeholder rendered verbatim inside the example config JSON.
 
 const STDIO_CONFIG = `{
@@ -71,14 +69,6 @@ function CopyBtn({ text, label }: { text: string; label?: string }) {
   );
 }
 
-function CodeBlock({ code }: { code: string }) {
-  return (
-    <pre className="overflow-x-auto rounded-xl bg-foreground/[0.04] p-3 font-mono text-[11.5px] leading-relaxed text-foreground/75">
-      {code}
-    </pre>
-  );
-}
-
 export default function MCPAgent() {
   const { t } = useI18n();
   const [tools, setTools] = useState<McpToolInfo[] | null>(null);
@@ -86,8 +76,6 @@ export default function MCPAgent() {
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
-  // The tool list and destructive flags come from the backend ToolRegistry via
-  // `mcp.listTools`; this page keeps no hand-maintained fallback set.
   const loadTools = useCallback(async () => {
     setLoading(true);
     setError(null);
@@ -105,7 +93,7 @@ export default function MCPAgent() {
       setDestructiveCount(
         typeof res?.destructiveCount === "number"
           ? res.destructiveCount
-          : list.filter((t) => t.destructive).length
+          : list.filter((tool) => tool.destructive).length
       );
     } catch (e) {
       setTools(null);
@@ -118,17 +106,10 @@ export default function MCPAgent() {
 
   useEffect(() => {
     // loadTools is shared with the manual reload button; setState updates the
-    // tool list after the awaited bridge call resolves.
+    // tool count after the awaited bridge call resolves.
     // eslint-disable-next-line react-hooks/set-state-in-effect
     void loadTools();
   }, [loadTools]);
-
-  const destructiveTools = (tools ?? [])
-    .filter((t) => t.destructive)
-    .sort((a, b) => a.name.localeCompare(b.name));
-  const sortedTools = (tools ?? [])
-    .slice()
-    .sort((a, b) => a.name.localeCompare(b.name));
 
   const renderRetry = (
     <Button variant="secondary" size="sm" onPress={() => void loadTools()} isDisabled={loading}>
@@ -150,7 +131,7 @@ export default function MCPAgent() {
         </div>
         <div className="flex shrink-0 items-center gap-3">
           <Chip color="success" variant="soft" size="md">
-            <Workflow size={13} /> MCP Server · stdio
+            <Workflow size={13} /> MCP Server
           </Chip>
           <Chip color="accent" variant="soft" size="md">
             <Cpu size={13} /> {loading
@@ -170,72 +151,33 @@ export default function MCPAgent() {
         </div>
       </div>
 
-      {/* Launch method + connection config */}
-      <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
-        {/* Launch command */}
-        <Card>
-          <Card.Header>
-            <h2 className="card__title flex items-center gap-2 text-[15px]">
-              <Terminal size={16} className="text-accent" /> {t("mcpAgent.card.launch")}
-            </h2>
-          </Card.Header>
-          <Card.Content className="flex flex-col gap-3">
-            <p className="text-[12.5px] leading-relaxed text-foreground/55">
-              {t("mcpAgent.card.launchDesc")}
-            </p>
-            <CodeBlock code={`${EXE_COMMAND} --mcp-stdio`} />
-            <Alert status="accent">
+      {/* Connection setup */}
+      <Card>
+        <Card.Header>
+          <h2 className="card__title flex items-center gap-2 text-[15px]">
+            <PlugZap size={16} className="text-accent" /> {t("mcpAgent.card.config")}
+          </h2>
+        </Card.Header>
+        <Card.Content className="flex flex-col gap-3">
+          <p className="text-[12.5px] leading-relaxed text-foreground/55">
+            {t("mcpAgent.card.configDesc1")}
+          </p>
+          <div className="flex gap-2">
+            <CopyBtn text={STDIO_CONFIG} label={t("mcpAgent.button.copyConfig")} />
+          </div>
+          {error && (
+            <Alert status="danger">
               <Alert.Indicator />
               <Alert.Content>
-                <Alert.Description>
-                  {t("mcpAgent.alert.path", { placeholder: INSTALL_PLACEHOLDER })}
-                </Alert.Description>
+                <Alert.Description>{error}</Alert.Description>
               </Alert.Content>
+              <div className="mt-2">{renderRetry}</div>
             </Alert>
-            <div className="flex gap-2">
-              <CopyBtn text={`${EXE_COMMAND} --mcp-stdio`} label={t("mcpAgent.button.copyCommand")} />
-            </div>
-            <div className="rounded-xl border border-foreground/10 bg-foreground/[0.02] p-3 text-[11.5px] leading-relaxed text-foreground/50">
-              <p className="mb-1.5 font-medium text-foreground/65">{t("mcpAgent.steps.title")}</p>
-              <ol className="list-decimal space-y-1 ps-4">
-                <li>{t("mcpAgent.steps.step1")}</li>
-                <li>{t("mcpAgent.steps.step2")}</li>
-                <li>{t("mcpAgent.steps.step3")}</li>
-              </ol>
-            </div>
-          </Card.Content>
-        </Card>
+          )}
+        </Card.Content>
+      </Card>
 
-        {/* Connection config */}
-        <Card>
-          <Card.Header>
-            <h2 className="card__title flex items-center gap-2 text-[15px]">
-              <PlugZap size={16} className="text-accent" /> {t("mcpAgent.card.config")}
-            </h2>
-          </Card.Header>
-          <Card.Content className="flex flex-col gap-3">
-            <p className="text-[12.5px] leading-relaxed text-foreground/55">
-              {t("mcpAgent.card.configDesc1")}
-              <span className="font-mono"> claude_desktop_config.json</span> /
-              {t("mcpAgent.card.configCursor")} <span className="font-mono">mcp.json</span> {t("mcpAgent.card.configDesc2")}
-            </p>
-            <CodeBlock code={STDIO_CONFIG} />
-            <Alert status="warning">
-              <Alert.Indicator />
-              <Alert.Content>
-                <Alert.Description>
-                  {t("mcpAgent.alert.config", { placeholder: INSTALL_PLACEHOLDER })}
-                </Alert.Description>
-              </Alert.Content>
-            </Alert>
-            <div className="flex gap-2">
-              <CopyBtn text={STDIO_CONFIG} label={t("mcpAgent.button.copyConfig")} />
-            </div>
-          </Card.Content>
-        </Card>
-      </div>
-
-      {/* Security notes */}
+      {/* Safety notes */}
       <Card className="mt-3">
         <Card.Header>
           <h2 className="card__title flex items-center gap-2 text-[15px]">
@@ -244,70 +186,18 @@ export default function MCPAgent() {
         </Card.Header>
         <Card.Content className="flex flex-col gap-3">
           <p className="text-[12.5px] leading-relaxed text-foreground/60">
-            {t("mcpAgent.security.p1")}
-            <span className="font-mono">confirm</span>
-            {t("mcpAgent.security.p2")}
-            <span className="font-mono">super / system / gpt / abl / xbl / vbmeta / modem</span>
-            {t("mcpAgent.security.p3")}
+            {t("mcpAgent.security.notice")}
           </p>
-          {error ? (
-            <Alert status="danger">
-              <Alert.Indicator />
-              <Alert.Content>
-                <Alert.Description>{error}</Alert.Description>
-              </Alert.Content>
-              <div className="mt-2">{renderRetry}</div>
-            </Alert>
-          ) : loading ? (
+          {loading ? (
             <p className="text-[12.5px] text-foreground/45">{t("mcpAgent.loading.destructive")}</p>
-          ) : destructiveTools.length === 0 ? (
+          ) : destructiveCount === null ? (
+            <p className="text-[12.5px] text-foreground/45">{t("mcpAgent.chip.destructiveUnavailable")}</p>
+          ) : destructiveCount === 0 ? (
             <p className="text-[12.5px] text-foreground/45">{t("mcpAgent.empty.noDestructive")}</p>
           ) : (
-            <div className="flex flex-wrap gap-1.5">
-              {destructiveTools.map((t) => (
-                <Chip key={t.name} color="danger" variant="soft" size="sm">
-                  <span className="font-mono">{t.name}</span>
-                </Chip>
-              ))}
-            </div>
-          )}
-        </Card.Content>
-      </Card>
-
-      {/* Tool list */}
-      <Card className="mt-3">
-        <Card.Header>
-          <h2 className="card__title flex items-center gap-2 text-[15px]">
-            <Braces size={16} className="text-accent" /> {t("mcpAgent.card.tools")}
-          </h2>
-        </Card.Header>
-        <Card.Content>
-          {error ? (
-            <Alert status="danger">
-              <Alert.Indicator />
-              <Alert.Content>
-                <Alert.Description>{error}</Alert.Description>
-              </Alert.Content>
-              <div className="mt-2">{renderRetry}</div>
-            </Alert>
-          ) : loading ? (
-            <p className="text-[12.5px] text-foreground/45">{t("mcpAgent.loading.tools")}</p>
-          ) : sortedTools.length === 0 ? (
-            <p className="text-[12.5px] text-foreground/45">{t("mcpAgent.empty.noTools")}</p>
-          ) : (
-            <div className="flex flex-wrap gap-1.5">
-              {sortedTools.map((tool) => (
-                <Chip
-                  key={tool.name}
-                  color={tool.destructive ? "danger" : "accent"}
-                  variant="soft"
-                  size="sm"
-                >
-                  <span className="font-mono">{tool.name}</span>
-                  {tool.destructive && t("mcpAgent.destructiveMark")}
-                </Chip>
-              ))}
-            </div>
+            <p className="text-[12.5px] text-foreground/45">
+              {t("mcpAgent.security.countNote", { count: destructiveCount })}
+            </p>
           )}
         </Card.Content>
       </Card>

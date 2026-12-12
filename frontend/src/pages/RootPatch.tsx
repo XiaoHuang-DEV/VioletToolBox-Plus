@@ -12,6 +12,7 @@ import {
 } from "@heroui/react";
 import { FileKey2, FolderOpen, ShieldAlert, Smartphone, Wrench } from "lucide-react";
 import { api, onHostEvent } from "../lib/api";
+import { userMessage } from "../lib/userMessage";
 import {
   PATCH_SCHEMES,
   describePlan,
@@ -162,7 +163,7 @@ export default function RootPatch() {
         const r = await api.patchSchemes();
         if (r?.ok) setManagers(r.schemes ?? []);
       } catch (e) {
-        pushLog("error", t("rootPatch.error.schemesLoadFailed", { error: (e as Error).message }));
+        pushLog("error", t("rootPatch.error.schemesLoadFailed", { error: userMessage((e as Error).message) }));
       }
     })();
   }, [pushLog, t]);
@@ -191,7 +192,7 @@ export default function RootPatch() {
         }
         clearPatchTask(kind);
         releasePatchBusy(kind);
-        pushLog(d?.ok ? "success" : "error", d?.ok ? t("rootPatch.log.done") : d?.error || t("rootPatch.log.failed"));
+        pushLog(d?.ok ? "success" : "error", d?.ok ? t("rootPatch.log.done") : userMessage(d?.error) || t("rootPatch.log.failed"));
       }
     });
   }, [clearPatchTask, pushLog, releasePatchBusy, t]);
@@ -232,10 +233,10 @@ export default function RootPatch() {
               })
         );
       } else {
-        pushLog("error", r?.error || t("rootPatch.error.planFailed"));
+        pushLog("error", userMessage(r?.error) || t("rootPatch.error.planFailed"));
       }
     } catch (e) {
-      pushLog("error", t("rootPatch.error.planFailedDetail", { error: (e as Error).message }));
+      pushLog("error", t("rootPatch.error.planFailedDetail", { error: userMessage((e as Error).message) }));
     } finally {
       setPlanBusy(false);
     }
@@ -257,13 +258,13 @@ export default function RootPatch() {
         });
         if (!r?.ok) {
           setRunBusy(false);
-          pushLog("error", r?.error || t("rootPatch.error.notStarted"));
+          pushLog("error", userMessage(r?.error) || t("rootPatch.error.notStarted"));
           return;
         }
         armPatchTask("offline-patch", r);
       } catch (e) {
         setRunBusy(false);
-        pushLog("error", t("rootPatch.error.patchFailed", { error: (e as Error).message }));
+        pushLog("error", t("rootPatch.error.patchFailed", { error: userMessage((e as Error).message) }));
       }
     })();
   };
@@ -293,13 +294,13 @@ export default function RootPatch() {
             });
             if (!r?.ok) {
               setFlashBusy(false);
-              pushLog("error", r?.error || t("rootPatch.error.flashNotStarted"));
+              pushLog("error", userMessage(r?.error) || t("rootPatch.error.flashNotStarted"));
               return;
             }
             armPatchTask("flash-patched", r);
           } catch (e) {
             setFlashBusy(false);
-            pushLog("error", t("rootPatch.error.flashFailed", { error: (e as Error).message }));
+            pushLog("error", t("rootPatch.error.flashFailed", { error: userMessage((e as Error).message) }));
           }
         })(),
     });
@@ -322,10 +323,10 @@ export default function RootPatch() {
         });
         pushLog(r.onePlus ? "success" : "warn", `${r.brand} ${r.model} · ${r.kernelVersion}`);
       } else {
-        pushLog("error", r?.error || t("rootPatch.error.identifyFailed"));
+        pushLog("error", userMessage(r?.error) || t("rootPatch.error.identifyFailed"));
       }
     } catch (e) {
-      pushLog("error", t("rootPatch.error.identifyFailedDetail", { error: (e as Error).message }));
+      pushLog("error", t("rootPatch.error.identifyFailedDetail", { error: userMessage((e as Error).message) }));
     } finally {
       setAutoRootBusy(false);
     }
@@ -335,7 +336,7 @@ export default function RootPatch() {
     try {
       const r = await api.rootDetectManager();
       if (!r?.ok) {
-        pushLog("error", r?.error || t("rootPatch.error.managerProbeFailed"));
+        pushLog("error", userMessage(r?.error) || t("rootPatch.error.managerProbeFailed"));
         return;
       }
       setDevicesRoot(
@@ -350,7 +351,7 @@ export default function RootPatch() {
           : t("rootPatch.log.managersList", { list: r.detected.map((d) => d.label).join(t("common.listSeparator")) })
       );
     } catch (e) {
-      pushLog("error", t("rootPatch.error.managerProbeFailedDetail", { error: (e as Error).message }));
+      pushLog("error", t("rootPatch.error.managerProbeFailedDetail", { error: userMessage((e as Error).message) }));
     }
   };
 
@@ -371,13 +372,13 @@ export default function RootPatch() {
             const r = await api.patchAutoRootRun({ scheme, confirm: "AUTOROOT" });
             if (!r?.ok) {
               setAutoRootBusy(false);
-              pushLog("error", r?.error || t("rootPatch.error.autoRootNotStarted"));
+              pushLog("error", userMessage(r?.error) || t("rootPatch.error.autoRootNotStarted"));
               return;
             }
             armPatchTask("auto-root", r);
           } catch (e) {
             setAutoRootBusy(false);
-            pushLog("error", t("rootPatch.error.autoRootFailed", { error: (e as Error).message }));
+            pushLog("error", t("rootPatch.error.autoRootFailed", { error: userMessage((e as Error).message) }));
           }
         })(),
     });

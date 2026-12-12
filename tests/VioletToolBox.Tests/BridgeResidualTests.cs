@@ -85,6 +85,17 @@ public sealed class BridgeResidualTests
     }
 
     [Fact]
+    public void Sanitize_ReplacesExecutableNames()
+    {
+        var message = "process start failed: Tools\\fh_loader.exe missing, fallback aria2c.EXE";
+        var sanitized = BridgeErrorText.Sanitize(message);
+
+        Assert.DoesNotContain("fh_loader", sanitized, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("aria2c", sanitized, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("<tool>", sanitized);
+    }
+
+    [Fact]
     public void Sanitize_EmptyInput_ReturnsEmpty()
     {
         Assert.Equal(string.Empty, BridgeErrorText.Sanitize(null));

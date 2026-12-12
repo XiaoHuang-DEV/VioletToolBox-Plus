@@ -30,6 +30,7 @@ import { SelectionCheckbox } from "../components/SelectionCheckbox";
 import ConfirmDialog, { type ConfirmSpec } from "../components/ConfirmDialog";
 import { api, onHostEvent } from "../lib/api";
 import type { VfDoneEvent, VfMode, VfPartition, VfScriptStep } from "../lib/api";
+import { userMessage } from "../lib/userMessage";
 import { useI18n } from "../i18n";
 import {
   DoneBuffer,
@@ -125,7 +126,12 @@ export default function VisualFlash() {
     setBusy(false);
     if (!event.ok) {
       if (event.error === "已取消") pushLog("warn", t("visualFlash.log.canceled")); // i18n-ignore: backend protocol identifier
-      else pushLog("error", t("visualFlash.log.failed", { error: event.error || t("visualFlash.log.unknownError") }));
+      if (event.error === "已取消") { // i18n-ignore: backend protocol identifier
+        pushLog("warn", t("visualFlash.log.canceled"));
+      } else {
+        console.error(event.error);
+        pushLog("error", t("visualFlash.log.failed"));
+      }
       return;
     }
     if (event.subOperation === "read") {
@@ -149,7 +155,7 @@ export default function VisualFlash() {
     }
     if (event.outputDir) {
       setOutputDir(event.outputDir);
-      pushLog("info", t("visualFlash.log.outputDir", { dir: event.outputDir }));
+      pushLog("info", t("visualFlash.log.outputDir"));
     }
     if (event.xmlFiles?.length) {
       setXmlFiles(event.xmlFiles);
@@ -204,7 +210,8 @@ export default function VisualFlash() {
       stopWatchdog();
       setBusy(false);
       activeOperationRef.current = null;
-      pushLog("error", t("visualFlash.log.taskFailed", { label: successLabel, error: (error as Error).message }));
+      console.error(error);
+      pushLog("error", t("visualFlash.log.taskFailed", { label: successLabel }));
     } finally {
       watchdog?.clear();
       if (watchdogRef.current === watchdog) watchdogRef.current = null;
@@ -275,7 +282,7 @@ export default function VisualFlash() {
         product: result.product ? ` / ${result.product}` : "",
       }));
     } catch (error) {
-      pushLog("error", t("visualFlash.error.detectFailed", { error: (error as Error).message }));
+      pushLog("error", t("visualFlash.error.detectFailed", { error: userMessage((error as Error).message) }));
     } finally {
       setDetecting(false);
     }
@@ -324,7 +331,7 @@ export default function VisualFlash() {
       setProduct(result.product || product);
       pushLog("success", t("visualFlash.log.partitionsRead", { count: result.partitions?.length ?? 0 }));
     } catch (error) {
-      pushLog("error", t("visualFlash.error.readTableFailed", { error: (error as Error).message }));
+      pushLog("error", t("visualFlash.error.readTableFailed", { error: userMessage((error as Error).message) }));
     } finally {
       setBusy(false);
     }
@@ -344,7 +351,7 @@ export default function VisualFlash() {
       keys.add(rowKey(part));
       return keys;
     });
-    pushLog("info", `${part.name} <- ${picked.path}`);
+    pushLog("info", t("visualFlash.log.imageBound", { name: part.name }));
   }, [partitions, pushLog, t]);
 
   const readSelected = useCallback(async () => {
@@ -409,7 +416,7 @@ export default function VisualFlash() {
       setScriptSelected(pre);
       pushLog("success", t("visualFlash.log.stepsParsed", { count: result.steps?.length ?? 0 }));
     } catch (error) {
-      pushLog("error", t("visualFlash.error.scriptParseFailed", { error: (error as Error).message }));
+      pushLog("error", t("visualFlash.error.scriptParseFailed", { error: userMessage((error as Error).message) }));
     } finally {
       setScriptLoading(false);
     }
@@ -600,7 +607,7 @@ export default function VisualFlash() {
       await api.vfStop();
       pushLog("warn", t("visualFlash.log.stopSignalSent"));
     } catch (error) {
-      pushLog("error", t("visualFlash.error.stopFailed", { error: (error as Error).message }));
+      pushLog("error", t("visualFlash.error.stopFailed", { error: userMessage((error as Error).message) }));
     }
   }, [pushLog, t]);
 
@@ -654,7 +661,7 @@ export default function VisualFlash() {
             <div className="text-[11px] uppercase tracking-[0.14em] text-foreground/45">{t("visualFlash.card.partitionTable")}</div>
             <div className="mt-1 text-[14px] font-semibold">{partitions.length ? t("visualFlash.card.partitionCount", { count: partitions.length }) : t("visualFlash.card.notRead")}</div>
             <div className="mt-0.5 text-[11.5px] text-foreground/50">
-              {deviceMode === "adb" ? t("visualFlash.card.adbGpt") : deviceMode === "fastboot" ? "getvar all" : t("visualFlash.card.connectToRead")}
+              {deviceMode === "adb" ? t("visualFlash.card.adbGpt") : deviceMode === "fastboot" ? t("visualFlash.card.fastbootGpt") : t("visualFlash.card.connectToRead")}
             </div>
           </Card.Content>
         </Card>
