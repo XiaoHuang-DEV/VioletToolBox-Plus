@@ -58,7 +58,7 @@ const en = {
   "confirm.prompt": "This operation cannot be undone. Type the confirmation phrase “{phrase}” to continue:",
   "confirm.phraseLabel": "Confirmation phrase",
 
-  "notice.openFailed": "Failed to open link: {error}",
+  "notice.openFailed": "Failed to open the link. Please try again later.",
   "notice.dismiss": "Dismiss notice",
 
   // ── Repair (offline Super patch) ──
@@ -1737,9 +1737,8 @@ const en = {
   "about.social.aria": "{name}: 泡菜学不会",
   "about.card.contributors": "Special thanks to the following contributors (ordered by join date)",
   "about.contributors.vacant": "Vacant...",
-  "about.card.oss": "Tech Stack and Open-Source Credits",
-  "about.env.title": "Core Development Environment",
-  "about.oss.title": "Special thanks to the open-source projects (names sorted A-Z)",
+  "about.card.oss": "Open Source Licenses",
+  "about.oss.title": "Third-party components and their license terms are listed in THIRD_PARTY_NOTICES.md in the installation folder.",
   "about.card.donate": "Sponsorship and Support",
   "about.donate.thanks": "Thanks to the following users for their generous donations; your support powers continued free maintenance!",
   "about.donate.anonymous": "Also thanks to the many anonymous supporters; our sincere gratitude!",
