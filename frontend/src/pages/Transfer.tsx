@@ -282,7 +282,7 @@ export default function Transfer() {
           if (!d?.report) pushLog("success", t("transfer.log.transferDone"));
         } else {
           console.error(d?.error);
-          pushLog("error", t("transfer.log.transferFailed"));
+          pushLog("error", userMessage(d?.error) || t("transfer.log.transferFailed"));
         }
       }
       if (ev.method === "log") {
