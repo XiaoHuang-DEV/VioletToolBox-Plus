@@ -174,7 +174,6 @@ export default function Cast() {
     }
     setStarting(true);
     pushLog("info", t("cast.log.starting", { serial: dev.serial }));
-    pushLog("info", t("cast.log.commandPreview", { args: previewArgs(dev.serial) }));
     try {
       const r = await api.mirrorStart({
         serial: dev.serial,

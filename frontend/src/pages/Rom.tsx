@@ -176,7 +176,7 @@ export default function Rom() {
       if (d.ok) {
         setExtractResult(d.imagePath ?? null);
         setExtractProgress(100);
-        pushLog("success", t("rom.log.extractDone", { path: d.imagePath ?? "" }));
+        pushLog("success", t("rom.log.extractDone"));
         toast.success(t("rom.toast.extractDone"));
       } else {
         setExtractResult(null);
@@ -549,7 +549,7 @@ export default function Rom() {
     setExtracting(true);
     setExtractProgress(0);
     setExtractResult(null);
-    pushLog("info", t("rom.log.extractStart", { partition: extractPartition, dir: extractDir.trim() }));
+    pushLog("info", t("rom.log.extractStart", { partition: extractPartition }));
     try {
       const r = await api.romExtractPartition({
         packageType,
@@ -611,7 +611,7 @@ export default function Rom() {
     const r = await api.folderPick(t("rom.pick.saveDir"));
     if (r?.path) {
       setExtractDir(r.path);
-      pushLog("info", t("rom.log.saveDir", { path: r.path }));
+      pushLog("info", t("rom.log.saveDir"));
     }
   };
 

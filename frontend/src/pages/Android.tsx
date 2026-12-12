@@ -206,7 +206,7 @@ export default function Android() {
         const r = await api.exec(exe, args, confirm);
         if (r.out.trim()) pushLog("info", r.out.trim());
         if (r.err.trim()) pushLog("warn", r.err.trim());
-        pushLog(r.code === 0 ? "success" : "error", t("android.log.exitCode", { label, code: r.code }));
+        pushLog(r.code === 0 ? "success" : "error", t("android.log.exitCode", { label }));
       } catch (e) {
         pushLog("error", t("android.error.labelFailed", { label, error: (e as Error).message }));
       }
@@ -274,7 +274,7 @@ export default function Android() {
           if (r.err.trim()) pushLog("warn", r.err.trim());
           const ok = r.code === 0 && !/FAIL|error/i.test(out);
           if (!ok) allOk = false;
-          pushLog(ok ? "success" : "error", t("android.log.fastbootExit", { arg, code: r.code }));
+          pushLog(ok ? "success" : "error", t("android.log.fastbootExit"));
         } catch (e) {
           allOk = false;
           pushLog("error", t("android.error.fastbootArgFailed", { arg, error: (e as Error).message }));

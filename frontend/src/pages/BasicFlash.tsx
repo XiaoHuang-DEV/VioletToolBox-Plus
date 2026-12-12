@@ -174,8 +174,7 @@ export default function BasicFlash() {
         if (paths?.fastboot) {
           setTools(paths);
           setToolsReady(true);
-          const shortPath = paths.fastboot.split(/[\\/]/).slice(-2).join("/");
-          pushLog("success", t("basicFlash.log.toolReady", { path: shortPath }));
+          pushLog("success", t("basicFlash.log.toolReady"));
         } else {
           setToolsReady(false);
           pushLog("warn", t("basicFlash.warn.toolPathsEmpty"));
@@ -298,7 +297,7 @@ export default function BasicFlash() {
     const r = await api.filePick(t("basicFlash.pick.imageTitle"), t("basicFlash.filter.image"));
     if (r?.path) {
       setImageFile(r.path);
-      pushLog("info", t("basicFlash.log.imagePicked", { path: r.path }));
+      pushLog("info", t("basicFlash.log.imagePicked"));
     }
   };
 
@@ -353,7 +352,7 @@ export default function BasicFlash() {
   // Bootloader unlock/relock command (parity with LockBLButton_Click; the confirmation phrase must be typed before running).
   const runBlCommandConfirmed = async (cmd: string, confirm: string) => {
     setBusy(true);
-    pushLog("info", t("basicFlash.log.runningCommand", { cmd }));
+    pushLog("info", t("basicFlash.log.runningCommand"));
     try {
       const serial = await waitForDevice();
       if (!serial) return;
@@ -400,7 +399,7 @@ export default function BasicFlash() {
         cur.add(name);
         return cur;
       });
-      pushLog("info", `${name} <- ${r.path}`);
+      pushLog("info", t("basicFlash.log.imageBound", { name }));
     }
   };
 
@@ -507,7 +506,7 @@ export default function BasicFlash() {
     setBusy(true);
     try {
       for (const step of ["erase metadata", "erase userdata"] as const) {
-        pushLog("info", t("basicFlash.log.runningStep", { step }));
+        pushLog("info", t("basicFlash.log.runningStep"));
         const r = await runFb(step.split(" "), confirm);
         if (r.code !== 0 || /FAIL|error/i.test(r.out + r.err)) {
           pushLog("error", t("basicFlash.error.stepFailed", { step }));
@@ -584,7 +583,7 @@ export default function BasicFlash() {
     try {
       const res = await api.basicReadPartition(partName, r.path);
       if (!res.ok) pushLog("error", res.error || t("basicFlash.error.readBackSubmitFailed"));
-      else pushLog("info", t("basicFlash.log.readBackSubmitted", { partition: partName, dir: r.path }));
+      else pushLog("info", t("basicFlash.log.readBackSubmitted", { partition: partName }));
     } catch (e) {
       pushLog("error", t("basicFlash.error.readBackFailed", { error: (e as Error).message }));
     }
@@ -596,7 +595,7 @@ export default function BasicFlash() {
     try {
       const res = await api.basicBackupGpt(r.path);
       if (!res.ok) pushLog("error", res.error || t("basicFlash.error.gptSubmitFailed"));
-      else pushLog("info", t("basicFlash.log.gptSubmitted", { dir: r.path }));
+      else pushLog("info", t("basicFlash.log.gptSubmitted"));
     } catch (e) {
       pushLog("error", t("basicFlash.error.gptBackupFailed", { error: (e as Error).message }));
     }

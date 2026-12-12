@@ -134,7 +134,7 @@ export default function AppMgr() {
     const seq = ++readSeqRef.current;
     setReading(true);
     setRows([]);
-    pushLog("info", t("appMgr.log.listing", { flag: LIST_FLAG[m] }));
+    pushLog("info", t("appMgr.log.listing"));
     try {
       const args = [...serialArgs(), "shell", "pm", "list", "packages"];
       if (LIST_FLAG[m]) args.push(LIST_FLAG[m]);
@@ -234,12 +234,12 @@ export default function AppMgr() {
     const apkPath = picked.path;
     setBusy(true);
     setProgress(0);
-    pushLog("info", t("appMgr.log.installing", { path: apkPath }));
+    pushLog("info", t("appMgr.log.installing"));
     try {
       const r = await api.appRootInstall(apkPath);
       if (r?.ok) {
         setProgress(100);
-        pushLog("success", t("appMgr.log.installSuccess", { path: apkPath }));
+        pushLog("success", t("appMgr.log.installSuccess"));
       } else {
         pushLog("error", t("appMgr.log.installFailed", { error: r?.error || t("appMgr.log.unknownError") }));
       }
@@ -352,7 +352,7 @@ export default function AppMgr() {
           pushLog("error", t("appMgr.error.illegalApkPath", { path: deviceApkPath }));
           continue;
         }
-        pushLog("info", t("appMgr.log.extracting", { index: i + 1, total: picks.length, pkg, dir: dest.path }));
+        pushLog("info", t("appMgr.log.extracting", { index: i + 1, total: picks.length, pkg }));
         const pullR = await api.exec(tools!.adb, [
           ...serialArgs(),
           "pull",
