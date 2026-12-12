@@ -37,6 +37,7 @@ import { api, onHostEvent } from "../lib/api";
 import type { DeviceInfo } from "../lib/api";
 import { useI18n } from "../i18n";
 import { clampPercent } from "../lib/percent";
+import { userMessage } from "../lib/userMessage";
 import { startDoneWatchdog, doneTimeoutMessage, type DoneWatchdog } from "../lib/awaitDone";
 import { validateDeviceRemotePath } from "../lib/devicePath";
 import {
@@ -128,11 +129,11 @@ function PreviewTile({ entry }: { entry: FsEntry }) {
         } else {
           setState({
             status: "error",
-            message: r.reason === "too-large" ? t("transfer.preview.tooLarge") : r.message || t("transfer.preview.failed"),
+            message: r.reason === "too-large" ? t("transfer.preview.tooLarge") : userMessage(r.message) || t("transfer.preview.failed"),
           });
         }
       } catch (e) {
-        if (!cancelled) setState({ status: "error", message: (e as Error).message });
+        if (!cancelled) setState({ status: "error", message: userMessage((e as Error).message) });
       } finally {
         release?.();
       }
@@ -280,7 +281,8 @@ export default function Transfer() {
           setProgress(100);
           if (!d?.report) pushLog("success", t("transfer.log.transferDone"));
         } else {
-          pushLog("error", t("transfer.log.transferFailed", { error: d?.error || t("transfer.log.unknownError") }));
+          console.error(d?.error);
+          pushLog("error", t("transfer.log.transferFailed"));
         }
       }
       if (ev.method === "log") {
@@ -321,12 +323,12 @@ export default function Transfer() {
       } else {
         setEntries([]);
         setSelectedPath(null);
-        setFsMessage(r.message || t("transfer.msg.dirReadFailed"));
+        setFsMessage(userMessage(r.message) || t("transfer.msg.dirReadFailed"));
       }
     } catch (e) {
       setEntries([]);
       setSelectedPath(null);
-      setFsMessage((e as Error).message);
+      setFsMessage(userMessage((e as Error).message));
     } finally {
       setFsBusy(false);
     }
@@ -389,10 +391,10 @@ export default function Transfer() {
         setCreateState(null);
         void reloadBrowser(fsLocation, fsPath);
       } else {
-        setFsMessage(r.message || t("transfer.msg.createFailed"));
+        setFsMessage(userMessage(r.message) || t("transfer.msg.createFailed"));
       }
     } catch (e) {
-      setFsMessage((e as Error).message);
+      setFsMessage(userMessage((e as Error).message));
     } finally {
       setFsBusy(false);
     }
@@ -406,10 +408,10 @@ export default function Transfer() {
       if (r.ok) {
         void reloadBrowser(fsLocation, fsPath);
       } else {
-        setFsMessage(r.message || t("transfer.msg.deleteFailed"));
+        setFsMessage(userMessage(r.message) || t("transfer.msg.deleteFailed"));
       }
     } catch (e) {
-      setFsMessage((e as Error).message);
+      setFsMessage(userMessage((e as Error).message));
     } finally {
       setFsBusy(false);
     }
@@ -467,13 +469,15 @@ export default function Transfer() {
         const r = await api.transferPushMany(batchFiles, target);
         if (!r?.ok) {
           setBusy(false);
-          pushLog("error", t("transfer.log.batchPushStartFailed", { error: r?.error || t("transfer.log.unknownError") }));
+          console.error(r?.error);
+          pushLog("error", t("transfer.log.batchPushStartFailed"));
         } else {
           armTransferWatchdog();
         }
       } catch (e) {
         setBusy(false);
-        pushLog("error", t("transfer.log.batchPushError", { error: (e as Error).message }));
+        console.error(e);
+        pushLog("error", t("transfer.log.batchPushError"));
       }
       return;
     }
@@ -487,19 +491,21 @@ export default function Transfer() {
     setBusy(true);
     setProgress(0);
     setSpeed("");
-    pushLog("info", t("transfer.log.pushSource", { source }));
+    pushLog("info", t("transfer.log.pushSource"));
     pushLog("info", t("transfer.log.pushTarget", { target }));
     try {
       const r = await api.transferPush(source, target);
       if (!r?.ok) {
         setBusy(false);
-        pushLog("error", t("transfer.log.pushStartFailed", { error: r?.error || t("transfer.log.unknownError") }));
+        console.error(r?.error);
+        pushLog("error", t("transfer.log.pushStartFailed"));
       } else {
         armTransferWatchdog();
       }
     } catch (e) {
       setBusy(false);
-      pushLog("error", t("transfer.log.pushError", { error: (e as Error).message }));
+      console.error(e);
+      pushLog("error", t("transfer.log.pushError"));
     }
   };
 
@@ -519,18 +525,20 @@ export default function Transfer() {
     setBusy(true);
     setProgress(0);
     setSpeed("");
-    pushLog("info", t("transfer.log.batchPullStart", { count: pullSelected.size, dir: pullLocalDir }));
+    pushLog("info", t("transfer.log.batchPullStart", { count: pullSelected.size }));
     try {
       const r = await api.transferPullMany([...pullSelected], pullLocalDir);
       if (!r?.ok) {
         setBusy(false);
-        pushLog("error", t("transfer.log.batchPullStartFailed", { error: r?.error || t("transfer.log.unknownError") }));
+        console.error(r?.error);
+        pushLog("error", t("transfer.log.batchPullStartFailed"));
       } else {
         armTransferWatchdog();
       }
     } catch (e) {
       setBusy(false);
-      pushLog("error", t("transfer.log.batchPullError", { error: (e as Error).message }));
+      console.error(e);
+      pushLog("error", t("transfer.log.batchPullError"));
     }
   };
 
@@ -562,18 +570,20 @@ export default function Transfer() {
     setProgress(0);
     setSpeed("");
     pushLog("info", t("transfer.log.pullSource", { source }));
-    pushLog("info", t("transfer.log.pullTarget", { target: pullLocalDir }));
+    pushLog("info", t("transfer.log.pullTarget"));
     try {
       const r = await api.transferPull(source, pullLocalDir);
       if (!r?.ok) {
         setBusy(false);
-        pushLog("error", t("transfer.log.pullStartFailed", { error: r?.error || t("transfer.log.unknownError") }));
+        console.error(r?.error);
+        pushLog("error", t("transfer.log.pullStartFailed"));
       } else {
         armTransferWatchdog();
       }
     } catch (e) {
       setBusy(false);
-      pushLog("error", t("transfer.log.pullError", { error: (e as Error).message }));
+      console.error(e);
+      pushLog("error", t("transfer.log.pullError"));
     }
   };
 
@@ -769,7 +779,7 @@ export default function Transfer() {
                       setLocalFile(r.path);
                       setLocalFolder("");
                       setBatchFiles([]);
-                      pushLog("info", t("transfer.log.localFile", { path: r.path }));
+                      pushLog("info", t("transfer.log.localFile"));
                     }
                   }}
                 >
@@ -785,7 +795,7 @@ export default function Transfer() {
                       setLocalFolder(r.path);
                       setLocalFile("");
                       setBatchFiles([]);
-                      pushLog("info", t("transfer.log.localDir", { path: r.path }));
+                      pushLog("info", t("transfer.log.localDir"));
                     }
                   }}
                 >
@@ -863,7 +873,7 @@ export default function Transfer() {
                     const r = await api.folderPick(t("transfer.pick.saveDirTitle"));
                     if (r?.path) {
                       setPullLocalDir(r.path);
-                      pushLog("info", t("transfer.log.savedTo", { path: r.path }));
+                      pushLog("info", t("transfer.log.savedTo"));
                     }
                   }}
                 >

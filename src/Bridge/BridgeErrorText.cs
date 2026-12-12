@@ -5,8 +5,8 @@ using System.Text.RegularExpressions;
 namespace WpfApp1
 {
     /// <summary>
-    /// Redacts absolute machine paths and stack trace details before an error message
-    /// leaves the bridge. The full exception text stays in the local log only.
+    /// Redacts absolute machine paths, executable names, and stack trace details before
+    /// an error message leaves the bridge. The full exception text stays in the local log only.
     /// </summary>
     internal static class BridgeErrorText
     {
@@ -16,9 +16,16 @@ namespace WpfApp1
         private static readonly Regex DrivePath = new(@"[A-Za-z]:\\[^\r\n]*", RegexOptions.Compiled);
         private static readonly Regex UncPath = new(@"\\\\[^\r\n\s]*", RegexOptions.Compiled);
 
+        // Bundled or user-supplied binaries: the name tells the user nothing useful and
+        // exposes the toolchain, so it collapses to a single placeholder.
+        private static readonly Regex BinaryName = new(
+            @"[A-Za-z0-9_.\-]+\.exe\b",
+            RegexOptions.Compiled | RegexOptions.IgnoreCase);
+
         /// <summary>
         /// Returns a copy of <paramref name="message"/> with stack frames, absolute paths,
-        /// and profile directories removed. Empty/whitespace input returns an empty string.
+        /// profile directories, and executable names removed. Empty/whitespace input
+        /// returns an empty string.
         /// </summary>
         public static string Sanitize(string? message)
         {
@@ -30,6 +37,7 @@ namespace WpfApp1
             text = UserProfilePath.Replace(text, "<user>");
             text = DrivePath.Replace(text, "<path>");
             text = UncPath.Replace(text, "<unc-path>");
+            text = BinaryName.Replace(text, "<tool>");
 
             var lines = text
                 .Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries)

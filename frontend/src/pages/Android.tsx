@@ -24,6 +24,7 @@ import {
   Zap,
 } from "lucide-react";
 import { api, onHostEvent, DeviceInfo, EMPTY_DEVICE } from "../lib/api";
+import { redactDetail, userMessage } from "../lib/userMessage";
 import {
   startDoneWatchdogBudget,
   DoneBuffer,
@@ -97,7 +98,7 @@ export default function Android() {
       if (d.ok) {
         pushLog("success", t("android.twrp.done"));
       } else {
-        pushLog("error", d.error || t("android.twrp.failed"));
+        pushLog("error", userMessage(d.error) || t("android.twrp.failed"));
       }
     },
     [pushLog, t]
@@ -111,7 +112,7 @@ export default function Android() {
       await api.basicStop();
       pushLog("warn", t("android.twrp.stopRequested", { message: doneTimeoutMessage() }));
     } catch (e) {
-      pushLog("error", t("android.error.stopFailed", { error: (e as Error).message }));
+      pushLog("error", t("android.error.stopFailed", { error: userMessage((e as Error).message) }));
     }
   }, [pushLog, t]);
 
@@ -172,7 +173,7 @@ export default function Android() {
         setPaths({ adb: r.adb, fastboot: r.fastboot, toolsDir: r.toolsDir ?? null });
       } catch (e) {
         setPaths(null);
-        pushLog("warn", t("android.error.toolPathsFailed", { error: (e as Error).message }));
+        pushLog("warn", t("android.error.toolPathsFailed", { error: userMessage((e as Error).message) }));
       }
     })();
   }, [pushLog, t]);
@@ -201,14 +202,15 @@ export default function Android() {
       }
       setRunning(true);
       const exe = tool === "adb" ? paths.adb : paths.fastboot;
-      pushLog("info", `$ ${tool} ${args.join(" ")}`);
       try {
         const r = await api.exec(exe, args, confirm);
-        if (r.out.trim()) pushLog("info", r.out.trim());
-        if (r.err.trim()) pushLog("warn", r.err.trim());
-        pushLog(r.code === 0 ? "success" : "error", t("android.log.exitCode", { label, code: r.code }));
+        if (r.code !== 0) {
+          const detail = redactDetail([r.err, r.out].filter((part) => part.trim()).join("\n"));
+          if (detail) pushLog("warn", detail);
+        }
+        pushLog(r.code === 0 ? "success" : "error", t("android.log.exitCode", { label }));
       } catch (e) {
-        pushLog("error", t("android.error.labelFailed", { label, error: (e as Error).message }));
+        pushLog("error", t("android.error.labelFailed", { label, error: userMessage((e as Error).message) }));
       }
       setRunning(false);
     },
@@ -221,7 +223,7 @@ export default function Android() {
       await api.deviceReboot(mode);
       pushLog("success", t("android.log.rebootSent", { label }));
     } catch (e) {
-      pushLog("error", t("android.error.rebootFailed", { error: (e as Error).message }));
+      pushLog("error", t("android.error.rebootFailed", { error: userMessage((e as Error).message) }));
     }
   };
 
@@ -232,24 +234,26 @@ export default function Android() {
       return;
     }
     setRunning(true);
-    pushLog("info", "$ fastboot getvar current-slot");
     try {
       const r = await api.exec(paths.fastboot, ["getvar", "current-slot"]);
       const output = `${r.out}\n${r.err}`.trim();
-      if (output) pushLog("info", output);
       const m = output.match(/current-slot:\s*([ab])/i);
       if (!m) {
+        const detail = redactDetail([r.err, r.out].filter((part) => part.trim()).join("\n"));
+        if (detail) pushLog("warn", detail);
         pushLog("warn", t("android.slot.unparseable"));
         setRunning(false);
         return;
       }
       const target = m[1].toLowerCase() === "a" ? "b" : "a";
-      pushLog("info", `$ fastboot set_active ${target}`);
       const w = await api.exec(paths.fastboot, ["set_active", target], "SWITCH-SLOT");
-      if (w.out.trim()) pushLog("info", w.out.trim());
-      pushLog(w.code === 0 ? "success" : "error", t("android.slot.switched", { target, code: w.code }));
+      if (w.code !== 0) {
+        const writeDetail = redactDetail([w.err, w.out].filter((part) => part.trim()).join("\n"));
+        if (writeDetail) pushLog("warn", writeDetail);
+      }
+      pushLog(w.code === 0 ? "success" : "error", t("android.slot.switched", { target }));
     } catch (e) {
-      pushLog("error", t("android.slot.failed", { error: (e as Error).message }));
+      pushLog("error", t("android.slot.failed", { error: userMessage((e as Error).message) }));
     }
     setRunning(false);
   };
@@ -265,19 +269,18 @@ export default function Android() {
     let allOk = true;
     try {
       for (const arg of ["erase frp", "erase metadata", "erase userdata", "-w"]) {
-        pushLog("info", `$ fastboot ${arg}`);
         try {
           const confirm = arg === "-w" ? wipeConfirm : eraseConfirm;
           const r = await api.exec(fastboot, arg.split(" "), confirm);
           const out = (r.out + r.err).trim();
-          if (r.out.trim()) pushLog("info", r.out.trim());
-          if (r.err.trim()) pushLog("warn", r.err.trim());
           const ok = r.code === 0 && !/FAIL|error/i.test(out);
           if (!ok) allOk = false;
-          pushLog(ok ? "success" : "error", t("android.log.fastbootExit", { arg, code: r.code }));
+          const detail = redactDetail([r.err, r.out].filter((part) => part.trim()).join("\n"));
+          if (!ok && detail) pushLog("warn", detail);
+          pushLog(ok ? "success" : "error", t("android.log.fastbootExit"));
         } catch (e) {
           allOk = false;
-          pushLog("error", t("android.error.fastbootArgFailed", { arg, error: (e as Error).message }));
+          pushLog("error", t("android.error.fastbootArgFailed", { arg, error: userMessage((e as Error).message) }));
         }
       }
     } finally {
@@ -319,7 +322,7 @@ export default function Android() {
     try {
       result = await run();
     } catch (e) {
-      pushLog("error", t("android.error.labelFailed", { label, error: (e as Error).message }));
+      pushLog("error", t("android.error.labelFailed", { label, error: userMessage((e as Error).message) }));
       setTwrpBusy(false);
       return;
     }
@@ -346,7 +349,7 @@ export default function Android() {
       setTwrpParts(parts.map((p) => p.name));
       pushLog("success", t("android.twrp.tableCount", { count: parts.length }));
     } catch (e) {
-      pushLog("error", t("android.twrp.tableFailed", { error: (e as Error).message }));
+      pushLog("error", t("android.twrp.tableFailed", { error: userMessage((e as Error).message) }));
     } finally {
       setTwrpBusy(false);
     }

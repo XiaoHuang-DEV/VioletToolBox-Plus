@@ -29,6 +29,7 @@ import { useI18n, type I18nKey } from "../i18n";
 import { clampPercent } from "../lib/percent";
 import { startDoneWatchdog, moduleDoneMatchesTag } from "../lib/awaitDone";
 import { LongTaskSession } from "../lib/longTaskSession";
+import { userMessage } from "../lib/userMessage";
 
 interface LogLine {
   level: "info" | "success" | "warn" | "error";
@@ -181,7 +182,7 @@ export default function Module() {
             "error",
             t("module.log.flowEndError", {
               error:
-                d?.error ||
+                userMessage(d?.error) ||
                 t("module.log.installFailedMissing", {
                   failed: d?.failed ?? 0,
                   missing: d?.missing ?? 0,
@@ -204,7 +205,7 @@ export default function Module() {
     );
     if (r?.path) {
       setZipPath(r.path);
-      pushLog("success", t("module.log.pickedZip", { path: r.path }));
+      pushLog("success", t("module.log.pickedZip"));
     }
   };
 
@@ -253,7 +254,7 @@ export default function Module() {
         } catch (e) {
           session.release();
           busyOperationRef.current = null;
-          pushLog("error", t("module.log.hiddenRootFailed", { error: (e as Error).message }));
+          pushLog("error", t("module.log.hiddenRootFailed", { error: userMessage((e as Error).message) }));
           setBusy(false);
         }
       },
@@ -273,10 +274,10 @@ export default function Module() {
         }
         if (r.note) setPkgNote(r.note);
       } else {
-        pushLog("error", t("module.log.pkgUrlFailed", { error: r.error || t("module.log.unknownError") }));
+        pushLog("error", t("module.log.pkgUrlFailed", { error: userMessage(r.error) || t("module.log.unknownError") }));
       }
     } catch (e) {
-      pushLog("error", t("module.log.pkgUrlFailed", { error: (e as Error).message }));
+      pushLog("error", t("module.log.pkgUrlFailed", { error: userMessage((e as Error).message) }));
     }
     setBusy(false);
   };
@@ -286,7 +287,7 @@ export default function Module() {
     try {
       await api.shellOpenExternal(pkgUrl);
     } catch (e) {
-      pushLog("error", t("module.log.pkgUrlOpenFailed", { error: (e as Error).message }));
+      pushLog("error", t("module.log.pkgUrlOpenFailed", { error: userMessage((e as Error).message) }));
     }
   };
 
@@ -309,7 +310,7 @@ export default function Module() {
     } catch (e) {
       session.release();
       busyOperationRef.current = null;
-      pushLog("error", t("module.log.detectInstallFailed", { error: (e as Error).message }));
+      pushLog("error", t("module.log.detectInstallFailed", { error: userMessage((e as Error).message) }));
       setBusy(false);
     }
   };
@@ -342,7 +343,7 @@ export default function Module() {
         } catch (e) {
           session.release();
           busyOperationRef.current = null;
-          pushLog("error", t("module.log.installFailed", { error: (e as Error).message }));
+          pushLog("error", t("module.log.installFailed", { error: userMessage((e as Error).message) }));
           setBusy(false);
         }
       },

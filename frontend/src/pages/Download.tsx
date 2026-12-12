@@ -33,6 +33,7 @@ import {
 import { PageEmpty } from "../components/PageEmpty";
 import { api, onHostEvent } from "../lib/api";
 import { clampPercent } from "../lib/percent";
+import { userMessage } from "../lib/userMessage";
 import { useI18n } from "../i18n";
 
 interface LogLine {
@@ -77,7 +78,7 @@ export default function Download() {
       .downloadEngineStatus()
       .then((r) => {
         setEngine(r?.found ? "ready" : "missing");
-        if (r?.found && r.path) pushLog("success", t("download.log.engineReady", { path: r.path }));
+        if (r?.found && r.path) pushLog("success", t("download.log.engineReady"));
         else pushLog("warn", t("download.log.engineMissing"));
       })
       .catch(() => {
@@ -114,7 +115,8 @@ export default function Download() {
           pushLog("success", t("download.log.shaOk", { hash: e?.actual ?? "" }));
           toast.success(t("download.toast.shaOk"));
         } else {
-          pushLog("error", t("download.log.shaFailed", { error: e?.error ?? t("download.log.hashMismatch") }));
+          console.error(e?.error);
+          pushLog("error", t("download.log.shaFailed"));
           toast.danger(t("download.toast.shaFailed"), { description: t("download.toast.shaFailedDesc") });
         }
         return;
@@ -133,7 +135,7 @@ export default function Download() {
         } else {
           pushLog(
             "warn",
-            t("download.log.exited", { code: e?.exitCode ?? "?" })
+            t("download.log.exited")
           );
           toast.warning(t("download.toast.exited", { code: e?.exitCode ?? "?" }));
         }
@@ -145,7 +147,7 @@ export default function Download() {
     const r = await api.folderPick(t("download.pick.saveDirTitle"));
     if (r?.path) {
       setOutputDir(r.path);
-      pushLog("info", t("download.log.saveDir", { path: r.path }));
+      pushLog("info", t("download.log.saveDir"));
     }
   };
 
@@ -157,7 +159,8 @@ export default function Download() {
     try {
       await api.exec("explorer.exe", [outputDir]);
     } catch (e) {
-      pushLog("error", t("download.log.openDirFailed", { error: (e as Error).message }));
+      console.error(e);
+      pushLog("error", t("download.log.openDirFailed"));
     }
   };
 
@@ -209,14 +212,15 @@ export default function Download() {
       });
       if (r && !r.ok) {
         setRunning(false);
-        pushLog("error", r.error || t("download.log.startFailed"));
-        toast.danger(r.error || t("download.log.startFailed"));
+        pushLog("error", userMessage(r.error) || t("download.log.startFailed"));
+        toast.danger(userMessage(r.error) || t("download.log.startFailed"));
       } else {
         toast.success(t("download.toast.started"), { description: trimmed });
       }
     } catch (e) {
       setRunning(false);
-      pushLog("error", t("download.log.startFailedDetail", { error: (e as Error).message }));
+      console.error(e);
+      pushLog("error", t("download.log.startFailedDetail"));
       toast.danger(t("download.log.startFailed"), { description: (e as Error).message });
     }
   };
@@ -233,7 +237,8 @@ export default function Download() {
       setPaused(true);
       toast.info(t("download.toast.paused"));
     } catch (e) {
-      pushLog("error", t("download.log.pauseFailed", { error: (e as Error).message }));
+      console.error(e);
+      pushLog("error", t("download.log.pauseFailed"));
     }
   };
 

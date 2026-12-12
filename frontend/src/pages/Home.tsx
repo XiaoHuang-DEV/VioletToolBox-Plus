@@ -22,6 +22,7 @@ import { api, DeviceInfo, EMPTY_DEVICE } from "../lib/api";
 import { clampPercent } from "../lib/percent";
 import ConfirmDialog, { ConfirmSpec } from "../components/ConfirmDialog";
 import { oppositeSlot, formatWirelessEndpoint } from "../lib/homeTools";
+import { userMessage } from "../lib/userMessage";
 import { useI18n, type I18nKey } from "../i18n";
 
 const REBOOT_MODES: { mode: string; labelKey: I18nKey; icon: typeof Power; variant: "primary" | "secondary" }[] = [
@@ -109,7 +110,7 @@ export default function Home() {
         setDeviceList({ adb: r.adb ?? [], fastboot: r.fastboot ?? [] });
       }
     } catch (e) {
-      setListError(t("home.error.listFailed", { error: (e as Error).message }));
+      setListError(t("home.error.listFailed", { error: userMessage((e as Error).message) }));
     }
   }, [t]);
 
@@ -126,7 +127,7 @@ export default function Home() {
     try {
       await api.deviceReboot(mode);
     } catch (e) {
-      setRebootError(t("home.error.rebootFailed", { error: (e as Error).message }));
+      setRebootError(t("home.error.rebootFailed", { error: userMessage((e as Error).message) }));
     }
   };
 
@@ -135,7 +136,7 @@ export default function Home() {
     try {
       await api.deviceExtraReboot(key, confirm);
     } catch (e) {
-      setRebootError(t("home.error.commandFailed", { error: (e as Error).message }));
+      setRebootError(t("home.error.commandFailed", { error: userMessage((e as Error).message) }));
     }
   };
 
@@ -151,10 +152,10 @@ export default function Home() {
       if (r?.ok) {
         setMiscMessage({ kind: "success", text: t("home.misc.ok") });
       } else {
-        setMiscMessage({ kind: "error", text: r?.message || r?.reason || t("home.misc.failed") });
+        setMiscMessage({ kind: "error", text: userMessage(r?.message) || userMessage(r?.reason) || t("home.misc.failed") });
       }
     } catch (e) {
-      setMiscMessage({ kind: "error", text: t("home.misc.failedDetail", { error: (e as Error).message }) });
+      setMiscMessage({ kind: "error", text: t("home.misc.failedDetail", { error: userMessage((e as Error).message) }) });
     } finally {
       setMiscBusy(false);
     }
@@ -207,7 +208,7 @@ export default function Home() {
       const r = await api.deviceWirelessConnect(endpoint);
       setWifiMessage({ kind: "success", text: t("home.wireless.connected", { endpoint: r.endpoint }) });
     } catch (e) {
-      setWifiMessage({ kind: "error", text: t("home.wireless.connectFailed", { error: (e as Error).message }) });
+      setWifiMessage({ kind: "error", text: t("home.wireless.connectFailed", { error: userMessage((e as Error).message) }) });
     } finally {
       setWifiBusy(false);
     }
@@ -229,7 +230,7 @@ export default function Home() {
       });
       await refresh();
     } catch (e) {
-      setSlotMessage({ kind: "error", text: t("home.slot.failed", { error: (e as Error).message }) });
+      setSlotMessage({ kind: "error", text: t("home.slot.failed", { error: userMessage((e as Error).message) }) });
     } finally {
       setSlotBusy(false);
     }
@@ -280,7 +281,7 @@ export default function Home() {
         setSaveMessage({ kind: "error", text: t("home.save.failedNoPath") });
       }
     } catch (e) {
-      setSaveMessage({ kind: "error", text: t("home.save.failed", { error: (e as Error).message }) });
+      setSaveMessage({ kind: "error", text: t("home.save.failed", { error: userMessage((e as Error).message) }) });
     } finally {
       setSaveBusy(false);
     }
@@ -290,7 +291,7 @@ export default function Home() {
     try {
       await api.shellOpenExternal(TUTORIAL_URL);
     } catch (e) {
-      setSaveMessage({ kind: "error", text: t("home.tutorial.openFailed", { error: (e as Error).message }) });
+      setSaveMessage({ kind: "error", text: t("home.tutorial.openFailed", { error: userMessage((e as Error).message) }) });
     }
   };
 

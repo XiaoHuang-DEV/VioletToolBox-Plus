@@ -47,14 +47,14 @@ namespace OplusEdlTool.Services
                         ToolsDirCache = full;
                         return full;
                     }
-                    incomplete = ProprietaryTools.EdlMissingMessage(full, missing);
+                    incomplete = ProprietaryTools.EdlMissingMessage();
                 }
                 var parent = Directory.GetParent(dir);
                 if (parent == null) break;
                 dir = parent.FullName;
             }
             throw new DirectoryNotFoundException(incomplete
-                ?? ProprietaryTools.EdlMissingMessage(Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "Tools")), ProprietaryTools.Edl));
+                ?? ProprietaryTools.EdlMissingMessage());
         }
         private string GetWorkDir()
         {
