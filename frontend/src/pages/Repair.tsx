@@ -124,7 +124,7 @@ export default function Repair() {
           pushLog("success", t("repair.log.resetDone"));
         } else {
           setStatusText(t("repair.status.failed"));
-          pushLog("error", `[Error] ${userMessage(d?.error) || t("repair.log.canceledOrFailed")}`);
+          pushLog("error", userMessage(d?.error) || t("repair.log.canceledOrFailed"));
         }
       }
     });
@@ -242,7 +242,7 @@ export default function Repair() {
       setStatusText(t("repair.status.started"));
       pushLog("info", t("repair.log.accepted"));
     } catch (e) {
-      pushLog("error", `[Error] ${userMessage((e as Error).message)}`);
+      pushLog("error", userMessage((e as Error).message) || t("repair.error.acceptFailed"));
       setStatusText(t("repair.status.repairFailed"));
       setRunning(false);
     }

@@ -233,9 +233,9 @@ export default function Cast() {
     try {
       const r = await api.mirrorScreenshot(dev.serial);
       if (r?.ok && r.path) pushLog("success", t("cast.log.screenshotSaved", { path: r.path }));
-      else pushLog("error", t("cast.log.screenshotFailed", { error: r?.error || t("cast.log.unknownError") }));
+      else pushLog("error", t("cast.log.screenshotFailed", { error: userMessage(r?.error) || t("cast.log.unknownError") }));
     } catch (e) {
-      pushLog("error", t("cast.log.screenshotFailed", { error: (e as Error).message }));
+      pushLog("error", t("cast.log.screenshotFailed", { error: userMessage((e as Error).message) || t("cast.log.unknownError") }));
     } finally {
       setShooting(false);
     }
