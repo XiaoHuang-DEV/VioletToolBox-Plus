@@ -127,7 +127,7 @@ export default function Payload() {
         setProgress(100);
         setStatus("完成"); // i18n-ignore: state-machine literal
         if (d.outDir) setOutDir(d.outDir);
-        pushLog("success", d.message || t("payload.log.allDone", { dir: d.outDir ? ` → ${d.outDir}` : "" }));
+        pushLog("success", d.message || t("payload.log.allDone"));
       }
     },
     [pushLog, setExtracting, setOutDir, setProgress, setStatus, t]
@@ -184,7 +184,7 @@ export default function Payload() {
     );
     if (r?.path) {
       setInput(r.path);
-      pushLog("success", t("payload.log.picked", { path: r.path }));
+      pushLog("success", t("payload.log.picked"));
     }
   };
 
@@ -192,7 +192,7 @@ export default function Payload() {
     const r = await api.folderPick(t("payload.pick.outputTitle"));
     if (r?.path) {
       setOutDir(r.path);
-      pushLog("success", t("payload.log.outputDir", { path: r.path }));
+      pushLog("success", t("payload.log.outputDir"));
     }
   };
 

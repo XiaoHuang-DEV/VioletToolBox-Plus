@@ -280,7 +280,8 @@ export default function Transfer() {
           setProgress(100);
           if (!d?.report) pushLog("success", t("transfer.log.transferDone"));
         } else {
-          pushLog("error", t("transfer.log.transferFailed", { error: d?.error || t("transfer.log.unknownError") }));
+          console.error(d?.error);
+          pushLog("error", t("transfer.log.transferFailed"));
         }
       }
       if (ev.method === "log") {
@@ -467,13 +468,15 @@ export default function Transfer() {
         const r = await api.transferPushMany(batchFiles, target);
         if (!r?.ok) {
           setBusy(false);
-          pushLog("error", t("transfer.log.batchPushStartFailed", { error: r?.error || t("transfer.log.unknownError") }));
+          console.error(r?.error);
+          pushLog("error", t("transfer.log.batchPushStartFailed"));
         } else {
           armTransferWatchdog();
         }
       } catch (e) {
         setBusy(false);
-        pushLog("error", t("transfer.log.batchPushError", { error: (e as Error).message }));
+        console.error(e);
+        pushLog("error", t("transfer.log.batchPushError"));
       }
       return;
     }
@@ -487,19 +490,21 @@ export default function Transfer() {
     setBusy(true);
     setProgress(0);
     setSpeed("");
-    pushLog("info", t("transfer.log.pushSource", { source }));
+    pushLog("info", t("transfer.log.pushSource"));
     pushLog("info", t("transfer.log.pushTarget", { target }));
     try {
       const r = await api.transferPush(source, target);
       if (!r?.ok) {
         setBusy(false);
-        pushLog("error", t("transfer.log.pushStartFailed", { error: r?.error || t("transfer.log.unknownError") }));
+        console.error(r?.error);
+        pushLog("error", t("transfer.log.pushStartFailed"));
       } else {
         armTransferWatchdog();
       }
     } catch (e) {
       setBusy(false);
-      pushLog("error", t("transfer.log.pushError", { error: (e as Error).message }));
+      console.error(e);
+      pushLog("error", t("transfer.log.pushError"));
     }
   };
 
@@ -519,18 +524,20 @@ export default function Transfer() {
     setBusy(true);
     setProgress(0);
     setSpeed("");
-    pushLog("info", t("transfer.log.batchPullStart", { count: pullSelected.size, dir: pullLocalDir }));
+    pushLog("info", t("transfer.log.batchPullStart", { count: pullSelected.size }));
     try {
       const r = await api.transferPullMany([...pullSelected], pullLocalDir);
       if (!r?.ok) {
         setBusy(false);
-        pushLog("error", t("transfer.log.batchPullStartFailed", { error: r?.error || t("transfer.log.unknownError") }));
+        console.error(r?.error);
+        pushLog("error", t("transfer.log.batchPullStartFailed"));
       } else {
         armTransferWatchdog();
       }
     } catch (e) {
       setBusy(false);
-      pushLog("error", t("transfer.log.batchPullError", { error: (e as Error).message }));
+      console.error(e);
+      pushLog("error", t("transfer.log.batchPullError"));
     }
   };
 
@@ -562,18 +569,20 @@ export default function Transfer() {
     setProgress(0);
     setSpeed("");
     pushLog("info", t("transfer.log.pullSource", { source }));
-    pushLog("info", t("transfer.log.pullTarget", { target: pullLocalDir }));
+    pushLog("info", t("transfer.log.pullTarget"));
     try {
       const r = await api.transferPull(source, pullLocalDir);
       if (!r?.ok) {
         setBusy(false);
-        pushLog("error", t("transfer.log.pullStartFailed", { error: r?.error || t("transfer.log.unknownError") }));
+        console.error(r?.error);
+        pushLog("error", t("transfer.log.pullStartFailed"));
       } else {
         armTransferWatchdog();
       }
     } catch (e) {
       setBusy(false);
-      pushLog("error", t("transfer.log.pullError", { error: (e as Error).message }));
+      console.error(e);
+      pushLog("error", t("transfer.log.pullError"));
     }
   };
 
@@ -769,7 +778,7 @@ export default function Transfer() {
                       setLocalFile(r.path);
                       setLocalFolder("");
                       setBatchFiles([]);
-                      pushLog("info", t("transfer.log.localFile", { path: r.path }));
+                      pushLog("info", t("transfer.log.localFile"));
                     }
                   }}
                 >
@@ -785,7 +794,7 @@ export default function Transfer() {
                       setLocalFolder(r.path);
                       setLocalFile("");
                       setBatchFiles([]);
-                      pushLog("info", t("transfer.log.localDir", { path: r.path }));
+                      pushLog("info", t("transfer.log.localDir"));
                     }
                   }}
                 >
@@ -863,7 +872,7 @@ export default function Transfer() {
                     const r = await api.folderPick(t("transfer.pick.saveDirTitle"));
                     if (r?.path) {
                       setPullLocalDir(r.path);
-                      pushLog("info", t("transfer.log.savedTo", { path: r.path }));
+                      pushLog("info", t("transfer.log.savedTo"));
                     }
                   }}
                 >

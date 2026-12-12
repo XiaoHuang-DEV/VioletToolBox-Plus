@@ -268,7 +268,8 @@ export default function EdlFlashPage({
         if (!result.ok) throw new Error(result.error || t("edlFlash.error.taskFailed"));
         pushLog("success", t(successKey));
       } catch (e) {
-        pushLog("error", t(failKey, { error: (e as Error).message }));
+        console.error(e);
+        pushLog("error", t(failKey));
       } finally {
         watchdogRef.current?.clear();
         watchdogRef.current = null;
@@ -420,7 +421,7 @@ export default function EdlFlashPage({
         osigFile: genOsigFile || undefined,
         destDir: genDir,
       });
-      if (r?.ok) pushLog("success", t("edlFlash.log.ocdtGenerated", { path: r.outputPath }));
+      if (r?.ok) pushLog("success", t("edlFlash.log.ocdtGenerated"));
       else pushLog("error", r?.error || t("edlFlash.error.generateFailed"));
     } catch (e) {
       pushLog("error", t("edlFlash.error.generateFailedDetail", { error: (e as Error).message }));
@@ -435,7 +436,7 @@ export default function EdlFlashPage({
       if (r?.ok)
         pushLog(
           "success",
-          t("edlFlash.log.exported", { path: r.outputPath, ui: r.uiLines, comm: r.commLines })
+          t("edlFlash.log.exported")
         );
       else pushLog("error", r?.error || t("edlFlash.error.exportFailed"));
     } catch (e) {
@@ -526,14 +527,14 @@ export default function EdlFlashPage({
     if (!picked?.path) return;
     setPartitions([]);
     setOpBusy(true);
-    pushLog("info", t("edlFlash.log.decrypting", { path: picked.path }));
+    pushLog("info", t("edlFlash.log.decrypting"));
     try {
       const r = await api.vfLoadRomFile(picked.path);
       setRomFolder(r.imagesPath || r.romPath);
       setRawXmls((r.xmlFiles || []).map((x) => x.path));
       pushLog(
         "success",
-        t("edlFlash.log.romLoaded", { path: r.romPath, count: r.xmlFiles?.length ?? 0 })
+        t("edlFlash.log.romLoaded", { count: r.xmlFiles?.length ?? 0 })
       );
     } catch (e) {
       pushLog("error", t("edlFlash.error.romDecryptFailed", { error: (e as Error).message }));
@@ -664,7 +665,7 @@ export default function EdlFlashPage({
           exportXml,
           storage,
         }),
-      { count: sel.length, dir: dir.path }
+      { count: sel.length }
     );
   };
 
@@ -1223,7 +1224,7 @@ export default function EdlFlashPage({
                       const r = await api.folderPick(t("edlFlash.pick.romFolder"));
                       if (r?.path) {
                         setRomFolder(r.path);
-                        pushLog("success", t("edlFlash.log.romDir", { path: r.path }));
+                        pushLog("success", t("edlFlash.log.romDir"));
                       }
                     }}
                   >
