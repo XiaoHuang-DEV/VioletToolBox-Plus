@@ -204,7 +204,7 @@ export default function Module() {
     );
     if (r?.path) {
       setZipPath(r.path);
-      pushLog("success", t("module.log.pickedZip", { path: r.path }));
+      pushLog("success", t("module.log.pickedZip"));
     }
   };
 

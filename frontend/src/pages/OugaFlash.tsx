@@ -407,7 +407,7 @@ export default function OugaFlash() {
     if (!r?.path) return;
     resetPartitions();
     setImageDir(r.path);
-    pushLog("info", t("ougaFlash.log.imageDir", { path: r.path }));
+    pushLog("info", t("ougaFlash.log.imageDir"));
     await loadImageFolder(r.path);
   };
 
@@ -421,7 +421,7 @@ export default function OugaFlash() {
     setBusy(true);
     setProgress(0);
     try {
-      pushLog("info", t("ougaFlash.log.cloudExtractStart", { src, scheme }));
+      pushLog("info", t("ougaFlash.log.cloudExtractStart", { scheme }));
       const r = await api.ougaExtractPartition({ source: src, scheme });
       if (!r.ok) {
         pushLog("error", r.error || t("ougaFlash.error.extractSubmitFailed"));
@@ -441,7 +441,7 @@ export default function OugaFlash() {
     if (!r?.path) return;
     resetPartitions();
     setAfterSalesDir(r.path);
-    pushLog("info", t("ougaFlash.log.aftersalesDir", { path: r.path }));
+    pushLog("info", t("ougaFlash.log.aftersalesDir"));
     setBusy(true);
     try {
       const res = await api.ougaLoadAfterSalesFolder(r.path);
@@ -470,7 +470,7 @@ export default function OugaFlash() {
     const r = await api.filePick(t("ougaFlash.pick.payload"), t("ougaFlash.filter.payload"));
     if (r?.path) {
       setPayloadFile(r.path);
-      pushLog("info", t("ougaFlash.log.payloadPicked", { path: r.path }));
+      pushLog("info", t("ougaFlash.log.payloadPicked"));
     }
   };
 

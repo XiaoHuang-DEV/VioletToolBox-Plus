@@ -202,7 +202,7 @@ export default function Backup() {
       const r = await api.toolPaths();
       if (r?.adb) {
         setAdbPath(r.adb);
-        pushLog("success", t("backup.log.adbFound", { path: r.adb }));
+        pushLog("success", t("backup.log.adbFound"));
         return r.adb;
       }
       pushLog("warn", t("backup.log.adbMissing"));
@@ -285,7 +285,7 @@ export default function Backup() {
     setTotal(selected.length);
     let okCount = 0;
     const fails: string[] = [];
-    pushLog("info", t("backup.log.backupStart", { count: selected.length, dir: targetDir }));
+    pushLog("info", t("backup.log.backupStart", { count: selected.length }));
 
     for (const f of selected) {
       const localPath = `${targetDir.replace(/[\\/]+$/, "")}\\${f.name}`;
@@ -307,7 +307,7 @@ export default function Backup() {
 
     pushLog(
       fails.length === 0 ? "success" : "warn",
-      t("backup.log.backupDone", { ok: okCount, failed: fails.length, dir: targetDir })
+      t("backup.log.backupDone", { ok: okCount, failed: fails.length })
     );
     if (fails.length === 0) {
       toastOk(t("backup.toast.backupDone", { ok: okCount }));
@@ -343,7 +343,7 @@ export default function Backup() {
     const r = await api.filePick(t("backup.pick.vcfTitle"), t("backup.filter.vcf"));
     if (r?.path) {
       setVcfPath(r.path);
-      pushLog("info", t("backup.log.pickedVcf", { path: r.path }));
+      pushLog("info", t("backup.log.pickedVcf"));
     }
   };
 
@@ -385,7 +385,7 @@ export default function Backup() {
     try {
       const res = await api.contactsExportVcf(savePath);
       if (res.ok) {
-        pushLog("success", t("backup.log.exportDone", { count: res.count, path: savePath }));
+        pushLog("success", t("backup.log.exportDone", { count: res.count }));
         toastOk(t("backup.toast.exportDone", { count: res.count }), savePath);
       } else {
         pushLog("error", t("backup.log.exportFailed", { error: res.error || t("backup.log.unknownError") }));
@@ -619,7 +619,7 @@ export default function Backup() {
                         const r = await api.folderPick(t("backup.pick.saveTitle", { kind: kindLabel() }));
                         if (r?.path) {
                           setDestDir(r.path);
-                          pushLog("info", t("backup.log.saveDir", { path: r.path }));
+                          pushLog("info", t("backup.log.saveDir"));
                         }
                       }}
                     >
