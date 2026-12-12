@@ -24,7 +24,6 @@ import {
   Scaling,
   Monitor,
   AlertTriangle,
-  Terminal,
   ArrowLeft,
   Home,
   LayoutGrid,
@@ -140,23 +139,6 @@ export default function Cast() {
       }
     });
   }, [pushLog, t]);
-
-  // Argument preview equivalent to legacy BuildScrcpyLaunchArgumentsAsync (the actual call goes through the mirror.start bridge).
-  const previewArgs = (serial: string) => {
-    const parts: string[] = [];
-    if (serial) parts.push(`-s ${serial}`);
-    parts.push(`--video-bit-rate ${bitrate}M`);
-    parts.push(`--max-fps ${maxFps}`);
-    const opt = SIZE_OPTIONS.find((o) => o.value === sizeOption);
-    if (opt && opt.maxSize > 0) parts.push(`--max-size ${opt.maxSize}`);
-    if (sizeOption === "custom") parts.push(`--window-width ${customW || "?"} --window-height ${customH || "?"}`);
-    if (!clipboardSync) parts.push("--no-clipboard-autosync");
-    if (stayAwake) parts.push("--stay-awake");
-    if (fullscreen) parts.push("--fullscreen");
-    if (topmost) parts.push("--always-on-top");
-    if (orientation !== "0") parts.push(`--capture-orientation ${orientation}`);
-    return parts.join(" ");
-  };
 
   const startMirror = async () => {
     if (starting || running) return;
@@ -339,15 +321,6 @@ export default function Cast() {
                   ? t("cast.status.running", { serial })
                   : t("cast.status.idle")}
               </p>
-            </div>
-
-            <div>
-              <div className="mb-1.5 flex items-center gap-1.5 text-[12.5px] text-foreground/60">
-                <Terminal size={13} className="text-foreground/45" /> {t("cast.label.preview")}
-              </div>
-              <div className="rounded-xl bg-foreground/[0.03] p-3 font-mono text-[11.5px] leading-relaxed text-foreground/65 break-all">
-                scrcpy.exe {serial ? previewArgs(serial) : t("cast.preview.afterConnect")}
-              </div>
             </div>
 
             <Button
