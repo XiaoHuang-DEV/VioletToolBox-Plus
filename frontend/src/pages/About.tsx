@@ -5,7 +5,6 @@ import {
   Code2,
   Crown,
   Gift,
-  Heart,
   Music2,
   Send,
   Tv,
@@ -17,33 +16,6 @@ import {
 // Contributors (carried over from the legacy AboutToolView roster, sorted by join date; one garbled name in the source could not be recovered and is omitted).
 // i18n-ignore: contributor names stay verbatim as proper nouns.
 const CONTRIBUTORS = ["KuroNeko", "昔日", "皓皓的小月", "仁济", "王听", "月饼"]; // i18n-ignore: contributor names stay verbatim
-
-// Core toolchain tags (legacy AboutToolView labels).
-const TECH_TAGS = ["C#", ".NET 10", "WPF", "WebView2", "React 19", "HeroUI v3"];
-
-// Acknowledged open-source projects (legacy AboutToolView labels, A-Z order).
-const OPEN_SOURCE_TAGS = [
-  "7-Zip",
-  "aapt-arm-pie",
-  "Android SDK Platform-Tools (ADB / Fastboot)",
-  "AOSP avbtool / libavb",
-  "AOSP lpmake",
-  "aria2",
-  "Bouncy Castle",
-  "Google Protocol Buffers",
-  "KernelPatch / kptools",
-  "KernelSU",
-  "Magisk (magiskboot)",
-  "Newtonsoft.Json",
-  "payload-dumper",
-  "Scrcpy",
-  "SharpCompress",
-  "SharpEDL",
-  "SharpVectors",
-  "SukiSU Ultra",
-  "ZstdSharp",
-  "高通工具箱", // i18n-ignore: upstream tool name stays verbatim
-];
 
 // Donors (legacy AboutToolView labels); nicknames stay verbatim as proper nouns.
 const DONORS = [
@@ -196,37 +168,15 @@ export default function About() {
           </Card.Content>
         </Card>
 
-        {/* Toolchain and open-source acknowledgements */}
+        {/* Open-source license notice */}
         <Card>
           <Card.Header>
             <h2 className="card__title flex items-center gap-2 text-[15px]">
               <Code2 size={16} className="text-accent" /> {t("about.card.oss")}
             </h2>
           </Card.Header>
-          <Card.Content className="flex flex-col gap-4">
-            <div>
-              <div className="mb-2 text-[13px] font-semibold">{t("about.env.title")}</div>
-              <div className="flex flex-wrap gap-2">
-                {TECH_TAGS.map((t) => (
-                  <Chip key={t} variant="soft" size="sm">
-                    {t}
-                  </Chip>
-                ))}
-              </div>
-            </div>
-            <div className="my-1 h-px bg-foreground/10" />
-            <div>
-              <div className="mb-2 flex items-center gap-1.5 text-[13px] font-semibold">
-                <Heart size={13} className="text-danger" /> {t("about.oss.title")}
-              </div>
-              <div className="flex flex-wrap gap-2">
-                {OPEN_SOURCE_TAGS.map((t) => (
-                  <Chip key={t} variant="soft" size="sm">
-                    {t}
-                  </Chip>
-                ))}
-              </div>
-            </div>
+          <Card.Content>
+            <p className="text-[13px] leading-relaxed text-foreground/55">{t("about.oss.title")}</p>
           </Card.Content>
         </Card>
 
