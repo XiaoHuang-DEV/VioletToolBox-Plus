@@ -11,7 +11,7 @@ public sealed class ToolRegistryContractTests
     [Fact]
     public void RegistryExposesExpectedToolCount()
     {
-        Assert.Equal(94, ToolRegistry.Tools.Count);
+        Assert.Equal(96, ToolRegistry.Tools.Count);
     }
 
     [Fact]
@@ -106,6 +106,7 @@ public sealed class ToolRegistryContractTests
             ["rom_lenovo_query"] = new[] { "sn", "mtm" },
             ["rom_launch_downloader"] = new[] { "name" },
             ["rom_lenovo_presets"] = Array.Empty<string>(),
+            ["rom_repair_network"] = new[] { "confirm" },
             ["repair_list_series"] = new[] { "brand" },
             ["repair_list_devices"] = new[] { "brand", "series" },
             ["repair_run"] = new[] { "brand", "series", "device", "outDir", "confirm" },
@@ -127,6 +128,7 @@ public sealed class ToolRegistryContractTests
                 "clipboardSync", "stayAwake", "fullscreen", "topmost", "captureOrientation"
             },
             ["mirror_stop"] = Array.Empty<string>(),
+            ["mirror_screenshot"] = new[] { "serial" },
             ["edl_detect"] = Array.Empty<string>(),
             ["edl_enter_firehose"] = new[] { "port", "devprg", "digest", "sig", "storage", "requireDigest", "verify" },
             ["edl_parse_xml"] = new[] { "file", "path", "paths" },
