@@ -503,7 +503,11 @@ export default function RootPatch() {
                     key={m.fileName}
                     variant="ghost"
                     size="sm"
-                    onPress={() => void api.shellOpenExternal(m.downloadUrl)}
+                    onPress={() => {
+                      void api.shellOpenExternal(m.downloadUrl).catch((e) =>
+                        pushLog("warn", t("rootPatch.warn.openFailed", { error: userMessage((e as Error).message) }))
+                      );
+                    }}
                   >
                     <FileKey2 size={13} />
                     {m.manager}

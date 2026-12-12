@@ -458,7 +458,7 @@ export default function Android() {
           </Card.Content>
         </Card>
 
-        {/* Main card: fastboot commands (one command per row, click to run) */}
+        {/* Main card: fastboot actions, one action per row, click to run */}
         <Card>
           <Card.Header>
             <h2 className="card__title flex items-center gap-2 text-[15px]">
@@ -469,37 +469,32 @@ export default function Android() {
             {([
               {
                 label: t("android.cmd.devices"),
-                cmd: "fastboot devices",
                 push: false,
                 run: () => run("fastboot", ["devices"], t("android.cmd.devicesLog")),
               },
               {
                 label: t("android.cmd.getvar"),
-                cmd: "fastboot getvar current-slot",
                 push: false,
                 run: () => run("fastboot", ["getvar", "current-slot"], t("android.cmd.currentSlot")),
               },
-              { label: t("android.cmd.switchSlot"), cmd: "fastboot set_active a↔b", push: false, run: switchSlot },
+              { label: t("android.cmd.switchSlot"), push: false, run: switchSlot },
               {
                 label: t("android.cmd.unlock"),
-                cmd: "fastboot oem device-info",
                 push: false,
                 run: () => run("fastboot", ["oem", "device-info"], t("android.cmd.unlockStatus")),
               },
               {
                 label: t("android.cmd.reboot"),
-                cmd: "fastboot reboot",
                 push: false,
                 run: () => run("fastboot", ["reboot"], t("android.cmd.rebootLabel")),
               },
-            ] as { label: string; cmd: string; push: boolean; run: () => void }[]).map((row) => (
+            ] as { label: string; push: boolean; run: () => void }[]).map((row) => (
               <div
                 key={row.label}
                 className="flex items-center justify-between gap-3 rounded-xl border border-foreground/10 px-3 py-2 transition-colors hover:bg-accent/5"
               >
                 <div className="min-w-0">
                   <div className="text-[13px] font-medium">{row.label}</div>
-                  <div className="truncate font-mono text-[11px] text-foreground/45">{row.cmd}</div>
                 </div>
                 <Button variant="outline" size="sm" isDisabled={running} onPress={row.run}>
                   <Play size={13} />
@@ -515,9 +510,6 @@ export default function Android() {
                   <div className="flex items-center gap-1.5 text-[13px] font-medium text-danger">
                     <AlertTriangle size={13} /> {t("android.wipe.title")}
                   </div>
-                  <div className="truncate font-mono text-[11px] text-foreground/45">
-                    erase frp / erase metadata / erase userdata / -w
-                  </div>
                 </div>
                 <Button variant="danger" size="sm" isDisabled={running} onPress={wipeData}>
                   <AlertTriangle size={13} />
@@ -528,7 +520,7 @@ export default function Android() {
           </Card.Content>
         </Card>
 
-        {/* Main card: ADB commands */}
+        {/* Main card: ADB actions */}
         <Card>
           <Card.Header>
             <h2 className="card__title flex items-center gap-2 text-[15px]">
@@ -539,30 +531,26 @@ export default function Android() {
             {([
               {
                 label: t("android.cmd.adbDevices"),
-                cmd: "adb devices",
                 push: false,
                 run: () => run("adb", ["devices"], t("android.cmd.adbDevicesLog")),
               },
               {
                 label: t("android.cmd.listParts"),
-                cmd: "adb shell ls -l /dev/block/by-name/",
                 push: false,
                 run: () => run("adb", ["shell", "ls -l /dev/block/by-name/"], t("android.cmd.listPartsLog")),
               },
               {
                 label: t("android.cmd.pushZip"),
-                cmd: "adb push <zip> /sdcard/",
                 push: true,
                 run: pushZip,
               },
-            ] as { label: string; cmd: string; push: boolean; run: () => void }[]).map((row) => (
+            ] as { label: string; push: boolean; run: () => void }[]).map((row) => (
               <div
                 key={row.label}
                 className="flex items-center justify-between gap-3 rounded-xl border border-foreground/10 px-3 py-2 transition-colors hover:bg-accent/5"
               >
                 <div className="min-w-0">
                   <div className="text-[13px] font-medium">{row.label}</div>
-                  <div className="truncate font-mono text-[11px] text-foreground/45">{row.cmd}</div>
                 </div>
                 <Button variant="outline" size="sm" isDisabled={running} onPress={row.run}>
                   {row.push ? <FolderOpen size={13} /> : <Play size={13} />}
@@ -584,9 +572,6 @@ export default function Android() {
             <div className="flex items-center justify-between gap-3 rounded-xl border border-foreground/10 px-3 py-2">
               <div className="min-w-0">
                 <div className="text-[13px] font-medium">{t("android.twrp.readTable")}</div>
-                <div className="truncate font-mono text-[11px] text-foreground/45">
-                  {t("android.twrp.readTableCmd")}
-                </div>
               </div>
               <Button variant="outline" size="sm" isDisabled={twrpBusy} onPress={loadTwrpTable}>
                 <Database size={13} />
