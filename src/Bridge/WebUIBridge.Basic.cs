@@ -137,7 +137,8 @@ namespace WpfApp1
             var root = Bool(args, "root", false);
             var gateAcquired = false;
             CancellationTokenSource? commandCts = null;
-            await DeviceOperationGate.WaitAsync();
+            if (!await TryAcquireDeviceOperationGateAsync())
+                return new { ok = false, reason = "busy", message = "有其它设备操作在进行，请等待当前操作完成后再试。" };
             gateAcquired = true;
             try
             {
@@ -186,7 +187,8 @@ namespace WpfApp1
         private async Task<object> BasicFixAdb()
         {
             var gateAcquired = false;
-            await DeviceOperationGate.WaitAsync();
+            if (!await TryAcquireDeviceOperationGateAsync())
+                return new { ok = false, reason = "busy", message = "有其它设备操作在进行，请等待当前操作完成后再试。" };
             gateAcquired = true;
             try
             {
@@ -241,7 +243,8 @@ namespace WpfApp1
         {
             RequireConfirm(args, "BASIC-USB-CONFIG");
             var gateAcquired = false;
-            await DeviceOperationGate.WaitAsync();
+            if (!await TryAcquireDeviceOperationGateAsync())
+                return new { ok = false, reason = "busy", message = "有其它设备操作在进行，请等待当前操作完成后再试。" };
             gateAcquired = true;
             try
             {
@@ -292,7 +295,8 @@ namespace WpfApp1
         {
             RequireConfirm(args, "BASIC-USB-CONFIG");
             var gateAcquired = false;
-            await DeviceOperationGate.WaitAsync();
+            if (!await TryAcquireDeviceOperationGateAsync())
+                return new { ok = false, reason = "busy", message = "有其它设备操作在进行，请等待当前操作完成后再试。" };
             gateAcquired = true;
             try
             {
@@ -436,6 +440,8 @@ namespace WpfApp1
                         LogEvent("basic", "info", $"拉取到本地 {destDir}...");
                         var (pc, pout, pe) = await RunAdbAsync(serial, $"pull \"{remote}\" \"{outputPath}\"", cancellationToken: ct, timeoutSeconds: 0);
                         if (pc != 0) throw new InvalidOperationException("pull 失败: " + (pout + pe).Trim());
+                        if (!File.Exists(outputPath) || new FileInfo(outputPath).Length == 0)
+                            throw new InvalidOperationException("回读镜像为空或未产出，提取失败");
                         LogEvent("basic", "success", $"分区 {partition} 已回读 -> {outputPath}");
                         PushEventSafe("basic.done", new { ok = true, subOperation = "read-partition", partition, path = outputPath });
                     }
@@ -513,6 +519,8 @@ namespace WpfApp1
                         if (dc != 0) throw new InvalidOperationException("GPT 备份失败: " + (dout + de).Trim());
                         var (pc, pout, pe) = await RunAdbAsync(serial, $"pull \"{remote}\" \"{gptPath}\"", cancellationToken: ct, timeoutSeconds: 0);
                         if (pc != 0) throw new InvalidOperationException("pull 失败: " + (pout + pe).Trim());
+                        if (!File.Exists(gptPath) || new FileInfo(gptPath).Length == 0)
+                            throw new InvalidOperationException("GPT 备份为空或未产出，备份失败");
                         LogEvent("basic", "success", $"GPT 已备份 -> {gptPath}");
                         PushEventSafe("basic.done", new { ok = true, subOperation = "backup-gpt", path = gptPath });
                     }
