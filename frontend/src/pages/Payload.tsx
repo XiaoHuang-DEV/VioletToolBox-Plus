@@ -33,6 +33,7 @@ import { api, onHostEvent } from "../lib/api";
 import { useI18n, type I18nKey } from "../i18n";
 import { clampPercent } from "../lib/percent";
 import { formatBytes } from "../lib/homeTools";
+import { userMessage } from "../lib/userMessage";
 import {
   startDoneWatchdog,
   DoneBuffer,
@@ -119,7 +120,7 @@ export default function Payload() {
       if (d.ok === false) {
         setExtracting(false);
         setStatus("失败"); // i18n-ignore: state-machine literal
-        pushLog("error", t("payload.log.extractFailed", { error: d.error || d.message || t("payload.log.unknownError") }));
+        pushLog("error", t("payload.log.extractFailed", { error: userMessage(d.error) || userMessage(d.message) || t("payload.log.unknownError") }));
         return;
       }
       if (d.ok === true) {
@@ -242,7 +243,7 @@ export default function Payload() {
       }
       setStatus("准备就绪"); // i18n-ignore: state-machine literal
     } catch (e) {
-      pushLog("error", t("payload.log.readInfoFailed", { error: (e as Error).message }));
+      pushLog("error", t("payload.log.readInfoFailed", { error: userMessage((e as Error).message) }));
       setStatus("失败"); // i18n-ignore: state-machine literal
     }
     setParsing(false);
@@ -302,7 +303,7 @@ export default function Payload() {
       pushLog("info", t("payload.log.submitted"));
     } catch (e) {
       setExtracting(false);
-      pushLog("error", t("payload.log.extractImageFailed", { error: (e as Error).message }));
+      pushLog("error", t("payload.log.extractImageFailed", { error: userMessage((e as Error).message) }));
       setStatus("失败"); // i18n-ignore: state-machine literal
     }
   };
@@ -314,7 +315,7 @@ export default function Payload() {
       setStatus("已请求停止"); // i18n-ignore: state-machine literal
       pushLog("warn", t("payload.log.stopRequested"));
     } catch (e) {
-      pushLog("error", t("payload.log.stopFailed", { error: (e as Error).message }));
+      pushLog("error", t("payload.log.stopFailed", { error: userMessage((e as Error).message) }));
     }
   };
 

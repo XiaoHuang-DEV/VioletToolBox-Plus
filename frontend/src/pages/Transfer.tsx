@@ -37,6 +37,7 @@ import { api, onHostEvent } from "../lib/api";
 import type { DeviceInfo } from "../lib/api";
 import { useI18n } from "../i18n";
 import { clampPercent } from "../lib/percent";
+import { userMessage } from "../lib/userMessage";
 import { startDoneWatchdog, doneTimeoutMessage, type DoneWatchdog } from "../lib/awaitDone";
 import { validateDeviceRemotePath } from "../lib/devicePath";
 import {
@@ -128,11 +129,11 @@ function PreviewTile({ entry }: { entry: FsEntry }) {
         } else {
           setState({
             status: "error",
-            message: r.reason === "too-large" ? t("transfer.preview.tooLarge") : r.message || t("transfer.preview.failed"),
+            message: r.reason === "too-large" ? t("transfer.preview.tooLarge") : userMessage(r.message) || t("transfer.preview.failed"),
           });
         }
       } catch (e) {
-        if (!cancelled) setState({ status: "error", message: (e as Error).message });
+        if (!cancelled) setState({ status: "error", message: userMessage((e as Error).message) });
       } finally {
         release?.();
       }
@@ -322,12 +323,12 @@ export default function Transfer() {
       } else {
         setEntries([]);
         setSelectedPath(null);
-        setFsMessage(r.message || t("transfer.msg.dirReadFailed"));
+        setFsMessage(userMessage(r.message) || t("transfer.msg.dirReadFailed"));
       }
     } catch (e) {
       setEntries([]);
       setSelectedPath(null);
-      setFsMessage((e as Error).message);
+      setFsMessage(userMessage((e as Error).message));
     } finally {
       setFsBusy(false);
     }
@@ -390,10 +391,10 @@ export default function Transfer() {
         setCreateState(null);
         void reloadBrowser(fsLocation, fsPath);
       } else {
-        setFsMessage(r.message || t("transfer.msg.createFailed"));
+        setFsMessage(userMessage(r.message) || t("transfer.msg.createFailed"));
       }
     } catch (e) {
-      setFsMessage((e as Error).message);
+      setFsMessage(userMessage((e as Error).message));
     } finally {
       setFsBusy(false);
     }
@@ -407,10 +408,10 @@ export default function Transfer() {
       if (r.ok) {
         void reloadBrowser(fsLocation, fsPath);
       } else {
-        setFsMessage(r.message || t("transfer.msg.deleteFailed"));
+        setFsMessage(userMessage(r.message) || t("transfer.msg.deleteFailed"));
       }
     } catch (e) {
-      setFsMessage((e as Error).message);
+      setFsMessage(userMessage((e as Error).message));
     } finally {
       setFsBusy(false);
     }
