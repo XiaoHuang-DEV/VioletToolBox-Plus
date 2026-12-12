@@ -18,7 +18,7 @@ Windows 10/11 x64 上的 Android 设备刷写与维修工具。把 Fastboot、AD
 
 ## 下载与安装
 
-从 [GitHub Releases](https://github.com/XiaoHuang-DEV/VioletToolBox-Plus/releases) 下载 `VioletToolBox-3.3.2-x64-Setup.exe`。
+从 [GitHub Releases](https://github.com/XiaoHuang-DEV/VioletToolBox-Plus/releases) 下载最新一版的安装包（文件名形如 `VioletToolBox-<版本>-x64-Setup.exe`）。
 
 运行环境：
 
