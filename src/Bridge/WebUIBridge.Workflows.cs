@@ -2946,7 +2946,18 @@ namespace WpfApp1
                     return new { ok = false, error = "无法启动网络修复程序" };
                 }
 
-                await process.WaitForExitAsync();
+                // The UAC prompt can sit unanswered indefinitely; stop waiting instead of
+                // leaving the page stuck on "requesting administrator rights".
+                using var wait = new CancellationTokenSource(NetworkRepair.ElevationTimeout);
+                try
+                {
+                    await process.WaitForExitAsync(wait.Token);
+                }
+                catch (OperationCanceledException)
+                {
+                    return new { ok = false, error = "等待管理员授权超时，未修改 DNS" };
+                }
+
                 if (process.ExitCode == 0)
                 {
                     var probe = await NetworkRepair.ProbeAsync(TimeSpan.FromSeconds(5));

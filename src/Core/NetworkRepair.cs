@@ -53,6 +53,9 @@ namespace VioletToolBox.Core
             return Convert.ToBase64String(Encoding.Unicode.GetBytes(Script));
         }
 
+        /// <summary>How long to wait for the user to answer the UAC prompt.</summary>
+        public static readonly TimeSpan ElevationTimeout = TimeSpan.FromMinutes(3);
+
         /// <summary>Domain used to prove the new resolvers actually answer.</summary>
         public const string ProbeHost = "violettool.top";
 
