@@ -11,14 +11,14 @@ Windows 10/11 x64 上的 Android 设备刷写与维修工具。把 Fastboot、AD
 | 刷写 | 基本刷入、可视刷写（ADB / Fastboot 分区工作区）、欧加线刷、欧加 EDL、通用 EDL |
 | 分区与系统 | Fastboot 分区读写、TWRP 刷写与备份、GPT 槽位、分区备份与恢复 |
 | 固件处理 | OFP/OPS 解包、Payload 解包、Super 合并、脱机修补 |
-| 设备管理 | ADB 应用管理、文件传输、投屏、模块专区、下载专区、ColorOS 降级 |
+| 设备管理 | ADB 应用管理、文件传输、投屏与截屏、模块专区、下载专区与网络修复、ColorOS 降级 |
 | 自动化 | 内置 MCP stdio 服务，可通过外部 Agent 调用设备操作 |
 
 可视刷写页面通过 ADB 或 Fastboot 读取设备当前分区表，支持分区回读、选定分区写入 / 擦除，以及 GPT 与 rawprogram XML 导出。写入前会重新读取设备分区表并核对序列号，避免把一台设备的分区数据写到另一台设备。
 
 ## 下载与安装
 
-从 [GitHub Releases](https://github.com/XiaoHuang-DEV/VioletToolBox-Plus/releases) 下载最新一版的安装包（文件名形如 `VioletToolBox-<版本>-x64-Setup.exe`）。
+从 [GitHub Releases](https://github.com/XiaoHuang-DEV/VioletToolBox-Plus/releases) 下载最新一版的安装包（文件名形如 `VioletToolBox-<版本>-x64-Setup.exe`）。发行页同时提供 `SHA256SUMS.txt`，覆盖安装包与随包文件，可用 `certutil -hashfile` 或 `sha256sum` 核对。
 
 运行环境：
 
