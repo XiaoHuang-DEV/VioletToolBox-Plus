@@ -67,13 +67,13 @@ function PageFallback() {
 }
 
 // Route-level failure view. A hook consumer, so the text follows the UI language
-// even though the boundary that renders it is a class component.
-function PageErrorView({ error, onReload }: { error: Error; onReload: () => void }) {
+// even though the boundary that renders it is a class component. Raw error
+// details stay in the console; the user only sees a generic message.
+function PageErrorView({ onReload }: { onReload: () => void }) {
   const { t } = useI18n();
   return (
     <div className="flex h-full flex-col items-center justify-center gap-3 px-6 text-center">
       <div className="text-lg font-semibold">{t("common.pageLoadFailed")}</div>
-      <div className="max-w-xl break-all text-sm text-foreground/60">{error.message}</div>
       <button
         className="rounded-md bg-accent px-4 py-2 text-sm text-accent-foreground"
         onClick={onReload}
@@ -98,7 +98,6 @@ class PageErrorBoundary extends Component<{ children: ReactNode }, { error: Erro
     if (!error) return this.props.children;
     return (
       <PageErrorView
-        error={error}
         onReload={() => {
           this.setState({ error: null });
           window.location.reload();
