@@ -384,11 +384,14 @@ namespace OplusEdlTool.Services
 
                 var aEntryOffset = pair.AAttributeOffset - 48;
                 var bEntryOffset = pair.BAttributeOffset - 48;
-                for (var i = 0; i < 16; i++)
+
+                // Partition type GUIDs must match across the two slots. Swapping them (the old
+                // behaviour) is a no-op on the common layout and silently rewrites the
+                // partition type on OEM layouts that use a different GUID per slot.
+                if (!gptImage.AsSpan(aEntryOffset, 16).SequenceEqual(gptImage.AsSpan(bEntryOffset, 16)))
                 {
-                    var value = gptImage[aEntryOffset + i];
-                    gptImage[aEntryOffset + i] = gptImage[bEntryOffset + i];
-                    gptImage[bEntryOffset + i] = value;
+                    throw new InvalidOperationException(
+                        $"GPT 分区 {item.Key} 的 A/B 槽类型 GUID 不一致，拒绝自动切槽。");
                 }
 
                 var isBootPair = item.Key.Equals("boot", StringComparison.OrdinalIgnoreCase);
