@@ -11,6 +11,7 @@ import {
   validateEntryName,
   type FsEntry,
 } from "../src/lib/fs.ts";
+import { setLang } from "../src/i18n/translate.ts";
 
 function entry(name: string, path: string, isDir: boolean, ext = ""): FsEntry {
   return { name, path, isDir, modified: 0, mode: 0, ext, previewable: false };
@@ -108,4 +109,17 @@ test("location presets expose the three browse positions", () => {
   assert.equal(FS_LOCATION_PRESET.root.path, "/");
   assert.equal(FS_LOCATION_PRESET.root.root, true);
   assert.equal(FS_LOCATION_PRESET.storage.root, false);
+});
+
+test("entry-name reasons follow the active language", () => {
+  setLang("en");
+  try {
+    assert.equal(validateEntryName("").reason, "Name cannot be empty");
+    assert.equal(validateEntryName("..").reason, "Name cannot be . or ..");
+    assert.equal(validateEntryName("a".repeat(256)).reason, "Name exceeds 255 bytes");
+    assert.equal(FS_LOCATION_PRESET.storage.labelKey, "fs.preset.storage");
+  } finally {
+    setLang("zh");
+  }
+  assert.equal(validateEntryName("").reason, "名称不能为空");
 });

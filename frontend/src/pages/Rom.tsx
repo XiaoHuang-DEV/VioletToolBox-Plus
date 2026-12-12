@@ -36,7 +36,7 @@ import { useI18n, type I18nKey } from "../i18n";
 import {
   startDoneWatchdogBudget,
   DoneBuffer,
-  DONE_TIMEOUT_MESSAGE,
+  doneTimeoutMessage,
   type DoneWatchdog,
 } from "../lib/awaitDone";
 
@@ -195,7 +195,7 @@ export default function Rom() {
     watchdogRef.current = null;
     extractOpRef.current = null;
     setExtracting(false);
-    pushLog("warn", DONE_TIMEOUT_MESSAGE);
+    pushLog("warn", doneTimeoutMessage());
     void api.romExtractCancel().catch(() => undefined);
   }, [pushLog]);
 

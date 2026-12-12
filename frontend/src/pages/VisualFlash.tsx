@@ -33,7 +33,7 @@ import type { VfDoneEvent, VfMode, VfPartition, VfScriptStep } from "../lib/api"
 import { useI18n } from "../i18n";
 import {
   DoneBuffer,
-  DONE_TIMEOUT_MESSAGE,
+  doneTimeoutMessage,
   OPERATION,
   startDoneWatchdog,
   type DoneWatchdog,
@@ -189,11 +189,11 @@ export default function VisualFlash() {
         waiterRef.current = { id: operationId as number, resolve: resolveDone, reject: rejectDone };
       });
       watchdog = startDoneWatchdog("vf", () => {
-        pushLog("warn", DONE_TIMEOUT_MESSAGE);
+        pushLog("warn", doneTimeoutMessage());
         void api.vfStop().catch(() => undefined);
         const waiter = waiterRef.current;
         waiterRef.current = null;
-        waiter?.reject(new Error(DONE_TIMEOUT_MESSAGE));
+        waiter?.reject(new Error(doneTimeoutMessage()));
         setBusy(false);
         activeOperationRef.current = null;
       });

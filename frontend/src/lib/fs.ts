@@ -4,6 +4,8 @@
  * the backend re-validates every value as the final safety gate.
  */
 
+import { translate, type I18nKey } from "../i18n/translate.ts";
+
 export type FsLocation = "storage" | "camera" | "root";
 
 export interface FsEntry {
@@ -17,16 +19,16 @@ export interface FsEntry {
 }
 
 export interface FsLocationPreset {
-  label: string;
+  labelKey: I18nKey;
   path: string;
   root: boolean;
 }
 
 /** Location presets shown in the browser location radio group. */
 export const FS_LOCATION_PRESET: Record<FsLocation, FsLocationPreset> = {
-  storage: { label: "内部存储", path: "/sdcard/", root: false },
-  camera: { label: "相册目录", path: "/sdcard/DCIM/Camera/", root: false },
-  root: { label: "根目录", path: "/", root: true },
+  storage: { labelKey: "fs.preset.storage", path: "/sdcard/", root: false },
+  camera: { labelKey: "fs.preset.camera", path: "/sdcard/DCIM/Camera/", root: false },
+  root: { labelKey: "fs.preset.root", path: "/", root: true },
 };
 
 const NAME_METACHARS = [
@@ -44,17 +46,24 @@ export const MAX_ENTRY_NAME_BYTES = 255;
  * UI can explain the failure inline.
  */
 export function validateEntryName(name: string): { ok: boolean; reason?: string } {
-  if (!name || !name.trim()) return { ok: false, reason: "名称不能为空" };
+  if (!name || !name.trim()) return { ok: false, reason: translate("fs.name.empty") };
   const trimmed = name.trim();
-  if (trimmed === "." || trimmed === "..") return { ok: false, reason: "名称不能为 . 或 .." };
+  if (trimmed === "." || trimmed === "..") {
+    return { ok: false, reason: translate("fs.name.dotSegment") };
+  }
   if (NAME_METACHARS.some((ch) => trimmed.includes(ch))) {
-    return { ok: false, reason: "名称包含非法字符" };
+    return { ok: false, reason: translate("fs.name.illegalChars") };
   }
   for (const ch of trimmed) {
-    if (ch.charCodeAt(0) < 0x20) return { ok: false, reason: "名称包含控制字符" };
+    if (ch.charCodeAt(0) < 0x20) {
+      return { ok: false, reason: translate("fs.name.controlChars") };
+    }
   }
   if (new TextEncoder().encode(trimmed).length > MAX_ENTRY_NAME_BYTES) {
-    return { ok: false, reason: `名称超出 ${MAX_ENTRY_NAME_BYTES} 字节` };
+    return {
+      ok: false,
+      reason: translate("fs.name.tooLong", { bytes: MAX_ENTRY_NAME_BYTES }),
+    };
   }
   return { ok: true };
 }

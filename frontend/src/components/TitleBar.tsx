@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Minus, Square, X, Sun, Moon, Terminal, MonitorSmartphone } from "lucide-react";
+import { Minus, Square, X, Sun, Moon, Terminal, MonitorSmartphone, Languages } from "lucide-react";
 import { Button } from "@heroui/react";
 import { api } from "../lib/api";
 import { useI18n } from "../i18n";
@@ -27,6 +27,24 @@ function ThemeToggle() {
       aria-label={dark ? t("titlebar.themeLight") : t("titlebar.themeDark")}
     >
       {dark ? <Sun size={14} /> : <Moon size={14} />}
+    </Button>
+  );
+}
+
+function LanguageToggle() {
+  const { t, lang, setLang } = useI18n();
+  // The label names the target language, mirroring the theme button.
+  const next = lang === "zh" ? "en" : "zh";
+  return (
+    <Button
+      isIconOnly
+      variant="ghost"
+      size="sm"
+      className="h-8 w-8 min-w-0 rounded-lg text-foreground/60 hover:bg-foreground/10 hover:text-foreground"
+      onPress={() => setLang(next)}
+      aria-label={next === "en" ? t("titlebar.langEn") : t("titlebar.langZh")}
+    >
+      <Languages size={14} />
     </Button>
   );
 }
@@ -69,6 +87,7 @@ export default function TitleBar() {
         >
           <MonitorSmartphone size={14} />
         </Button>
+        <LanguageToggle />
         <ThemeToggle />
         <Button
           isIconOnly

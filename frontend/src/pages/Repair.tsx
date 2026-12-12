@@ -27,7 +27,7 @@ import {
 import { PageEmpty } from "../components/PageEmpty";
 import { api, onHostEvent } from "../lib/api";
 import { clampPercent } from "../lib/percent";
-import { startDoneWatchdog, DONE_TIMEOUT_MESSAGE, type DoneWatchdog } from "../lib/awaitDone";
+import { startDoneWatchdog, doneTimeoutMessage, type DoneWatchdog } from "../lib/awaitDone";
 import { useI18n, type I18nKey } from "../i18n";
 
 interface LogLine {
@@ -73,7 +73,7 @@ export default function Repair() {
   const onWatchdogTimeout = useCallback(() => {
     watchdogRef.current = null;
     setRunning(false);
-    pushLog("warn", DONE_TIMEOUT_MESSAGE);
+    pushLog("warn", doneTimeoutMessage());
     api.repairStop().catch((e) => pushLog("error", t("repair.watchdogStopFailed", { error: (e as Error).message })));
   }, [pushLog, t]);
 

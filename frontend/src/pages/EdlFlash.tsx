@@ -51,7 +51,7 @@ import {
   startDoneWatchdog,
   startDoneWatchdogBudget,
   DoneBuffer,
-  DONE_TIMEOUT_MESSAGE,
+  doneTimeoutMessage,
   type DoneWatchdog,
 } from "../lib/awaitDone";
 import { ougaRequiresProductBinding } from "../lib/ougaProductBinding";
@@ -210,9 +210,9 @@ export default function EdlFlashPage({
 
   const onWatchdogTimeout = useCallback(() => {
     watchdogRef.current = null;
-    pushLog("warn", DONE_TIMEOUT_MESSAGE);
+    pushLog("warn", doneTimeoutMessage());
     void api.edlStop().catch(() => undefined);
-    rejectDoneRef.current?.(new Error(DONE_TIMEOUT_MESSAGE));
+    rejectDoneRef.current?.(new Error(doneTimeoutMessage()));
   }, [pushLog]);
 
   const armWatchdog = useCallback(() => {

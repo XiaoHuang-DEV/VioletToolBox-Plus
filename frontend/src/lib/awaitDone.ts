@@ -6,6 +6,8 @@
  * of locking the UI indefinitely.
  */
 
+import { translate } from "../i18n/translate.ts";
+
 export type DoneCategory = "edl" | "ouga" | "module" | "payload" | "repair" | "vf" | "default";
 
 export const DONE_TIMEOUT_MS: Record<DoneCategory, number> = {
@@ -18,7 +20,10 @@ export const DONE_TIMEOUT_MS: Record<DoneCategory, number> = {
   default: 5 * 60_000,
 };
 
-export const DONE_TIMEOUT_MESSAGE = "未收到完成回执，状态未知，请确认设备后刷新";
+/** Warning for a task whose terminal event never arrived; localized on call. */
+export function doneTimeoutMessage(): string {
+  return translate("common.doneTimeout");
+}
 
 /**
  * Channel-level operation tags, mirrored from the backend `DoneEventContract`
