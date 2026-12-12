@@ -385,22 +385,35 @@ namespace WpfApp1
                         throw new InvalidOperationException("Alpha 脱机修补需要 magiskboot.exe，当前发布包未随附（见资源清单），未执行。");
                     }
 
-                    // Post-run artifact contract (applied after a real run): file exists and non-empty.
+                    // Report success only when the patched image was actually produced and
+                    // passed the artifact contract; an unexecuted scaffold is a failure, not ok.
                     if (File.Exists(outputImage))
-                        OfflinePatchPlan.ValidateArtifact(outputImage);
-                    else
-                        LogEvent("patch", "warn", $"产物 {outputImage} 尚未生成（真机执行后按存在性与大小校验）");
-
-                    PushEventSafe("patch.done", new
                     {
-                        ok = true,
-                        operationId,
-                        operation = patchTail.Operation,
-                        subOperation = "offline-patch",
-                        epoch = patchTail.Epoch,
-                        outputImage,
-                        note = "真机未验：PE 修补未在云主机执行",
-                    });
+                        OfflinePatchPlan.ValidateArtifact(outputImage);
+                        PushEventSafe("patch.done", new
+                        {
+                            ok = true,
+                            operationId,
+                            operation = patchTail.Operation,
+                            subOperation = "offline-patch",
+                            epoch = patchTail.Epoch,
+                            outputImage,
+                            note = "真机未验：PE 修补未在云主机执行",
+                        });
+                    }
+                    else
+                    {
+                        LogEvent("patch", "error", "脱机修补未完成：未生成修补镜像");
+                        PushEventSafe("patch.done", new
+                        {
+                            ok = false,
+                            error = "脱机修补未完成：未生成修补镜像",
+                            operationId,
+                            operation = patchTail.Operation,
+                            subOperation = "offline-patch",
+                            epoch = patchTail.Epoch,
+                        });
+                    }
                 }
                 catch (OperationCanceledException)
                 {
@@ -475,9 +488,11 @@ namespace WpfApp1
                     LogEvent("patch", "warn",
                         "真机未验：重启到 Bootloader、解锁校验、fastboot 刷入、管理器安装均需真机 Windows 环境，云主机仅完成识别与方案校验，不自动重试刷写。");
 
+                    LogEvent("patch", "error", "全自动 ROOT 未完成：刷写链未执行");
                     PushEventSafe("patch.done", new
                     {
-                        ok = true,
+                        ok = false,
+                        error = "全自动 ROOT 未完成：刷写链未执行",
                         operationId,
                         operation = patchTail.Operation,
                         subOperation = "auto-root",

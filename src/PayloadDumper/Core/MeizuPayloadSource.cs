@@ -168,16 +168,16 @@ public static class MeizuPayloadSource
                 location = new Uri(new Uri(url), location);
             }
 
-            // A Location pointing at a non-HTTP scheme (file:, ftp:, ...) must never reach the
-            // downloader; the same-origin policy downstream is anchored on the final URL, so
-            // an unchecked hop here would sidestep it.
-            if (!string.Equals(location.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase) &&
-                !string.Equals(location.Scheme, Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase))
+            // The entry page may point anywhere; only http/https on a vendor domain is
+            // admitted, so a poisoned or hijacked answer cannot redirect the download.
+            try
+            {
+                return RomRedirectSafety.ValidateMeizuRedirect(new Uri(url), location).ToString();
+            }
+            catch (InvalidOperationException)
             {
                 return null;
             }
-
-            return location.ToString();
         }
 
         return response.RequestMessage?.RequestUri?.ToString() ?? url;

@@ -706,6 +706,7 @@ namespace WpfApp1
                     "transfer.pull" => TransferPullImpl(args),
                     "transfer.pushMany" => TransferPushManyImpl(args),
                     "transfer.pullMany" => TransferPullManyImpl(args),
+                    "transfer.cancel" => TransferCancelImpl(),
                     "app.installApks" => await AppInstallApksImpl(args),
                     "fs.rootProbe" => await FsRootProbeImpl(args),
                     "fs.list" => await FsListImpl(args),

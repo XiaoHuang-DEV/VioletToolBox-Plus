@@ -25,6 +25,7 @@ import {
   Trash2,
   RefreshCw,
   Gauge,
+  Square,
   Activity,
   ChevronLeft,
   FilePlus2,
@@ -241,6 +242,17 @@ export default function Transfer() {
     // eslint-disable-next-line react-hooks/set-state-in-effect
     refresh();
   }, [refresh]);
+
+  // Cancel: the bridge signals the running task and that task alone emits the
+  // terminal transfer.done event, so no local state is cleared here.
+  const cancelTransfer = async () => {
+    try {
+      const r = await api.transferCancel();
+      pushLog("warn", r?.cancelled ? t("transfer.cancel.sent") : t("transfer.cancel.none"));
+    } catch (e) {
+      pushLog("error", t("transfer.cancel.failed", { error: userMessage((e as Error).message) }));
+    }
+  };
 
   // Long-task events: file.progress live progress/rate; transfer.done terminal state; log channel=transfer
   useEffect(() => {
@@ -918,6 +930,12 @@ export default function Transfer() {
         <span className="shrink-0 text-[12px] font-medium text-foreground/55">
           {busy ? `${progress.toFixed(0)}%` : progress >= 100 ? t("transfer.progress.done") : t("transfer.progress.idle")}
         </span>
+        {busy && (
+          <Button variant="secondary" size="sm" className="shrink-0" onPress={() => void cancelTransfer()}>
+            <Square size={12} />
+            {t("transfer.cancel.action")}
+          </Button>
+        )}
       </div>
 
       {/* Log: full-width bottom strip */}

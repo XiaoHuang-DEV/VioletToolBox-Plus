@@ -618,6 +618,7 @@ export const api = {
   }) =>
     invoke<{ ok: boolean; error?: string; operationId?: number }>("payload.extract", args),
   payloadCancel: () => invoke("payload.cancel"),
+  transferCancel: () => invoke<{ ok: boolean; cancelled: boolean; message?: string }>("transfer.cancel"),
 
   // ── OPPO/OnePlus/Realme flash ──
   ougaUnpackPayload: (args: { payload: string; scheme?: string }) =>
@@ -638,7 +639,7 @@ export const api = {
   }) => invoke<{ ok: boolean; error?: string; operationId?: number }>("ouga.flashStart", args),
   ougaCancel: () =>
     invoke<{ ok: boolean; cancelled: boolean; message?: string }>("ouga.cancel"),
-  ougaFixFastbootD: (args: { dir?: string; images?: { name: string; file: string }[]; confirm: string }) =>
+  ougaFixFastbootD: (args: { dir?: string; images?: { name: string; file: string }[]; expectedProduct: string; confirm: string }) =>
     invoke<{
       ok: boolean;
       error?: string;

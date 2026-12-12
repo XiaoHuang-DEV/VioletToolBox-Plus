@@ -34,6 +34,9 @@ namespace WpfApp1
             RequireConfirm(args, OugaConfirmWords.FixFastbootD);
 
             var dir = Str(args, "dir");
+            var expectedProduct = Str(args, "expectedProduct").Trim();
+            if (string.IsNullOrWhiteSpace(expectedProduct))
+                throw new InvalidOperationException("修复 FastbootD 会写入引导分区，必须提供机型代号，已拒绝执行");
             var explicitImages = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             if (args.TryGetProperty("images", out var im) && im.ValueKind == JsonValueKind.Array)
             {
@@ -104,6 +107,14 @@ namespace WpfApp1
                     var serial = serials[0];
                     LogEvent("ouga", "success", $"已连接设备: {serial}");
 
+                    // Fail-closed model binding: the repair writes boot-chain partitions, so
+                    // the declared model code must match `fastboot getvar product` before any write.
+                    var (pcode, pout, perr) = await RunProcessAsync(
+                        FastbootExe, $"-s {serial} getvar product", timeoutSeconds: 20, cancellationToken: ct);
+                    VerifyOugaProductBinding(
+                        FixFastbootDImageResolver.CorePartitions, expectedProduct, pcode == 0, pout + "\n" + perr);
+                    LogEvent("ouga", "info", $"机型核对通过: {expectedProduct}");
+
                     // Resolve every target against the live partition table before the first
                     // write. A slotless partition is written once; a slotted partition must
                     // expose both slots, otherwise the repair stops without touching the device.
@@ -136,6 +147,7 @@ namespace WpfApp1
                     foreach (var (target, image) in flashTargets)
                     {
                         ct.ThrowIfCancellationRequested();
+                        await EnsureFastbootTargetAsync(serial, ct);
                         var file = BridgePathPolicy.EnsureRegularFile(image.FilePath, image.Partition);
                         LogEvent("ouga", "info", $"flash {target} <- {Path.GetFileName(file)}");
                         await RunFastbootCheckedAsync(serial, $"flash {target} \"{file}\"", $"刷写 {target}", ct: ct);
@@ -163,6 +175,25 @@ namespace WpfApp1
                 }
             }, ct);
             return new { ok = true, operationId, platform = resolution.Platform.ToString(), resolved = resolution.Resolved.Select(r => r.Partition).ToArray() };
+        }
+
+        /// <summary>
+        /// Re-reads `fastboot devices` before every write and stops when the bound serial
+        /// disappeared or a second device appeared, so a cable/device swap cannot redirect
+        /// the repair to another machine mid-run.
+        /// </summary>
+        private async Task EnsureFastbootTargetAsync(string serial, CancellationToken ct)
+        {
+            var (_, out_, _) = await RunProcessAsync(FastbootExe, "devices", timeoutSeconds: 20, cancellationToken: ct);
+            var serials = out_.Split(DeviceLineSeparators, StringSplitOptions.RemoveEmptyEntries)
+                .Select(l => l.Trim())
+                .Where(l => l.EndsWith("fastboot", StringComparison.OrdinalIgnoreCase))
+                .Select(l => l.Split(FastbootTokenSeparators, StringSplitOptions.RemoveEmptyEntries)[0])
+                .ToList();
+            if (serials.Count > 1)
+                throw new InvalidOperationException("检测到多台 Fastboot 设备，已停止写入");
+            if (!serials.Contains(serial, StringComparer.OrdinalIgnoreCase))
+                throw new InvalidOperationException("目标设备已断开或串号已变化，已停止写入");
         }
 
         // ── OUGA-06: read-only ARB fuse detection (device read-back / local image parse) ──
