@@ -1480,33 +1480,43 @@ namespace WpfApp1
             return new { port = (string?)ports[0], error = (string?)null };
         }
 
-        private string? FindToolsDir()
+        /// <summary>
+        /// Tools folder with no content requirement; null when the folder is absent.
+        /// Callers that only need a bundled helper (simg2img, lsusb) use this one.
+        /// </summary>
+        private static string? FindToolsFolder()
         {
-            if (_toolsDir != null) return _toolsDir;
-            // The Tools folder itself ships (lsusb.exe); fh_loader.exe and
-            // QSaharaServer.exe do not. Keep the reason for a rejected folder so the
-            // caller can point at the file the user has to drop in.
             var dir = AppDomain.CurrentDomain.BaseDirectory;
             for (int i = 0; i < 6; i++)
             {
-                var c = Path.Combine(dir, "Tools");
-                if (Directory.Exists(c))
-                {
-                    var full = Path.GetFullPath(c);
-                    var missing = ProprietaryTools.Missing(full, ProprietaryTools.Edl);
-                    if (missing.Length == 0)
-                    {
-                        _toolsDir = full;
-                        _toolsDirHint = null;
-                        return _toolsDir;
-                    }
-                    _toolsDirHint ??= ProprietaryTools.EdlMissingMessage(full, missing);
-                }
-                var p = Directory.GetParent(dir);
-                if (p == null) break;
-                dir = p.FullName;
+                var candidate = Path.Combine(dir, "Tools");
+                if (Directory.Exists(candidate)) return Path.GetFullPath(candidate);
+                var parent = Directory.GetParent(dir);
+                if (parent == null) break;
+                dir = parent.FullName;
             }
             return null;
+        }
+
+        /// <summary>
+        /// EDL tools folder, valid only when fh_loader.exe and QSaharaServer.exe are
+        /// there. The folder is shipped without them and the user has to add the
+        /// binaries, so the reason for a rejection is kept for the first EDL call.
+        /// </summary>
+        private string? FindToolsDir()
+        {
+            if (_toolsDir != null) return _toolsDir;
+            var folder = FindToolsFolder();
+            if (folder == null) return null;
+            var missing = ProprietaryTools.Missing(folder, ProprietaryTools.Edl);
+            if (missing.Length > 0)
+            {
+                _toolsDirHint ??= ProprietaryTools.EdlMissingMessage(folder, missing);
+                return null;
+            }
+            _toolsDir = folder;
+            _toolsDirHint = null;
+            return _toolsDir;
         }
 
         private async Task<object> EnterFirehoseAsync(JsonElement args)
