@@ -228,7 +228,7 @@ export default function RootPatch() {
                 scheme: r.scheme,
                 partition: r.partition,
                 output: r.outputName,
-                missing: (r.missing ?? []).join("、"), // i18n-ignore: CJK list separator joining backend-provided resource names; not translatable UI text
+                missing: (r.missing ?? []).join(t("common.listSeparator")), 
               })
         );
       } else {
@@ -347,7 +347,7 @@ export default function RootPatch() {
         "info",
         r.count === 0
           ? t("rootPatch.log.managersNone")
-          : t("rootPatch.log.managersList", { list: r.detected.map((d) => d.label).join("、") }) // i18n-ignore: CJK list separator joining backend-provided manager labels; not translatable UI text
+          : t("rootPatch.log.managersList", { list: r.detected.map((d) => d.label).join(t("common.listSeparator")) })
       );
     } catch (e) {
       pushLog("error", t("rootPatch.error.managerProbeFailedDetail", { error: (e as Error).message }));

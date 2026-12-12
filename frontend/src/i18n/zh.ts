@@ -53,6 +53,8 @@ export const zh = {
   "common.confirm": "确认执行",
   "common.reload": "重新加载",
   "common.pageLoadFailed": "页面加载失败",
+  "common.listSeparator": "、",
+  "common.stepSeparator": "；",
 
   "confirm.prompt": "此操作不可恢复，请输入确认词「{phrase}」以继续：",
   "confirm.phraseLabel": "确认词",
