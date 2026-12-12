@@ -31,6 +31,7 @@ import {
   Trash2,
 } from "lucide-react";
 import { PageEmpty } from "../components/PageEmpty";
+import ConfirmDialog, { ConfirmSpec } from "../components/ConfirmDialog";
 import { api, onHostEvent, type RomLinkOption } from "../lib/api";
 import { useI18n, type I18nKey } from "../i18n";
 import {
@@ -132,6 +133,7 @@ export default function Rom() {
   const [loadingDevices, setLoadingDevices] = useState(false);
   const [loadingVersions, setLoadingVersions] = useState(false);
   const [resolving, setResolving] = useState(false);
+  const [networkRepair, setNetworkRepair] = useState<ConfirmSpec | null>(null);
 
   const [result, setResult] = useState<RomDownloadResult | null>(null);
   const [logs, setLogs] = useState<LogLine[]>([]);
@@ -166,6 +168,39 @@ export default function Rom() {
   const pushLog = useCallback((level: LogLine["level"], text: string) => {
     setLogs((l) => [...l.slice(-499), { level, text }]);
   }, []);
+
+  // DNS repair runs elevated, so the confirm dialog maps one-to-one to the
+  // backend RequireConfirm gate; the helper only reports an exit code.
+  const applyNetworkRepair = useCallback(async () => {
+    pushLog("info", t("rom.log.networkRepairStart"));
+    try {
+      const r = await api.romRepairNetwork("NETWORK-REPAIR");
+      if (r?.ok) {
+        pushLog("success", t("rom.log.networkRepairDone"));
+        toast.success(t("rom.toast.networkRepairDone"));
+        return;
+      }
+      const message = r?.error || t("rom.log.unknownError");
+      pushLog("error", t("rom.log.networkRepairFailed", { error: message }));
+      toast.danger(t("rom.toast.networkRepairFailed", { error: message }));
+    } catch (e) {
+      const message = (e as Error).message;
+      pushLog("error", t("rom.log.networkRepairFailed", { error: message }));
+      toast.danger(t("rom.toast.networkRepairFailed", { error: message }));
+    }
+  }, [pushLog, t]);
+
+  const confirmNetworkRepair = useCallback(() => {
+    setNetworkRepair({
+      title: t("rom.network.confirmTitle"),
+      description: t("rom.network.confirmDesc"),
+      confirmText: "NETWORK-REPAIR",
+      confirmLabel: t("rom.network.button"),
+      action: () => {
+        void applyNetworkRepair();
+      },
+    });
+  }, [applyNetworkRepair, t]);
 
   // Settle the extract gate for a matched done event: stop the watchdog, clear
   // the tracked operation, and release the button regardless of ok/failure.
@@ -1074,10 +1109,20 @@ export default function Rom() {
           {t("rom.notice.body", { base: ROM_API_BASE })}
         </div>
 
-        {/* ROM-16: network troubleshooting hint only; no privilege-escalation DNS script, no backend method */}
+        {/* ROM-16: network troubleshooting — manual hint plus an elevated DNS repair action */}
         <div className="rounded-2xl border border-amber-500/20 bg-amber-500/5 p-3 text-[12px] leading-relaxed text-amber-700 dark:text-amber-400">
           <span className="font-semibold">{t("rom.network.title")}</span>
           {t("rom.network.body")}
+          <div className="mt-2">
+            <Button
+              variant="outline"
+              size="sm"
+              onPress={confirmNetworkRepair}
+            >
+              <Globe size={13} />
+              {t("rom.network.button")}
+            </Button>
+          </div>
         </div>
 
         {/* Log strip (full-width bottom) */}
@@ -1125,6 +1170,8 @@ export default function Rom() {
           </Card.Content>
         </Card>
       </div>
+
+      <ConfirmDialog spec={networkRepair} onClose={() => setNetworkRepair(null)} />
 
       {/* Toast notification area (defaults to the global toastQueue; bottom-positioned and auto-dismissed) */}
       <Toast.Provider />

@@ -2928,6 +2928,40 @@ namespace WpfApp1
             return DownloadZoneLaunchExe(args);
         }
 
+        /// <summary>
+        /// Repoints the host DNS at public resolvers through an elevated helper. The
+        /// confirm gate guards a system-wide change; the helper reports only an exit
+        /// code, so a declined UAC prompt or an offline adapter surfaces as a plain
+        /// failure rather than an exception.
+        /// </summary>
+        private async Task<object> RomRepairNetworkImpl(JsonElement args)
+        {
+            RequireConfirm(args, NetworkRepair.ConfirmWord);
+            string error;
+            try
+            {
+                using var process = Process.Start(NetworkRepair.CreateStartInfo());
+                if (process == null)
+                {
+                    return new { ok = false, error = "无法启动网络修复程序" };
+                }
+
+                await process.WaitForExitAsync();
+                if (process.ExitCode == 0)
+                {
+                    return new { ok = true };
+                }
+
+                error = "网络修复失败，请检查网卡状态或系统权限";
+            }
+            catch (Exception ex)
+            {
+                error = BridgeErrorText.Sanitize(ex.Message);
+            }
+
+            return new { ok = false, error };
+        }
+
         // ════════════════════════ 12. fs.* device file browser ════════════════════════
 
         private const long FsPreviewMaxBytes = DeviceEntryPolicy.PreviewMaxBytes;

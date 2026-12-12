@@ -595,6 +595,7 @@ namespace WpfApp1
                     "rom.downloadLink" => await RomDownloadLinkAsync(args),
                     "rom.lenovoQuery" => await RomLenovoQueryImpl(args),
                     "rom.launchDownloader" => RomLaunchDownloaderImpl(args),
+                    "rom.repairNetwork" => await RomRepairNetworkImpl(args),
                     "rom.lenovoPresets" => RomLenovoPresetsImpl(),
                     "rom.extractPartition" => await RomExtractPartitionImpl(args),
                     "rom.extractCancel" => RomExtractCancelImpl(),
