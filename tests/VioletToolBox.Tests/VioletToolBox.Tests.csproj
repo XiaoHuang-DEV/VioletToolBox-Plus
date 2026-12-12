@@ -67,6 +67,7 @@
     <Compile Include="..\..\src\Bridge\WholeRomPolicy.cs" Link="Bridge\WholeRomPolicy.cs" />
     <Compile Include="..\..\src\Bridge\BridgePathPolicy.cs" Link="Bridge\BridgePathPolicy.cs" />
     <Compile Include="..\..\src\Bridge\BridgeErrorText.cs" Link="Bridge\BridgeErrorText.cs" />
+    <Compile Include="..\..\src\Bridge\AdbInvocation.cs" Link="Bridge\AdbInvocation.cs" />
     <Compile Include="..\..\src\Bridge\RedirectPolicy.cs" Link="Bridge\RedirectPolicy.cs" />
     <Compile Include="..\..\src\Bridge\TwrpCompletion.cs" Link="Bridge\TwrpCompletion.cs" />
     <Compile Include="..\..\src\Bridge\DoneEventContract.cs" Link="Bridge\DoneEventContract.cs" />

@@ -559,6 +559,7 @@ namespace WpfApp1
                     "device.refresh" => await RefreshDeviceAsync(),
                     "device.reboot" => await RebootAsync(args),
                     "device.list" => await DeviceListAsync(),
+                    "device.select" => await DeviceSelectImpl(args),
                     "device.extraReboot" => await DeviceExtraRebootAsync(args),
                     "device.switchSlot" => await DeviceSwitchSlotAsync(args),
                     "device.wirelessConnect" => await DeviceWirelessConnectAsync(args),
@@ -813,7 +814,7 @@ namespace WpfApp1
                 "ro.product.cpu.abilist", "ro.boot.selinux", "ro.boot.flash.locked",
                 "ro.kernel.version"
             };
-            var (allCode, allOut, _) = await RunProcessAsync(_adbExe, $"-s {serial} shell getprop");
+            var (allCode, allOut, _) = await RunAdbAsync(serial, $"shell getprop");
             if (allCode == 0)
             {
                 foreach (var line in allOut.Split('\n'))
@@ -826,12 +827,12 @@ namespace WpfApp1
             {
                 foreach (var k in keys)
                 {
-                    var (code, out_, _) = await RunProcessAsync(_adbExe, $"-s {serial} shell getprop {k}");
+                    var (code, out_, _) = await RunAdbAsync(serial, $"shell getprop {k}");
                     if (code == 0) props[k] = out_.Trim();
                 }
             }
 
-            var (memCode, memOut, _) = await RunProcessAsync(_adbExe, $"-s {serial} shell cat /proc/meminfo");
+            var (memCode, memOut, _) = await RunAdbAsync(serial, $"shell cat /proc/meminfo");
             double memTotalGb = 0, memFreeGb = 0;
             if (memCode == 0)
             {
@@ -845,7 +846,7 @@ namespace WpfApp1
             }
             var memUsedPercent = memTotalGb > 0 ? Math.Max(0, (memTotalGb - memFreeGb) / memTotalGb * 100) : 0;
 
-            var (batCode, batOut, _) = await RunProcessAsync(_adbExe, $"-s {serial} shell dumpsys battery");
+            var (batCode, batOut, _) = await RunAdbAsync(serial, $"shell dumpsys battery");
             double temp = 0;
             if (batCode == 0)
             {
@@ -857,7 +858,7 @@ namespace WpfApp1
             double storageUsedPercent = 0, storageUsedGb = 0, storageTotalGb = 0;
             try
             {
-                var (dfCode, dfOut, _) = await RunProcessAsync(_adbExe, $"-s {serial} shell df /data");
+                var (dfCode, dfOut, _) = await RunAdbAsync(serial, $"shell df /data");
                 if (dfCode == 0)
                 {
                     foreach (var line in dfOut.Split('\n'))
@@ -886,7 +887,7 @@ namespace WpfApp1
             var cpuName = "";
             try
             {
-                var (ciCode, ciOut, _) = await RunProcessAsync(_adbExe, $"-s {serial} shell cat /proc/cpuinfo");
+                var (ciCode, ciOut, _) = await RunAdbAsync(serial, $"shell cat /proc/cpuinfo");
                 if (ciCode == 0)
                 {
                     var hm = System.Text.RegularExpressions.Regex.Match(ciOut, @"Hardware\s*:\s*(.+)");
@@ -910,7 +911,7 @@ namespace WpfApp1
             var kernelVersion = props.GetValueOrDefault("ro.kernel.version", "");
             if (string.IsNullOrWhiteSpace(kernelVersion))
             {
-                var (kc, ko, _) = await RunProcessAsync(_adbExe, $"-s {serial} shell uname -r");
+                var (kc, ko, _) = await RunAdbAsync(serial, $"shell uname -r");
                 if (kc == 0) kernelVersion = ko.Trim();
             }
 
@@ -1068,7 +1069,7 @@ namespace WpfApp1
             {
                 var serial = await RequireSingleAdbSerialAsync();
                 var cmd = normalized == "edl" ? "reboot edl" : $"reboot {normalized}";
-                var (code, out_, err) = await RunProcessAsync(_adbExe, $"-s {serial} {cmd}");
+                var (code, out_, err) = await RunAdbAsync(serial, $"{cmd}");
                 if (code != 0 && !string.IsNullOrWhiteSpace(err)) throw new InvalidOperationException(err.Trim());
                 return new { ok = true, mode = normalized };
             }
@@ -1101,7 +1102,7 @@ namespace WpfApp1
                 else
                 {
                     var serial = await RequireSingleAdbSerialAsync();
-                    var (code, out_, err) = await RunProcessAsync(_adbExe, $"-s {serial} {command.Arguments}", timeoutSeconds: 30);
+                    var (code, out_, err) = await RunAdbAsync(serial, $"{command.Arguments}", timeoutSeconds: 30);
                     if (code != 0 && !string.IsNullOrWhiteSpace(err)) throw new InvalidOperationException(err.Trim());
                 }
 
@@ -1154,7 +1155,7 @@ namespace WpfApp1
             try
             {
                 var serial = await RequireSingleAdbSerialAsync();
-                var (tcpipCode, tcpipOut, tcpipErr) = await RunProcessAsync(_adbExe, $"-s {serial} tcpip {port}", timeoutSeconds: 30);
+                var (tcpipCode, tcpipOut, tcpipErr) = await RunAdbAsync(serial, $"tcpip {port}", timeoutSeconds: 30);
                 if (tcpipCode != 0)
                 {
                     var detail = string.IsNullOrWhiteSpace(tcpipErr) ? tcpipOut : tcpipErr;

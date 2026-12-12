@@ -235,6 +235,8 @@ export const api = {
     invoke<{ ok: boolean; endpoint: string; detail: string }>("device.wirelessConnect", { endpoint }),
   deviceList: () =>
     invoke<{ ok: boolean; adb: string[]; fastboot: string[] }>("device.list"),
+  deviceSelect: (serial: string) =>
+    invoke<{ ok: boolean; serial: string | null; error?: string }>("device.select", { serial }),
   deviceSaveInfo: () =>
     invoke<{ ok: boolean; cancelled?: boolean; path?: string }>("device.saveInfo"),
   noticeFetch: () =>
