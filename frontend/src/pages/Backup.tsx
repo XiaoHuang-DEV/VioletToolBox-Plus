@@ -227,11 +227,17 @@ export default function Backup() {
       if (mode === "photos") {
         pushLog("info", t("backup.log.listing", { dir: PHOTO_DIR }));
         const r = await api.exec(adb, ["shell", "ls", PHOTO_DIR]);
-        for (const line of (r.out || "").split(/\r?\n/)) {
-          const name = line.trim();
-          if (!name) continue;
-          if (name.toLowerCase() === "raw") continue;
-          if (hasExt(name, PHOTO_EXTS)) items.push({ phonePath: PHOTO_DIR + name, name, selected: false });
+        // A nonzero ls exit (missing directory, denial, busy device) must not be
+        // flattened into the "no files found" warning the videos branch guards.
+        if (r.code !== 0) {
+          pushLog("error", t("backup.log.listFailed", { error: redactDetail((r.err || r.out || t("backup.log.unknownError")).trim()) }));
+        } else {
+          for (const line of (r.out || "").split(/\r?\n/)) {
+            const name = line.trim();
+            if (!name) continue;
+            if (name.toLowerCase() === "raw") continue;
+            if (hasExt(name, PHOTO_EXTS)) items.push({ phonePath: PHOTO_DIR + name, name, selected: false });
+          }
         }
       } else {
         for (const dir of VIDEO_DIRS) {
