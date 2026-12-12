@@ -243,7 +243,7 @@ export default function AvbTools() {
             <div>
               {t("avb.analysis.algorithm")}<Chip size="sm">{analysis.algorithm ?? t("avb.analysis.unknown")}</Chip>
               {typeof analysis.rollbackIndex === "number" && (
-                <span className="ml-2 text-foreground/60">rollbackIndex={analysis.rollbackIndex}</span>
+                <span className="ml-2 text-foreground/60">{t("avb.analysis.rollbackIndex", { value: analysis.rollbackIndex })}</span>
               )}
             </div>
             <div>

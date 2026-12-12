@@ -498,7 +498,7 @@ export default function Rom() {
 
   // Launch the external downloader (maps to legacy LaunchNekoDownloader / LaunchNdmDownloader)
   const launchDownloader = async (name: "neko" | "ndm") => {
-    const label = name === "neko" ? "NekoDownloader" : "NdmDownloader";
+    const label = t(name === "neko" ? "rom.button.downloaderPrimary" : "rom.button.downloaderBackup");
     try {
       const r = await api.romLaunchDownloader(name);
       if (r?.ok) {
@@ -941,7 +941,7 @@ export default function Rom() {
                   onPress={() => launchDownloader("neko")}
                 >
                   <ExternalLink size={13} />
-                  NekoDownloader
+                  {t("rom.button.downloaderPrimary")}
                 </Button>
                 <Button
                   variant="outline"
@@ -949,8 +949,9 @@ export default function Rom() {
                   onPress={() => launchDownloader("ndm")}
                 >
                   <ExternalLink size={13} />
-                  NdmDownloader
+                  {t("rom.button.downloaderBackup")}
                 </Button>
+                <p className="text-[11.5px] leading-relaxed text-foreground/50">{t("rom.hint.downloaderEither")}</p>
               </Card.Content>
             </Card>
 
