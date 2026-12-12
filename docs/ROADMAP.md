@@ -23,8 +23,8 @@
 ## 发布
 
 - 安装包在 Linux 侧用 Inno Setup 6.4.3 编译（Wine 10 wow64 承载 `ISCC.exe`），产物为 `dist/installer/VioletToolBox-<版本>-x64-Setup.exe`
-- 便携包与安装包同源，均由 `dist/publish` 生成
-- 两者均未签名，首次运行会有 SmartScreen 提示；代码签名证书到位后再补签名步骤
+- 只提供安装包，不提供免安装的便携包；`dist/publish` 是安装包的打包来源
+- 安装包未签名，首次运行会有 SmartScreen 提示；代码签名证书到位后再补签名步骤
 - `dist/` 只作构建输出，不纳入版本库；`scripts/` 下的导出与检查脚本随仓库维护
 
 ## 公开库
