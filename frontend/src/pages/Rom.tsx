@@ -641,6 +641,13 @@ export default function Rom() {
       }
       pushLog("warn", t("rom.log.cancelRequested"));
     } catch {
+      // The cancel invoke itself failed: release the local gate instead of holding
+      // it until the watchdog times out; the backend task still settles and the
+      // done event (or the watchdog backstop) owns the final release.
+      watchdogRef.current?.clear();
+      watchdogRef.current = null;
+      extractOpRef.current = null;
+      setExtracting(false);
       pushLog("warn", t("rom.warn.cancelFailed"));
     }
   };

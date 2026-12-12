@@ -43,7 +43,7 @@ import { api, onHostEvent } from "../lib/api";
 import { clampPercent } from "../lib/percent";
 import { redactDetail } from "../lib/userMessage";
 import { userMessage } from "../lib/userMessage";
-import { startDoneWatchdog, doneTimeoutMessage, type DoneWatchdog } from "../lib/awaitDone";
+import { startDoneWatchdogBudget, doneTimeoutMessage, type DoneWatchdog } from "../lib/awaitDone";
 import { buildXiaomiFlashConfirmToken } from "../lib/xiaomiFlash";
 import ConfirmDialog, { ConfirmSpec } from "../components/ConfirmDialog";
 import { useI18n } from "../i18n";
@@ -68,6 +68,12 @@ interface ToolPaths {
 }
 
 const FLASH_PARTITIONS = ["boot", "init_boot", "vendor_boot", "recovery"];
+
+// The official Xiaomi flash emits no progress events; its only heartbeat is the
+// per-step log line on channel "basic". A 5-minute fixed budget would expire
+// between two large partition writes, so the backstop uses the 20-minute tier
+// shared by the other network/flash long tasks and refreshes on each log line.
+const XIAOMI_FLASH_WATCHDOG_BUDGET_MS = 20 * 60_000;
 
 const BL_COMMANDS = [
   "fastboot flashing unlock",
@@ -120,13 +126,13 @@ export default function BasicFlash() {
 
   const armWatchdog = useCallback(() => {
     watchdogRef.current?.clear();
-    watchdogRef.current = startDoneWatchdog("default", onWatchdogTimeout);
+    watchdogRef.current = startDoneWatchdogBudget(XIAOMI_FLASH_WATCHDOG_BUDGET_MS, onWatchdogTimeout);
   }, [onWatchdogTimeout]);
 
   const bumpWatchdog = useCallback(() => {
     if (!watchdogRef.current) return;
     watchdogRef.current.clear();
-    watchdogRef.current = startDoneWatchdog("default", onWatchdogTimeout);
+    watchdogRef.current = startDoneWatchdogBudget(XIAOMI_FLASH_WATCHDOG_BUDGET_MS, onWatchdogTimeout);
   }, [onWatchdogTimeout]);
 
   useEffect(() => {
@@ -144,8 +150,11 @@ export default function BasicFlash() {
     return onHostEvent((ev) => {
       if (ev.method === "log") {
         const e = ev.args as { level?: string; message?: string; channel?: string } | null | undefined;
-        if (!e?.channel || e?.channel === "fastboot" || e?.channel === "main") {
+        if (!e?.channel || e?.channel === "fastboot" || e?.channel === "main" || e?.channel === "basic") {
           pushLog((e?.level as LogLine["level"]) || "info", e?.message || "");
+          // The official flash reports life through basic-channel log lines rather
+          // than progress events, so each line refreshes the watchdog budget.
+          if (e?.channel === "basic") bumpWatchdog();
         }
       }
       if (ev.method === "progress") {
@@ -290,7 +299,7 @@ export default function BasicFlash() {
       setSelectedKeys(new Set());
       pushLog("success", t("basicFlash.log.tableReadDone", { count: filtered.length }));
     } catch (e) {
-      pushLog("error", t("basicFlash.error.readTableFailed", { error: userMessage((e as Error).message) }));
+      pushLog("error", t("basicFlash.error.readTableFailed", { error: userMessage(redactDetail((e as Error).message)) || t("basicFlash.error.unknown") }));
     }
     setBusy(false);
   };
@@ -362,7 +371,7 @@ export default function BasicFlash() {
       const r = await runFb([...arg.split(/\s+/)], confirm);
       const out = (r.out + r.err).trim();
       const ok = r.code === 0 && !/FAIL|error/i.test(out);
-      pushLog(ok ? "success" : "error", out || (ok ? t("basicFlash.log.commandDone") : t("basicFlash.error.commandFailedExit", { code: r.code })));
+      pushLog(ok ? "success" : "error", redactDetail(out) || (ok ? t("basicFlash.log.commandDone") : t("basicFlash.error.commandFailedExit", { code: r.code })));
       if (/unlock/i.test(arg)) pushLog("warn", t("basicFlash.warn.unlockPrompt"));
     } catch (e) {
       pushLog("error", t("basicFlash.error.commandFailed", { error: userMessage((e as Error).message) }));
