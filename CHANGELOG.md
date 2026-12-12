@@ -265,7 +265,7 @@
 
 ### 边界
 
-- 真机未验：PE 执行（kptools / ksud / avbtool）、fastboot 刷写、ko 加载、root 授权、`misc` 写入后的实际引导效果、AVB 产物被 bootloader 接受，均需按 `docs/RELEASE-CHECKLIST.md` 在真机逐项验收
+- 真机未验：PE 执行（kptools / ksud / avbtool）、fastboot 刷写、ko 加载、root 授权、`misc` 写入后的实际引导效果、AVB 产物被 bootloader 接受，均需按发布验收清单在真机逐项验收
 - 未提供：GKI 制作（缺 `magiskboot.exe`）、云端编程器目录（仅本地文件或内置 loader）、ROOT 根目录浏览、DNS 提权改写
 - EDL 所需的高通工具（`fh_loader`、`QSaharaServer`、`NDM`、`Neko`）不再随仓库与安装包分发，缺失时 EDL 入口给出放置路径与自备说明；发布阶段断言产物内不含这些文件
 - 与上游有意不同的三处欧加行为：AB 通刷仍双槽写入且不自动 `set_active`；不强制写 `tmp/my_company.img`、`tmp/my_preload.img`；强力线刷按当前槽位写而不是固定 A 槽
