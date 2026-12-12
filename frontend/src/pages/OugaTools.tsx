@@ -53,6 +53,7 @@ export default function OugaTools() {
 
   // FBD repair (OUGA-05)
   const [fbdDir, setFbdDir] = useState("");
+  const [fbdProduct, setFbdProduct] = useState("");
 
   // ARB check (OUGA-06)
   const [arbMode, setArbMode] = useState<"device" | "image">("device");
@@ -150,6 +151,11 @@ export default function OugaTools() {
       pushLog("warn", t("ougaTools.warn.pickFbdDir"));
       return;
     }
+    const product = fbdProduct.trim();
+    if (!/^[A-Za-z0-9_-]{1,64}$/.test(product)) {
+      pushLog("warn", t("ougaTools.warn.fbdProduct"));
+      return;
+    }
     setConfirmState({
       title: t("ougaTools.dialog.fbdTitle"),
       description: t("ougaTools.dialog.fbdDesc"),
@@ -160,7 +166,7 @@ export default function OugaTools() {
           setBusy(true);
           setProgress(0);
           try {
-            const r = await api.ougaFixFastbootD({ dir: fbdDir.trim(), confirm: "OUGA-FBD-FIX" });
+            const r = await api.ougaFixFastbootD({ dir: fbdDir.trim(), expectedProduct: product, confirm: "OUGA-FBD-FIX" });
             if (!r?.ok) {
               pushLog("error", userMessage(r?.error) || t("ougaTools.error.fbdStartFailed"));
               setBusy(false);
@@ -397,6 +403,13 @@ export default function OugaTools() {
                 </Button>
               </div>
               <p className="mt-1 text-[12px] text-foreground/50">{t("ougaTools.hint.fbdDir")}</p>
+            </div>
+            <div>
+              <Label>{t("ougaTools.label.fbdProduct")}</Label>
+              <TextField value={fbdProduct} onChange={setFbdProduct} className="mt-1.5">
+                <Input placeholder={t("ougaTools.placeholder.fbdProduct")} />
+              </TextField>
+              <p className="mt-1 text-[12px] text-foreground/50">{t("ougaTools.hint.fbdProduct")}</p>
             </div>
             <Button variant="primary" className="mt-auto" onPress={startFixFastbootD} isPending={busy} isDisabled={busy}>{t("ougaTools.button.fbdFix")}</Button>
           </Card.Content>

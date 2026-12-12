@@ -320,7 +320,7 @@ namespace WpfApp1
             foreach (var link in links)
             {
                 var resolved = await ResolveRomDownloadLinkBridgeAsync(link, headers);
-                enhanced.Add(resolved);
+                if (!string.IsNullOrWhiteSpace(resolved)) enhanced.Add(resolved);
             }
 
             // ROM-03: for Meizu, prefer a direct link that is neither the flyme entry page
@@ -398,7 +398,17 @@ namespace WpfApp1
                         var loc = resp.Headers.Location.IsAbsoluteUri
                             ? resp.Headers.Location
                             : new Uri(new Uri(url), resp.Headers.Location);
-                        return loc.ToString();
+                        try
+                        {
+                            return Payload_Dumper_C_.Core.RomRedirectSafety.ValidateMeizuRedirect(new Uri(url), loc).ToString();
+                        }
+                        catch (InvalidOperationException ex)
+                        {
+                            // An answer outside the vendor domains is dropped instead of being
+                            // handed to the downloader; the caller reports the empty candidate.
+                            LogEvent("rom", "warn", BridgeErrorText.Sanitize(ex.Message));
+                            return "";
+                        }
                     }
                 }
 
@@ -416,7 +426,16 @@ namespace WpfApp1
                         if (d.RootElement.TryGetProperty("url", out var u) && u.ValueKind == JsonValueKind.String)
                         {
                             var final = u.GetString();
-                            if (!string.IsNullOrWhiteSpace(final)) return final;
+                            if (string.IsNullOrWhiteSpace(final)) return url;
+                            try
+                            {
+                                return Payload_Dumper_C_.Core.RomRedirectSafety.ValidateResolvedDownload(new Uri(final)).ToString();
+                            }
+                            catch (Exception ex) when (ex is InvalidOperationException or UriFormatException)
+                            {
+                                LogEvent("rom", "warn", "解析结果未通过校验: " + BridgeErrorText.Sanitize(ex.Message));
+                                return "";
+                            }
                         }
                     }
                 }

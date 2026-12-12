@@ -2314,6 +2314,19 @@ namespace WpfApp1
         private object TransferPushImpl(JsonElement args) => TransferRunImpl(args, isPush: true);
         private object TransferPullImpl(JsonElement args) => TransferRunImpl(args, isPush: false);
 
+        /// <summary>
+        /// Stops the running push/pull long task. The task itself pushes the single
+        /// terminal <c>transfer.done</c> event, so the UI never sees a cancel reply
+        /// and a done event racing each other.
+        /// </summary>
+        private object TransferCancelImpl()
+        {
+            var outcome = LongTaskCancelHelper.Cancel(_transferCts);
+            var cancelled = outcome.Cancelled;
+            LogEvent("transfer", "warn", cancelled ? "已发送传输取消信号" : "没有正在执行的传输任务");
+            return new { ok = outcome.Ok, cancelled, message = cancelled ? "已发送取消信号" : "没有正在执行的传输任务" };
+        }
+
         private object TransferRunImpl(JsonElement args, bool isPush)
         {
             var local = Str(args, "local");

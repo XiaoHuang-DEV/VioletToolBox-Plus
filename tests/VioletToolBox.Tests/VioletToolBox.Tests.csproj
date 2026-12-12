@@ -35,6 +35,7 @@
     <Compile Include="..\..\src\PayloadDumper\Core\ZipStoredEntryLocator.cs" Link="Payload\ZipStoredEntryLocator.cs" />
     <Compile Include="..\..\src\PayloadDumper\Core\DeviceCodeModelMap.cs" Link="Payload\DeviceCodeModelMap.cs" />
     <Compile Include="..\..\src\PayloadDumper\Core\MeizuPayloadSource.cs" Link="Payload\MeizuPayloadSource.cs" />
+    <Compile Include="..\..\src\PayloadDumper\Core\RomRedirectSafety.cs" Link="Payload\RomRedirectSafety.cs" />
     <Compile Include="..\..\src\PayloadDumper\Core\ZipEntryPathGuard.cs" Link="Payload\ZipEntryPathGuard.cs" />
     <Compile Include="..\..\src\PayloadDumper\Core\Crc32.cs" Link="Payload\Crc32.cs" />
     <Compile Include="..\..\src\SuperRepair\CloudEntryIntegrity.cs" Link="SuperRepair\CloudEntryIntegrity.cs" />

@@ -86,6 +86,8 @@ namespace WpfApp1
                         throw new InvalidOperationException("当前版本没有可用下载链接");
 
                     url = await ResolveRomDownloadLinkBridgeAsync(url, headers);
+                    if (string.IsNullOrWhiteSpace(url))
+                        throw new InvalidOperationException("下载链接未通过来源校验，已停止提取");
                     LogEvent("romExtract", "info", $"开始提取分区 {partition}");
 
                     await using IRandomAccessReader source =
