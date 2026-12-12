@@ -1064,7 +1064,8 @@ namespace WpfApp1
         {
             var mode = args.GetProperty("mode").GetString() ?? "system";
             var normalized = VioletToolBox.Core.RebootModes.Normalize(mode);
-            await DeviceOperationGate.WaitAsync();
+            if (!await TryAcquireDeviceOperationGateAsync())
+                return new { ok = false, reason = "busy", message = "有其它设备操作在进行，请等待当前操作完成后再试。" };
             try
             {
                 var serial = await RequireSingleAdbSerialAsync();
@@ -1088,7 +1089,8 @@ namespace WpfApp1
                 throw new InvalidOperationException($"未登记的重启指令: {key}");
             if (command.ConfirmWord is not null) RequireConfirm(args, command.ConfirmWord);
 
-            await DeviceOperationGate.WaitAsync();
+            if (!await TryAcquireDeviceOperationGateAsync())
+                return new { ok = false, reason = "busy", message = "有其它设备操作在进行，请等待当前操作完成后再试。" };
             try
             {
                 if (command.Transport == RebootExtraTransport.Fastboot)
@@ -1119,7 +1121,8 @@ namespace WpfApp1
         private async Task<object> DeviceSwitchSlotAsync(JsonElement args)
         {
             RequireConfirm(args, "SWITCH-SLOT");
-            await DeviceOperationGate.WaitAsync();
+            if (!await TryAcquireDeviceOperationGateAsync())
+                return new { ok = false, reason = "busy", message = "有其它设备操作在进行，请等待当前操作完成后再试。" };
             try
             {
                 var serial = await RequireSingleFastbootSerialAsync();
@@ -1151,7 +1154,8 @@ namespace WpfApp1
             if (!WirelessDebugEndpoint.TryParse(input, out var ip, out var port, out var reason))
                 throw new InvalidOperationException(reason);
 
-            await DeviceOperationGate.WaitAsync();
+            if (!await TryAcquireDeviceOperationGateAsync())
+                return new { ok = false, reason = "busy", message = "有其它设备操作在进行，请等待当前操作完成后再试。" };
             try
             {
                 var serial = await RequireSingleAdbSerialAsync();
@@ -1296,7 +1300,8 @@ namespace WpfApp1
             GuardExecCommand(exe, cmdArgs, args);
             var safeCwd = NormalizeWorkingDirectory(cwd);
             var serialize = ShouldSerializeDeviceCommand(exe, cmdArgs);
-            if (serialize) await DeviceOperationGate.WaitAsync();
+            if (serialize && !await TryAcquireDeviceOperationGateAsync())
+                return new { code = -1, @out = "", err = "有其它设备操作在进行，请等待当前操作完成后再试。" };
             try
             {
                 var timeoutSeconds = serialize ? 1800 : 60;

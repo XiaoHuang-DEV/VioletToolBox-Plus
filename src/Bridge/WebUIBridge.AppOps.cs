@@ -71,7 +71,8 @@ namespace WpfApp1
             var serial = await RequireSingleAdbSerialAsync();
             var summary = new BatchTaskSummary();
             var gateAcquired = false;
-            await DeviceOperationGate.WaitAsync();
+            if (!await TryAcquireDeviceOperationGateAsync())
+                return new { ok = false, reason = "busy", message = "有其它设备操作在进行，请等待当前操作完成后再试。" };
             gateAcquired = true;
             try
             {
@@ -117,7 +118,8 @@ namespace WpfApp1
             var serial = await RequireSingleAdbSerialAsync();
             var summary = new BatchTaskSummary();
             var gateAcquired = false;
-            await DeviceOperationGate.WaitAsync();
+            if (!await TryAcquireDeviceOperationGateAsync())
+                return new { ok = false, reason = "busy", message = "有其它设备操作在进行，请等待当前操作完成后再试。" };
             gateAcquired = true;
             try
             {
@@ -161,7 +163,8 @@ namespace WpfApp1
             var serial = await RequireSingleAdbSerialAsync();
             var summary = new BatchTaskSummary();
             var gateAcquired = false;
-            await DeviceOperationGate.WaitAsync();
+            if (!await TryAcquireDeviceOperationGateAsync())
+                return new { ok = false, reason = "busy", message = "有其它设备操作在进行，请等待当前操作完成后再试。" };
             gateAcquired = true;
             try
             {
@@ -191,7 +194,8 @@ namespace WpfApp1
             RequireConfirm(args, "MIUI-UPDATER-FREEZE");
             var serial = await RequireSingleAdbSerialAsync();
             var gateAcquired = false;
-            await DeviceOperationGate.WaitAsync();
+            if (!await TryAcquireDeviceOperationGateAsync())
+                return new { ok = false, reason = "busy", message = "有其它设备操作在进行，请等待当前操作完成后再试。" };
             gateAcquired = true;
             try
             {
@@ -217,7 +221,8 @@ namespace WpfApp1
             RequireConfirm(args, "MIUI-UPDATER-RESTORE");
             var serial = await RequireSingleAdbSerialAsync();
             var gateAcquired = false;
-            await DeviceOperationGate.WaitAsync();
+            if (!await TryAcquireDeviceOperationGateAsync())
+                return new { ok = false, reason = "busy", message = "有其它设备操作在进行，请等待当前操作完成后再试。" };
             gateAcquired = true;
             try
             {

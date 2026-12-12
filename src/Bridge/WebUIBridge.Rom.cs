@@ -175,6 +175,11 @@ namespace WpfApp1
                         }
                     }
 
+                    if (string.IsNullOrEmpty(extractedImage) ||
+                        !File.Exists(extractedImage) ||
+                        new FileInfo(extractedImage).Length == 0)
+                        throw new InvalidOperationException($"分区镜像未产出或为空: {partition}");
+
                     LogEvent("romExtract", "success", $"下载完成：{extractedImage}");
                     PushEventSafe("romExtract.done", new
                     {
