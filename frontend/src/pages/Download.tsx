@@ -201,6 +201,7 @@ export default function Download() {
     setPercent(0);
     setSpeed("");
     setEta("");
+    setConnections(0);
     pushLog("info", t("download.log.reason", { reason, url: trimmed }));
     try {
       const r = await api.downloadStart({
