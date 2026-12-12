@@ -177,6 +177,8 @@ export default function Rom() {
       const r = await api.romRepairNetwork("NETWORK-REPAIR");
       if (r?.ok) {
         pushLog("success", t("rom.log.networkRepairDone"));
+        if (r.probe) pushLog("success", t("rom.log.networkProbeOk", { host: "violettool.top", address: r.probe }));
+        else pushLog("warn", t("rom.log.networkProbeFailed", { host: "violettool.top" }));
         toast.success(t("rom.toast.networkRepairDone"));
         return;
       }
