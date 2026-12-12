@@ -28,7 +28,7 @@ namespace WpfApp1
                 try
                 {
                     System.Windows.MessageBox.Show(
-                        $"程序遇到未处理的错误：\n{args.Exception.Message}\n\n详细信息已写入 crash.log。",
+                        $"程序遇到未处理的错误：\n{BridgeErrorText.Sanitize(args.Exception.Message)}\n\n详细信息已写入 crash.log。",
                         "VioletToolBox",
                         MessageBoxButton.OK,
                         fatal ? MessageBoxImage.Error : MessageBoxImage.Warning);

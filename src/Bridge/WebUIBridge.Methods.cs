@@ -1314,7 +1314,7 @@ namespace WpfApp1
                 await DeviceOperationGate.WaitAsync(ct);
                 gateAcquired = true;
                 var svc = new EdlService(
-                    line => { SessionLogBuffer.RecordComm(line); LogEvent("edl", "info", line); },
+                    line => { var safe = BridgeErrorText.Sanitize(line); SessionLogBuffer.RecordComm(safe); LogEvent("edl", "info", safe); },
                     percent => PushEventSafe("progress", new { percent }));
                 svc.StorageType = storage;
                 if (!await svc.ConfigureAsync(port, ct))
@@ -1594,7 +1594,7 @@ namespace WpfApp1
                     await DeviceOperationGate.WaitAsync(ct);
                     gateAcquired = true;
                     var svc = new EdlService(
-                        line => { SessionLogBuffer.RecordComm(line); LogEvent("edl", "info", line); },
+                        line => { var safe = BridgeErrorText.Sanitize(line); SessionLogBuffer.RecordComm(safe); LogEvent("edl", "info", safe); },
                         percent => PushEventSafe("progress", new { percent, operationId }));
                     svc.StorageType = storage;
                     if (!await svc.ConfigureAsync(port, ct))
@@ -2108,7 +2108,7 @@ namespace WpfApp1
                     var port = await ResolveEdlPortAsync(Str(args, "port", ""));
 
                     var svc = new EdlService(
-                        line => { SessionLogBuffer.RecordComm(line); LogEvent("edl", "info", line); },
+                        line => { var safe = BridgeErrorText.Sanitize(line); SessionLogBuffer.RecordComm(safe); LogEvent("edl", "info", safe); },
                         percent => PushEventSafe("progress", new { percent, operationId }));
                     svc.StorageType = storage;
 
