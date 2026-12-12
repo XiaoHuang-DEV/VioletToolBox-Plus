@@ -35,7 +35,7 @@ import { api, DeviceInfo, EMPTY_DEVICE } from "../lib/api";
 import { useI18n } from "../i18n";
 import { parseContactQueryLine } from "../lib/contacts";
 import { sanitizeDeviceFileName } from "../lib/devicePath";
-import { userMessage } from "../lib/userMessage";
+import { redactDetail, userMessage } from "../lib/userMessage";
 
 /* ===== Backup endpoint constants ===== */
 /** Photo source directory (PhonePhotoPath) */
@@ -297,7 +297,7 @@ export default function Backup() {
           pushLog("success", `✓ ${f.name}`);
         } else {
           fails.push(f.name);
-          pushLog("error", t("backup.log.itemFailed", { name: f.name, error: (r.err || r.out || t("backup.log.unknownError")).trim() }));
+          pushLog("error", t("backup.log.itemFailed", { name: f.name, error: redactDetail((r.err || r.out || t("backup.log.unknownError")).trim()) }));
         }
       } catch (e) {
         fails.push(f.name);
@@ -368,7 +368,7 @@ export default function Backup() {
       if (up.code === 0 && !(up.err || "").includes("error")) {
         pushLog("success", t("backup.log.vcfUploaded", { fileName }));
       } else {
-        pushLog("error", t("backup.log.uploadFailed", { error: (up.err || up.out || t("backup.log.unknownError")).trim() }));
+        pushLog("error", t("backup.log.uploadFailed", { error: redactDetail((up.err || up.out || t("backup.log.unknownError")).trim()) }));
       }
     } catch (e) {
       pushLog("error", t("backup.log.uploadFailed", { error: userMessage((e as Error).message) }));

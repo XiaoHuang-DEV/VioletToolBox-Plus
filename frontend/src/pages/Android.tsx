@@ -24,7 +24,7 @@ import {
   Zap,
 } from "lucide-react";
 import { api, onHostEvent, DeviceInfo, EMPTY_DEVICE } from "../lib/api";
-import { userMessage } from "../lib/userMessage";
+import { redactDetail, userMessage } from "../lib/userMessage";
 import {
   startDoneWatchdogBudget,
   DoneBuffer,
@@ -204,6 +204,10 @@ export default function Android() {
       const exe = tool === "adb" ? paths.adb : paths.fastboot;
       try {
         const r = await api.exec(exe, args, confirm);
+        if (r.code !== 0) {
+          const detail = redactDetail([r.err, r.out].filter((part) => part.trim()).join("\n"));
+          if (detail) pushLog("warn", detail);
+        }
         pushLog(r.code === 0 ? "success" : "error", t("android.log.exitCode", { label }));
       } catch (e) {
         pushLog("error", t("android.error.labelFailed", { label, error: userMessage((e as Error).message) }));
@@ -235,12 +239,18 @@ export default function Android() {
       const output = `${r.out}\n${r.err}`.trim();
       const m = output.match(/current-slot:\s*([ab])/i);
       if (!m) {
+        const detail = redactDetail([r.err, r.out].filter((part) => part.trim()).join("\n"));
+        if (detail) pushLog("warn", detail);
         pushLog("warn", t("android.slot.unparseable"));
         setRunning(false);
         return;
       }
       const target = m[1].toLowerCase() === "a" ? "b" : "a";
       const w = await api.exec(paths.fastboot, ["set_active", target], "SWITCH-SLOT");
+      if (w.code !== 0) {
+        const writeDetail = redactDetail([w.err, w.out].filter((part) => part.trim()).join("\n"));
+        if (writeDetail) pushLog("warn", writeDetail);
+      }
       pushLog(w.code === 0 ? "success" : "error", t("android.slot.switched", { target }));
     } catch (e) {
       pushLog("error", t("android.slot.failed", { error: userMessage((e as Error).message) }));
@@ -265,6 +275,8 @@ export default function Android() {
           const out = (r.out + r.err).trim();
           const ok = r.code === 0 && !/FAIL|error/i.test(out);
           if (!ok) allOk = false;
+          const detail = redactDetail([r.err, r.out].filter((part) => part.trim()).join("\n"));
+          if (!ok && detail) pushLog("warn", detail);
           pushLog(ok ? "success" : "error", t("android.log.fastbootExit"));
         } catch (e) {
           allOk = false;

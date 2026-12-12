@@ -26,7 +26,7 @@ import ConfirmDialog, { ConfirmSpec } from "../components/ConfirmDialog";
 import { api, onHostEvent } from "../lib/api";
 import type { DeviceInfo } from "../lib/api";
 import { validateDeviceRemotePath } from "../lib/devicePath";
-import { userMessage } from "../lib/userMessage";
+import { redactDetail, userMessage } from "../lib/userMessage";
 import { useI18n } from "../i18n";
 
 interface LogLine {
@@ -142,7 +142,7 @@ export default function AppMgr() {
       const r = await api.exec(tools!.adb, args);
       if (seq !== readSeqRef.current) return;
       if (r.code !== 0) {
-        pushLog("error", t("appMgr.log.listFailed", { code: r.code, output: (r.err || r.out).trim() }));
+        pushLog("error", t("appMgr.log.listFailed", { code: r.code, output: redactDetail((r.err || r.out).trim()) }));
         return;
       }
       const pkgs = (r.out || "")
@@ -280,7 +280,7 @@ export default function AppMgr() {
           });
         } else {
           fail++;
-          pushLog("error", t("appMgr.log.uninstallFailed", { pkg, output: (r.out || t("appMgr.log.unknownError")).trim() }));
+          pushLog("error", t("appMgr.log.uninstallFailed", { pkg, output: redactDetail((r.out || t("appMgr.log.unknownError")).trim()) }));
         }
       } catch (e) {
         fail++;
@@ -363,7 +363,7 @@ export default function AppMgr() {
         if (pullR.code === 0) {
           pushLog("success", t("appMgr.log.extractSuccess", { pkg }));
         } else {
-          pushLog("error", t("appMgr.log.extractFailed", { pkg, output: (pullR.err || pullR.out).trim() }));
+          pushLog("error", t("appMgr.log.extractFailed", { pkg, output: redactDetail((pullR.err || pullR.out).trim()) }));
         }
         setProgress(Math.round(((i + 1) / picks.length) * 100));
       } catch (e) {

@@ -41,6 +41,7 @@ import { CheckboxOption, RadioOption } from "../components/Choice";
 import { SelectionCheckbox } from "../components/SelectionCheckbox";
 import { api, onHostEvent } from "../lib/api";
 import { clampPercent } from "../lib/percent";
+import { redactDetail } from "../lib/userMessage";
 import { userMessage } from "../lib/userMessage";
 import { startDoneWatchdog, doneTimeoutMessage, type DoneWatchdog } from "../lib/awaitDone";
 import { buildXiaomiFlashConfirmToken } from "../lib/xiaomiFlash";
@@ -321,7 +322,7 @@ export default function BasicFlash() {
           pushLog("success", t("basicFlash.log.rebootSent"));
         }
       } else {
-        pushLog("error", out || t("basicFlash.error.flashFailedExit", { code: r.code }));
+        pushLog("error", redactDetail(out) || t("basicFlash.error.flashFailedExit", { code: r.code }));
       }
     } catch (e) {
       pushLog("error", t("basicFlash.error.flashFailed", { error: userMessage((e as Error).message) }));
@@ -423,7 +424,7 @@ export default function BasicFlash() {
           if (r.code === 0 && !/FAIL|error/i.test(out)) pushLog("success", t("basicFlash.log.partitionDone", { name: p.name }));
           else {
             pushLog("error", t("basicFlash.log.partitionFailedSkip", { name: p.name }));
-            if (out) pushLog("error", out.slice(0, 300));
+            if (out) pushLog("error", redactDetail(out).slice(0, 300));
           }
         } catch (e) {
           pushLog("error", t("basicFlash.error.partitionFlashFailed", { name: p.name, error: userMessage((e as Error).message) }));
@@ -472,7 +473,7 @@ export default function BasicFlash() {
           const out = (r.out + r.err).trim();
           const ok = r.code === 0 && !/FAIL|error/i.test(out);
           pushLog(ok ? "success" : "error", ok ? t("basicFlash.log.eraseDone", { name }) : t("basicFlash.log.eraseFailed", { name }));
-          if (!ok && out) pushLog("error", out.slice(0, 300));
+          if (!ok && out) pushLog("error", redactDetail(out).slice(0, 300));
         } catch (e) {
           pushLog("error", t("basicFlash.error.eraseFailed", { name, error: userMessage((e as Error).message) }));
         }
