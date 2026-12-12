@@ -22,12 +22,15 @@ namespace VioletToolBox.Core
         public static string[] Missing(string directory, IEnumerable<string> names) =>
             names.Where(name => !File.Exists(Path.Combine(directory, name))).ToArray();
 
-        /// <summary>Hint shown when EDL tools are missing from the resolved Tools folder.</summary>
-        public static string EdlMissingMessage(string directory, IEnumerable<string> missing) =>
-            $"本发布包不随附 {string.Join("、", missing)}（高通专有工具，未获再分发授权），请自行准备后放入 {directory}。";
+        /// <summary>
+        /// User-facing hint when the EDL pipeline components are absent. File names and
+        /// folders stay out of the text; the packaging docs carry the placement guide.
+        /// </summary>
+        public static string EdlMissingMessage() =>
+            "缺少刷写组件，请按提示放置后重试。";
 
-        /// <summary>Hint shown when a download-zone launcher is not on disk.</summary>
-        public static string DownloaderMissingMessage(string fileName, IEnumerable<string> candidates) =>
-            $"未找到 {fileName}（高通专有下载器，本发布包不随附），请自行准备后放入程序目录的 exe\\ 子目录。已尝试：{string.Join("；", candidates)}";
+        /// <summary>User-facing hint when a download-zone launcher is absent.</summary>
+        public static string DownloaderMissingMessage() =>
+            "缺少下载组件，请按提示放置后重试。";
     }
 }

@@ -48,24 +48,22 @@ public sealed class ProprietaryToolsTests : IDisposable
     }
 
     [Fact]
-    public void EdlMissingMessageNamesTheFileAndTargetFolder()
+    public void EdlMissingMessageStaysFreeOfFileNamesAndFolders()
     {
-        var message = ProprietaryTools.EdlMissingMessage(_dir, SaharaOnly);
+        var message = ProprietaryTools.EdlMissingMessage();
 
-        Assert.Contains("QSaharaServer.exe", message);
-        Assert.Contains(_dir, message);
-        Assert.Contains("不随附", message);
+        Assert.Contains("缺少刷写组件", message);
+        Assert.DoesNotContain(".exe", message);
+        Assert.DoesNotContain(_dir, message);
     }
 
     [Fact]
-    public void DownloaderMissingMessageNamesTheFileAndProbedCandidates()
+    public void DownloaderMissingMessageStaysFreeOfFileNamesAndFolders()
     {
-        var candidates = new[] { Path.Combine(_dir, "exe", "Neko.exe") };
+        var message = ProprietaryTools.DownloaderMissingMessage();
 
-        var message = ProprietaryTools.DownloaderMissingMessage("Neko.exe", candidates);
-
-        Assert.Contains("Neko.exe", message);
-        Assert.Contains(candidates[0], message);
-        Assert.Contains("不随附", message);
+        Assert.Contains("缺少下载组件", message);
+        Assert.DoesNotContain(".exe", message);
+        Assert.DoesNotContain(_dir, message);
     }
 }
