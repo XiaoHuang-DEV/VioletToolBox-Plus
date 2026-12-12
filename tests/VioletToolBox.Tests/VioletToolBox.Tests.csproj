@@ -28,6 +28,7 @@
     <Compile Include="..\..\src\EdlCore\OcdtAnalyzer.cs" Link="EdlCore\OcdtAnalyzer.cs" />
     <Compile Include="..\..\src\EdlCore\OcdtGenerator.cs" Link="EdlCore\OcdtGenerator.cs" />
     <Compile Include="..\..\src\EdlCore\SaharaProgrammerManifest.cs" Link="EdlCore\SaharaProgrammerManifest.cs" />
+    <Compile Include="..\..\src\EdlCore\EdlProgrammerLocator.cs" Link="EdlCore\EdlProgrammerLocator.cs" />
     <Compile Include="..\..\src\MCP\ToolRegistry.cs" Link="MCP\ToolRegistry.cs" />
     <Compile Include="..\..\src\Bridge\WebUISafety.cs" Link="Bridge\WebUISafety.cs" />
     <Compile Include="..\..\src\PayloadDumper\Core\IRandomAccessReader.cs" Link="Payload\IRandomAccessReader.cs" />

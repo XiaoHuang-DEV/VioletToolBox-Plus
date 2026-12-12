@@ -1905,11 +1905,26 @@ namespace WpfApp1
             var sig = Str(args, "sig");
             var requireDigest = Bool(args, "requireDigest", true);
             var verify = Bool(args, "verify", true);
-            devprg = BridgePathPolicy.EnsureRegularFile(devprg, "devprg");
-            if (requireDigest)
+            if (EdlProgrammerLocator.IsPackageDirectory(devprg))
             {
-                digest = BridgePathPolicy.EnsureRegularFile(digest, "digest");
-                sig = BridgePathPolicy.EnsureRegularFile(sig, "sig");
+                // Directory / extracted package: locate the programmer inside; explicit
+                // digest/sig values supplied by the caller still win over package picks.
+                var located = EdlProgrammerLocator.ResolvePackageDirectory(devprg, requiresOplusPackage: requireDigest);
+                devprg = located.ProgrammerPath;
+                if (requireDigest)
+                {
+                    digest = string.IsNullOrWhiteSpace(digest) ? located.DigestPath ?? string.Empty : BridgePathPolicy.EnsureRegularFile(digest, "digest");
+                    sig = string.IsNullOrWhiteSpace(sig) ? located.SignaturePath ?? string.Empty : BridgePathPolicy.EnsureRegularFile(sig, "sig");
+                }
+            }
+            else
+            {
+                devprg = BridgePathPolicy.EnsureRegularFile(devprg, "devprg");
+                if (requireDigest)
+                {
+                    digest = BridgePathPolicy.EnsureRegularFile(digest, "digest");
+                    sig = BridgePathPolicy.EnsureRegularFile(sig, "sig");
+                }
             }
             // Safety gate: full-package flashing overwrites all partitions (including GPT/boot); confirm word FLASH-ROM is required.
             RequireConfirm(args, "FLASH-ROM");
