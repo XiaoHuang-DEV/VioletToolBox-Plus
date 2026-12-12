@@ -825,7 +825,12 @@ namespace WpfApp1
                 : new[] { Path.Combine(baseDir, "NDM.exe"), Path.Combine(baseDir, "exe", "NDM.exe") };
             var exe = candidates.FirstOrDefault(File.Exists);
             if (exe == null)
-                return new { ok = false, error = $"未找到 {name.ToUpperInvariant()}.exe，已尝试: {string.Join("; ", candidates)}" };
+                return new
+                {
+                    ok = false,
+                    error = ProprietaryTools.DownloaderMissingMessage(
+                        name == "neko" ? "Neko.exe" : "NDM.exe", candidates)
+                };
             Process.Start(new ProcessStartInfo { FileName = exe, UseShellExecute = false });
             return new { ok = true };
         }

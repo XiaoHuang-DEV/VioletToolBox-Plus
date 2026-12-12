@@ -57,7 +57,7 @@ namespace WpfApp1.MCP
                 Idempotent: true),
 
             Def("tool_paths",
-                "返回应用内置工具路径：adb.exe、fastboot.exe、EDL Tools 目录（fh_loader/lsusb）。无参数。",
+                "返回应用内置工具路径：adb.exe、fastboot.exe、EDL Tools 目录（内置 lsusb.exe，fh_loader.exe 与 QSaharaServer.exe 需自备）。无参数。",
                 "tool.paths", @"{
                   ""type"":""object"",""properties"":{},""additionalProperties"":false}",
                 Idempotent: true),

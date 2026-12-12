@@ -31,21 +31,30 @@ namespace OplusEdlTool.Services
         private string FindToolsDir()
         {
             if (ToolsDirCache != null) return ToolsDirCache;
+            // fh_loader.exe and QSaharaServer.exe are proprietary and no longer shipped:
+            // locate the Tools folder first, then name exactly what the user has to add.
+            string? incomplete = null;
             var dir = AppContext.BaseDirectory;
             for (int i = 0; i < 6; i++)
             {
                 var candidate = Path.Combine(dir, "Tools");
                 var full = Path.GetFullPath(candidate);
-                if (Directory.Exists(full) && File.Exists(Path.Combine(full, "fh_loader.exe")))
+                if (Directory.Exists(full))
                 {
-                    ToolsDirCache = full;
-                    return full;
+                    var missing = ProprietaryTools.Missing(full, ProprietaryTools.Edl);
+                    if (missing.Length == 0)
+                    {
+                        ToolsDirCache = full;
+                        return full;
+                    }
+                    incomplete = ProprietaryTools.EdlMissingMessage(full, missing);
                 }
                 var parent = Directory.GetParent(dir);
                 if (parent == null) break;
                 dir = parent.FullName;
             }
-            throw new DirectoryNotFoundException("Tools folder not found. Please ensure fh_loader.exe, QSaharaServer.exe, lsusb.exe are in the Tools folder.");
+            throw new DirectoryNotFoundException(incomplete
+                ?? ProprietaryTools.EdlMissingMessage(Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "Tools")), ProprietaryTools.Edl));
         }
         private string GetWorkDir()
         {

@@ -34,6 +34,18 @@ $forbiddenRepoDirs = @(
     "node_modules"
 )
 
+# Qualcomm's fh_loader/QSaharaServer (EDL) and Neko/NDM (download zone) carry no
+# redistribution grant, so the installer never ships them even when a developer
+# keeps a local copy for testing. Assert-CleanPublishPayload re-checks the result.
+$proprietaryToolPaths = @(
+    "Tools\fh_loader.exe",
+    "Tools\QSaharaServer.exe",
+    "exe\Neko.exe",
+    "exe\NDM.exe",
+    "Neko.exe",
+    "NDM.exe"
+)
+
 $forbiddenFilePatterns = @(
     "*.pdb",
     "*.xml",
@@ -81,12 +93,18 @@ function Assert-CleanPublishPayload {
             }
         }
 
+    foreach ($relative in $proprietaryToolPaths) {
+        if (Test-Path -LiteralPath (Join-Path $Path $relative)) {
+            $violations.Add("proprietary tool: $relative")
+        }
+    }
+
     $requiredRuntimeFiles = @(
         "VioletToolBox.exe",
         "VioletToolBox.dll",
         "WebUIDist\index.html",
         "platform-tools\adb.exe",
-        "Tools\fh_loader.exe",
+        "Tools\lsusb.exe",
         "Version.json"
     )
     foreach ($relative in $requiredRuntimeFiles) {
@@ -169,7 +187,7 @@ $vendorOnlyExcludes = @(
     "platform-tools\scrcpy-noconsole.vbs",
     "exe\check.com",
     "exe\fix_usb3.bat"
-)
+) + $proprietaryToolPaths
 foreach ($relative in $vendorOnlyExcludes) {
     $target = Join-Path $publishDir $relative
     if (Test-Path -LiteralPath $target) {

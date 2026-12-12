@@ -33,6 +33,7 @@ TWRP 写入/擦除的 preflight 可取消；进入 `dd` 后不可取消，随后
 ## 整包与 patch XML
 
 EDL 的 `patch*.xml` 仍由 `fh_loader` 直接执行，未做逐条语义校验
+`fh_loader.exe` 与 `QSaharaServer.exe` 为高通专有工具，本发布包不随附，需自行放入 `Tools` 目录；缺件时程序报中文提示并停止，不会降级成其它写入路径
 只使用原厂包，不要手改 patch XML，不要用 `skipPatch` 绕过 patch 阶段
 错误机型或错误 patch 可能改写 GPT/引导区，导致无法开机
 

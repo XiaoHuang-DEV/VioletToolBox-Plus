@@ -32,7 +32,8 @@ namespace WpfApp1
 
         private string _webRoot;
         private string _adbExe;
-        private string _toolsDir;
+        private string? _toolsDir;
+        private string? _toolsDirHint;
         private Task<CoreWebView2Environment>? _envTask;
         private int _processFailReloadCount;
         private bool _runtimeShutdownStarted;
@@ -510,25 +511,12 @@ namespace WpfApp1
 
         private async Task ProbeToolsAsync()
         {
-            // Warm up the tool catalog cache (for EDL)
+            // Warm up the tool catalog cache (for EDL). A missing Tools folder only
+            // means the user has to supply the proprietary binaries; FindToolsDir
+            // records the reason so the first EDL call reports it verbatim.
             await Task.Run(() =>
             {
-                try
-                {
-                    var dir = AppDomain.CurrentDomain.BaseDirectory;
-                    for (int i = 0; i < 6; i++)
-                    {
-                        var c = Path.Combine(dir, "Tools");
-                        if (Directory.Exists(c) && File.Exists(Path.Combine(c, "fh_loader.exe")))
-                        {
-                            _toolsDir = Path.GetFullPath(c);
-                            return;
-                        }
-                        var p = Directory.GetParent(dir);
-                        if (p == null) break;
-                        dir = p.FullName;
-                    }
-                }
+                try { FindToolsDir(); }
                 catch { }
             });
         }
@@ -1478,7 +1466,8 @@ namespace WpfApp1
         private async Task<object> DetectEdlPortAsync()
         {
             var bin = FindToolsDir();
-            if (bin == null) return new { port = (string?)null, error = "未找到 Tools 目录（fh_loader.exe / lsusb.exe）" };
+            if (bin == null)
+                return new { port = (string?)null, error = _toolsDirHint ?? "未找到 Tools 目录（应含内置 lsusb.exe 与自备的 fh_loader.exe、QSaharaServer.exe）" };
             var ports = await DetectEdlPortsAsync();
             if (ports.Count == 0)
                 return new { port = (string?)null, error = (string?)"未检测到 9008 端口，请确认设备处于 EDL 模式" };
@@ -1494,14 +1483,24 @@ namespace WpfApp1
         private string? FindToolsDir()
         {
             if (_toolsDir != null) return _toolsDir;
+            // The Tools folder itself ships (lsusb.exe); fh_loader.exe and
+            // QSaharaServer.exe do not. Keep the reason for a rejected folder so the
+            // caller can point at the file the user has to drop in.
             var dir = AppDomain.CurrentDomain.BaseDirectory;
             for (int i = 0; i < 6; i++)
             {
                 var c = Path.Combine(dir, "Tools");
-                if (Directory.Exists(c) && File.Exists(Path.Combine(c, "fh_loader.exe")))
+                if (Directory.Exists(c))
                 {
-                    _toolsDir = Path.GetFullPath(c);
-                    return _toolsDir;
+                    var full = Path.GetFullPath(c);
+                    var missing = ProprietaryTools.Missing(full, ProprietaryTools.Edl);
+                    if (missing.Length == 0)
+                    {
+                        _toolsDir = full;
+                        _toolsDirHint = null;
+                        return _toolsDir;
+                    }
+                    _toolsDirHint ??= ProprietaryTools.EdlMissingMessage(full, missing);
                 }
                 var p = Directory.GetParent(dir);
                 if (p == null) break;
