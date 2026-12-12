@@ -185,6 +185,8 @@ export default function VisualFlash() {
       const identity = { operation: OPERATION.vf, operationId };
       activeOperationRef.current = operationId;
       const buffered = doneBufferRef.current.take(identity);
+      // Drop leftovers from the superseded task before waiting on this one.
+      doneBufferRef.current.clear();
       if (buffered) {
         handleDone(buffered);
         return;
