@@ -4,6 +4,8 @@
  * single-segment filenames, no traversal segments or control characters.
  */
 
+import { translate } from "../i18n/translate.ts";
+
 const MAX_FILE_NAME_LENGTH = 255;
 
 export interface PathValidation {
@@ -25,13 +27,13 @@ function hasControlChar(value: string): boolean {
  */
 export function validateDeviceRemotePath(path: string): PathValidation {
   const value = (path || "").trim();
-  if (!value) return { ok: false, reason: "路径不能为空" };
-  if (!value.startsWith("/")) return { ok: false, reason: "必须为以 / 开头的绝对路径" };
-  if (value.includes("\\")) return { ok: false, reason: "路径不能包含反斜杠" };
-  if (hasControlChar(value)) return { ok: false, reason: "路径不能包含控制字符" };
+  if (!value) return { ok: false, reason: translate("devicePath.empty") };
+  if (!value.startsWith("/")) return { ok: false, reason: translate("devicePath.notAbsolute") };
+  if (value.includes("\\")) return { ok: false, reason: translate("devicePath.backslash") };
+  if (hasControlChar(value)) return { ok: false, reason: translate("devicePath.controlChars") };
   const segments = value.split("/");
   if (segments.some((seg) => seg === "..")) {
-    return { ok: false, reason: "路径不能包含 .. 遍历段" };
+    return { ok: false, reason: translate("devicePath.traversal") };
   }
   return { ok: true };
 }

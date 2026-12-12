@@ -36,7 +36,9 @@ export interface DeviceInfo {
 
 export const EMPTY_DEVICE: DeviceInfo = {
   connected: false,
-  connectionType: "未连接",
+  // No device attached: every view derives the "not connected" label from the
+  // `connected` flag, so this field stays an empty data value, not display text.
+  connectionType: "",
   serial: "",
   deviceName: "",
   deviceCode: "",

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-// i18n residual checker: scans src/**/*.tsx for CJK characters left outside
-// comments. Prints a per-file residual table and a total baseline.
+// i18n residual checker: scans src/**/*.{ts,tsx} for CJK characters left
+// outside comments. Prints a per-file residual table and a total baseline.
 //
 // Usage:
 //   node scripts/check-i18n.mjs          report only, always exit 0
@@ -20,8 +20,9 @@ const SRC_DIR = join(ROOT, "src");
 
 const WHITELIST = {
   files: new Set([
-    // Tests and non-UI modules are scanned separately; add paths here when a
-    // file legitimately keeps Chinese (e.g. fixture data).
+    // The dictionaries themselves are the translation source.
+    "src/i18n/zh.ts",
+    "src/i18n/en.ts",
   ]),
   phrases: new Set([
     // Brand / proper nouns that must stay verbatim in both languages.
@@ -30,11 +31,11 @@ const WHITELIST = {
 
 const CJK = /[\u3000-\u303f\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uff00-\uffef]/;
 
-function walk(dir, ext, out = []) {
+function walk(dir, out = []) {
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
     const full = join(dir, entry.name);
-    if (entry.isDirectory()) walk(full, ext, out);
-    else if (entry.name.endsWith(ext)) out.push(full);
+    if (entry.isDirectory()) walk(full, out);
+    else if (entry.name.endsWith(".ts") || entry.name.endsWith(".tsx")) out.push(full);
   }
   return out;
 }
@@ -68,7 +69,7 @@ function stripComments(line, inBlock) {
   return { text, block };
 }
 
-const files = walk(SRC_DIR, ".tsx").sort();
+const files = walk(SRC_DIR).sort();
 const findings = [];
 
 for (const file of files) {
@@ -95,7 +96,7 @@ for (const f of findings) {
   byFile.set(f.file, (byFile.get(f.file) ?? 0) + 1);
 }
 
-console.log("i18n residual check (src/**/*.tsx)");
+console.log("i18n residual check (src/**/*.{ts,tsx})");
 console.log("=".repeat(48));
 if (findings.length === 0) {
   console.log("No residual Chinese text outside comments.");

@@ -4,22 +4,24 @@
  * answers stay testable without a WebView.
  */
 
+import { translate, type I18nKey } from "../i18n/translate.ts";
+
 export type PatchFamily = "alpha" | "lkm" | "kp";
 
 export interface PatchSchemeOption {
   id: string;
-  label: string;
+  labelKey: I18nKey;
   family: PatchFamily;
 }
 
 /** Scheme ids mirror `src/Patch/PatchSchemes.cs`; the bridge normalizes unknown ids to Alpha. */
 export const PATCH_SCHEMES: readonly PatchSchemeOption[] = [
-  { id: "Alpha", label: "Magisk Alpha", family: "alpha" },
-  { id: "KernelSU LKM", label: "KernelSU（LKM）", family: "lkm" },
-  { id: "SukiSU LKM", label: "SukiSU（LKM）", family: "lkm" },
-  { id: "ReSukiSU LKM", label: "ReSukiSU（LKM）", family: "lkm" },
-  { id: "APatch", label: "APatch（KernelPatch）", family: "kp" },
-  { id: "FolkPatch", label: "FolkPatch（KernelPatch）", family: "kp" },
+  { id: "Alpha", labelKey: "patchPlan.scheme.alpha", family: "alpha" },
+  { id: "KernelSU LKM", labelKey: "patchPlan.scheme.kernelSu", family: "lkm" },
+  { id: "SukiSU LKM", labelKey: "patchPlan.scheme.sukiSu", family: "lkm" },
+  { id: "ReSukiSU LKM", labelKey: "patchPlan.scheme.reSukiSu", family: "lkm" },
+  { id: "APatch", labelKey: "patchPlan.scheme.aPatch", family: "kp" },
+  { id: "FolkPatch", labelKey: "patchPlan.scheme.folkPatch", family: "kp" },
 ];
 
 export function schemeFamily(schemeId: string): PatchFamily {
@@ -48,19 +50,28 @@ export interface PatchPlanFacts {
  * wording and the decision stay in one place.
  */
 export function planBlockReason(plan: PatchPlanFacts | null): string | null {
-  if (!plan) return "请先选择源镜像并生成修补方案";
-  if (!plan.sourceImage) return "请先选择 boot.img / init_boot.img";
-  if (!plan.partition) return "方案未解析出目标分区";
-  if (!isWritablePatchPartition(plan.partition))
-    return `目标分区 ${plan.partition} 不可写：脱机修补只允许 boot / init_boot`;
-  if (!plan.resourceOk)
-    return plan.missing.length > 0 ? `缺少资源：${plan.missing.join("；")}` : "修补资源不完整";
+  if (!plan) return translate("patchPlan.block.noPlan");
+  if (!plan.sourceImage) return translate("patchPlan.block.noSource");
+  if (!plan.partition) return translate("patchPlan.block.noPartition");
+  if (!isWritablePatchPartition(plan.partition)) {
+    return translate("patchPlan.block.notWritable", { partition: plan.partition });
+  }
+  if (!plan.resourceOk) {
+    if (plan.missing.length === 0) return translate("patchPlan.block.incomplete");
+    return translate("patchPlan.block.missing", {
+      names: plan.missing.join(translate("common.stepSeparator")),
+    });
+  }
   return null;
 }
 
 /** One-line plan summary for the status row. */
 export function describePlan(plan: PatchPlanFacts | null): string {
-  if (!plan) return "尚未生成方案";
-  const size = plan.partition ? `目标分区 ${plan.partition}` : "分区未解析";
-  return plan.resourceOk ? `方案就绪 · ${size}` : `方案不可执行 · ${size}`;
+  if (!plan) return translate("patchPlan.summary.none");
+  const size = plan.partition
+    ? translate("patchPlan.summary.partition", { partition: plan.partition })
+    : translate("patchPlan.summary.noPartition");
+  return plan.resourceOk
+    ? translate("patchPlan.summary.ready", { size })
+    : translate("patchPlan.summary.blocked", { size });
 }

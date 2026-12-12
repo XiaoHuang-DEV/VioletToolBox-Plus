@@ -22,7 +22,7 @@ import {
 } from "../lib/patchPlan";
 import ConfirmDialog, { ConfirmSpec } from "../components/ConfirmDialog";
 import {
-  DONE_TIMEOUT_MESSAGE,
+  doneTimeoutMessage,
   startDoneWatchdogBudget,
   type DoneWatchdog,
 } from "../lib/awaitDone";
@@ -138,7 +138,7 @@ export default function RootPatch() {
       const watchdog = startDoneWatchdogBudget(PATCH_TASK_TIMEOUT_MS[kind], () => {
         delete activeTasksRef.current[kind];
         releasePatchBusy(kind);
-        pushLog("warn", DONE_TIMEOUT_MESSAGE);
+        pushLog("warn", doneTimeoutMessage());
       });
       activeTasksRef.current[kind] = { operationId, watchdog };
     },
@@ -418,7 +418,7 @@ export default function RootPatch() {
                   <ListBox>
                     {PATCH_SCHEMES.map((s) => (
                       <ListBox.Item key={s.id} id={s.id}>
-                        {s.label}
+                        {t(s.labelKey)}
                       </ListBox.Item>
                     ))}
                   </ListBox>
