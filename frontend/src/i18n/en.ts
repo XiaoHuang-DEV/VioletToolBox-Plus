@@ -1486,8 +1486,6 @@ const en = {
   "cast.card.control": "Mirror Control",
   "cast.status.running": "Mirror running · Target device {serial}",
   "cast.status.idle": "Mirror not started",
-  "cast.label.preview": "Launch command preview",
-  "cast.preview.afterConnect": "(generated after connecting a device)",
   "cast.button.start": "Start Mirror",
   "cast.label.virtualKeys": "Virtual Keys",
   "cast.key.back": "Back",

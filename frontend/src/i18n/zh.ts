@@ -1486,8 +1486,6 @@ export const zh = {
   "cast.card.control": "镜像控制",
   "cast.status.running": "镜像运行中 · 目标设备 {serial}",
   "cast.status.idle": "未启动镜像",
-  "cast.label.preview": "启动命令预览",
-  "cast.preview.afterConnect": "(连接设备后生成)",
   "cast.button.start": "启动投屏",
   "cast.label.virtualKeys": "虚拟按键",
   "cast.key.back": "返回",
