@@ -1289,6 +1289,9 @@ rwIDAQAB
 
             _runToken = cancellationToken;
             cancellationToken.ThrowIfCancellationRequested();
+            // Declared outside the try so the finally block can release them on every exit path.
+            TcpClient client = null!;
+            NetworkStream s = null!;
             try
             {
             string downloadDir = string.IsNullOrWhiteSpace(options.DownloadDir) 
@@ -1312,8 +1315,6 @@ rwIDAQAB
             await Task.Delay(3000, cancellationToken);
             AdbForward(port);
 
-            TcpClient client = null!;
-            NetworkStream s = null!;
             string kh = null!;
             JObject info = null!;
             JObject dgBody = null!;
@@ -1354,6 +1355,10 @@ rwIDAQAB
                 catch (Exception ex)
                 {
                     Print($"  连接错误: {ex.Message}");
+                    // Release the socket of the failed attempt before retrying; the retry
+                    // assigns a fresh client and stream, so the old pair would leak otherwise.
+                    s?.Dispose();
+                    client?.Close();
                     await Task.Delay(5000, cancellationToken);
                     AdbForward(port);
                 }
@@ -1528,8 +1533,12 @@ rwIDAQAB
             Print("============================================================");
 
             string remoteFile = $"/sdcard/{otaName}{ext}";
-            var lsRes = AdbCmd("shell", $"ls -la \"{remoteFile}\"");
-            if (lsRes.stdout.Contains(totalSize.ToString()))
+            // Compare the exact byte count instead of hunting for the size substring inside
+            // ls output, and treat a failed stat (missing file) as "not pushed yet".
+            var statRes = AdbCmd("shell", $"stat -c %s \"{remoteFile}\"");
+            if (statRes.rc == 0 &&
+                long.TryParse(statRes.stdout.Trim(), out var remoteBytes) &&
+                remoteBytes == totalSize)
             {
                 Print($"  ✓ 文件已在手机中，跳过推送: {remoteFile}");
             }
@@ -1610,6 +1619,10 @@ rwIDAQAB
             }
             finally
             {
+                // Every exit path, including the early returns above, must release the
+                // helper socket and stream.
+                s?.Dispose();
+                client?.Close();
                 _runToken = CancellationToken.None;
                 Interlocked.Exchange(ref _running, 0);
             }
