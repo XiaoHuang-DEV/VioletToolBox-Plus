@@ -266,7 +266,14 @@ export const api = {
 
   // ── General ──
   toolPaths: () =>
-    invoke<{ adb: string; fastboot: string; toolsDir: string | null }>("tool.paths"),
+    invoke<{
+      adb: string;
+      fastboot: string;
+      /** Null when platform-tools lacks scrcpy.exe; absent on hosts that do not report it. */
+      scrcpy?: string | null;
+      /** EDL tools folder; null until the user supplies fh_loader.exe and QSaharaServer.exe. */
+      toolsDir: string | null;
+    }>("tool.paths"),
   shellOpenExternal: (url: string) =>
     invoke<{ ok: boolean }>("shell.openExternal", { url }),
   shellOpenCmd: () => invoke<{ ok: boolean }>("shell.openCmd"),

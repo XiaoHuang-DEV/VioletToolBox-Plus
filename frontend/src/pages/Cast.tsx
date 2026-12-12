@@ -107,10 +107,12 @@ export default function Cast() {
     } catch {
       setDev(null);
     }
-    // Probe whether platform-tools / scrcpy.exe exist (reuse tool.paths).
+    // Probe whether platform-tools / scrcpy.exe exist. The EDL Tools folder is a
+    // separate, user-supplied directory, so older hosts without a scrcpy field
+    // fall back to it only as a last resort.
     try {
       const t = await api.toolPaths();
-      setToolsOk(!!t.toolsDir);
+      setToolsOk(t.scrcpy === undefined ? !!t.toolsDir : !!t.scrcpy);
     } catch {
       setToolsOk(null);
     }
