@@ -10,6 +10,7 @@
 
   <ItemGroup>
     <Compile Include="..\..\src\Core\SafePath.cs" Link="Core\SafePath.cs" />
+    <Compile Include="..\..\src\Core\ProprietaryTools.cs" Link="Core\ProprietaryTools.cs" />
     <Compile Include="..\..\src\Core\WorkspacePaths.cs" Link="Core\WorkspacePaths.cs" />
     <Compile Include="..\..\src\Core\EdlPartitionRules.cs" Link="Core\EdlPartitionRules.cs" />
     <Compile Include="..\..\src\Core\SuperSizeGate.cs" Link="Core\SuperSizeGate.cs" />

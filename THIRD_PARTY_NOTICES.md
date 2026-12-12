@@ -32,11 +32,20 @@
 | aria2 | `exe/aria2c.exe` | GPL-2.0-or-later |
 | payload-dumper | `src/PayloadDumper/` | Apache-2.0 |
 | Noto Sans SC 子集 | `assets/fonts/`、`frontend/public/fonts/` | SIL Open Font License 1.1 |
-| fh_loader、QSaharaServer、NDM、Neko | `Tools/`、根目录 | 高通专有工具，未附带再分发授权 |
 | 7-Zip | `exe/7z.exe` | 当前仓库未分发；如自行提供需遵守 LGPL-2.1-or-later 与 unRAR 限制 |
 | 项目自写脚本（CMD.bat、check.com、fix_usb3.bat、GKIPatch.bat 等） | `platform-tools/`、`exe/`、根目录 | 本项目原创，随本项目 GPL-3.0 分发 |
 | KernelPatch 工具链（kptools.exe、akpimg、fkpimg、msys-2.0.dll、msys-z.dll） | `KernelPatch/` | 取自上游 `Smart-Paocai/VioletToolBox` 仓库 `KernelPatch/`，按上游 LICENSE 以 GPL-3.0 派生分发；本项目未编译，仅原样随包 |
 | LKM 修补资源（ksud.exe + KernelSU / ReSukiSU / SukiSU_Ultra 三系 .ko） | `LKM_Patch/` | 取自上游 `Smart-Paocai/VioletToolBox` 仓库 `LKM_Patch/`；ko 为各上游项目预编译内核对象，按 KMI（android{N}-{maj}.{min}）分档，本项目未编译、未改造，随 GPL-3.0 派生分发 |
+
+### 未随包分发的高通工具（用户自备）
+
+| 组件 | 用途与放置位置 | 状态 |
+|---|---|---|
+| fh_loader.exe、QSaharaServer.exe | EDL 9008 线刷与 Firehose 会话，放入程序目录的 `Tools\` | 高通专有工具，未取得再分发授权；已从仓库跟踪与发行包移除 |
+| Neko.exe、NDM.exe | 下载专区的两个下载器，放入程序目录的 `exe\` | 同上 |
+
+- 安装包不包含上述文件，`.gitignore` 也排除了本地副本；开发者本地保留副本只用于联调，`installer/build-installer.ps1` 会在打包前从发布目录删除它们并校验其不存在。
+- 运行时缺件时程序给出中文提示，说明该文件需自行准备以及应放入的目录；补齐前 EDL 与下载专区相关功能不可用，其余功能不受影响。
 
 ### KernelPatch / LKM_Patch 来源与使用说明
 
@@ -58,7 +67,7 @@ React、HeroUI、Tailwind CSS、Vite、lucide-react 等见 `frontend/package.jso
 
 ## 重要提示
 
-- 高通工具链不应假设拥有公开再分发权，公开分发前必须取得授权或从发行包移除
+- 高通专有工具（fh_loader、QSaharaServer、Neko、NDM）不具备公开再分发权，已从仓库与发行包移除，改由用户自备；见「未随包分发的高通工具」
 - 本项目整体采用 GPL-3.0，见 `LICENSE`；混合 GPL 与专有高通工具时先做许可证兼容性评估
 - WebView2 Evergreen Runtime 由 Microsoft 分发；固定版本运行时随包时遵守其再分发条款
 - aria2、7-Zip 等 GPL/LGPL 组件随包时需附对应许可证与源码获取方式
