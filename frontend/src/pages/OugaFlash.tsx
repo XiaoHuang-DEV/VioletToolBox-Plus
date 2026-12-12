@@ -37,6 +37,7 @@ import { CheckboxOption } from "../components/Choice";
 import { SelectionCheckbox } from "../components/SelectionCheckbox";
 import { api, onHostEvent } from "../lib/api";
 import { clampPercent } from "../lib/percent";
+import { userMessage } from "../lib/userMessage";
 import { startDoneWatchdog, DoneBuffer, OPERATION } from "../lib/awaitDone";
 import { LongTaskSession } from "../lib/longTaskSession";
 import { ougaRequiresProductBinding, isValidExpectedProduct } from "../lib/ougaProductBinding";
@@ -253,7 +254,7 @@ export default function OugaFlash() {
       } catch (e) {
         setPartitions([]);
         setSelectedKeys(new Set());
-        pushLog("error", t("ougaFlash.error.imageDirLoadFailed", { error: (e as Error).message }));
+        pushLog("error", t("ougaFlash.error.imageDirLoadFailed", { error: userMessage((e as Error).message) }));
       } finally {
         setBusy(false);
       }
@@ -273,7 +274,7 @@ export default function OugaFlash() {
           void loadImageFolder(d.imagesDir);
         }
       } else {
-        pushLog("error", d.error || t("ougaFlash.error.failed"));
+        pushLog("error", userMessage(d.error) || t("ougaFlash.error.failed"));
       }
     },
     [loadImageFolder, pushLog, session, t]
@@ -385,7 +386,7 @@ export default function OugaFlash() {
       }
     } catch (e) {
       setFbSerial(null);
-      pushLog("error", t("ougaFlash.error.detectFailed", { error: (e as Error).message }));
+      pushLog("error", t("ougaFlash.error.detectFailed", { error: userMessage((e as Error).message) }));
     }
   };
 
@@ -424,14 +425,14 @@ export default function OugaFlash() {
       pushLog("info", t("ougaFlash.log.cloudExtractStart", { scheme }));
       const r = await api.ougaExtractPartition({ source: src, scheme });
       if (!r.ok) {
-        pushLog("error", r.error || t("ougaFlash.error.extractSubmitFailed"));
+        pushLog("error", userMessage(r.error) || t("ougaFlash.error.extractSubmitFailed"));
         setBusy(false);
       } else {
         pushLog("info", t("ougaFlash.info.extractSubmitted"));
         watchOuga(r.operationId);
       }
     } catch (e) {
-      pushLog("error", t("ougaFlash.error.extractFailed", { error: (e as Error).message }));
+      pushLog("error", t("ougaFlash.error.extractFailed", { error: userMessage((e as Error).message) }));
       setBusy(false);
     }
   };
@@ -460,7 +461,7 @@ export default function OugaFlash() {
         pushLog("warn", t("ougaFlash.warn.aftersalesNoPartitions"));
       }
     } catch (e) {
-      pushLog("error", t("ougaFlash.error.aftersalesLoadFailed", { error: (e as Error).message }));
+      pushLog("error", t("ougaFlash.error.aftersalesLoadFailed", { error: userMessage((e as Error).message) }));
     } finally {
       setBusy(false);
     }
@@ -489,14 +490,14 @@ export default function OugaFlash() {
     try {
       const r = await api.ougaUnpackPayload({ payload: payloadFile, scheme });
       if (!r?.ok) {
-        pushLog("error", r?.error || t("ougaFlash.error.unpackFailed"));
+        pushLog("error", userMessage(r?.error) || t("ougaFlash.error.unpackFailed"));
         setBusy(false);
       } else {
         pushLog("info", t("ougaFlash.info.unpackSubmitted"));
         watchOuga(r.operationId);
       }
     } catch (e) {
-      pushLog("error", t("ougaFlash.error.unpackFailedDetail", { error: (e as Error).message }));
+      pushLog("error", t("ougaFlash.error.unpackFailedDetail", { error: userMessage((e as Error).message) }));
       setBusy(false);
     }
   };
@@ -618,14 +619,14 @@ export default function OugaFlash() {
               confirm: "OUGA-FLASH",
             });
             if (!r?.ok) {
-              pushLog("error", r?.error || t("ougaFlash.error.flashStartFailed"));
+              pushLog("error", userMessage(r?.error) || t("ougaFlash.error.flashStartFailed"));
               setBusy(false);
             } else {
               pushLog("info", t("ougaFlash.info.flashSubmitted"));
               watchOuga(r.operationId);
             }
           } catch (e) {
-            pushLog("error", t("ougaFlash.error.flashFailed", { error: (e as Error).message }));
+            pushLog("error", t("ougaFlash.error.flashFailed", { error: userMessage((e as Error).message) }));
             setBusy(false);
           }
         })(),

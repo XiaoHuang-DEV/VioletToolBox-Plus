@@ -31,6 +31,7 @@ import {
 } from "lucide-react";
 import { PageEmpty } from "../components/PageEmpty";
 import { api, onHostEvent } from "../lib/api";
+import { userMessage } from "../lib/userMessage";
 import { useI18n, type I18nKey } from "../i18n";
 
 interface LogLine {
@@ -142,16 +143,16 @@ export default function DownloadZone() {
         pushLog("success", t("downloadZone.log.loaded", { count: r.items.length, label: t(cat.labelKey) }));
       } else {
         setZoneStatus("error");
-        setLoadError(r?.error || t("downloadZone.log.noEntries"));
-        pushLog("warn", r?.error || t("downloadZone.log.listEmpty"));
-        toast.warning(t("downloadZone.toast.listEmpty", { label: t(cat.labelKey) }), { description: r?.error });
+        setLoadError(userMessage(r?.error) || t("downloadZone.log.noEntries"));
+        pushLog("warn", userMessage(r?.error) || t("downloadZone.log.listEmpty"));
+        toast.warning(t("downloadZone.toast.listEmpty", { label: t(cat.labelKey) }), { description: userMessage(r?.error) || undefined });
       }
     } catch (e) {
       if (seq !== loadSeqRef.current) return;
       setZoneStatus("error");
-      setLoadError((e as Error).message);
-      pushLog("error", t("downloadZone.log.fetchFailed", { label: t(cat.labelKey), error: (e as Error).message }));
-      toast.danger(t("downloadZone.toast.fetchFailed", { label: t(cat.labelKey) }), { description: (e as Error).message });
+      setLoadError(userMessage((e as Error).message));
+      pushLog("error", t("downloadZone.log.fetchFailed", { label: t(cat.labelKey), error: userMessage((e as Error).message) }));
+      toast.danger(t("downloadZone.toast.fetchFailed", { label: t(cat.labelKey) }), { description: userMessage((e as Error).message) });
     } finally {
       if (seq === loadSeqRef.current) setLoading(false);
     }
@@ -166,8 +167,8 @@ export default function DownloadZone() {
       await api.shellOpenExternal(item.url);
       pushLog("info", t("downloadZone.log.opened", { url: item.url }));
     } catch (e) {
-      pushLog("error", t("downloadZone.log.openFailed", { error: (e as Error).message }));
-      toast.danger(t("downloadZone.toast.openFailed"), { description: (e as Error).message });
+      pushLog("error", t("downloadZone.log.openFailed", { error: userMessage((e as Error).message) }));
+      toast.danger(t("downloadZone.toast.openFailed"), { description: userMessage((e as Error).message) });
     }
   };
 
@@ -179,11 +180,11 @@ export default function DownloadZone() {
         pushLog("success", t("downloadZone.log.launched", { label: t(l.labelKey) }));
         toast.success(t("downloadZone.toast.launched", { label: t(l.labelKey) }));
       } else {
-        pushLog("error", r?.error || t("downloadZone.log.exeMissing", { exe: l.key.toUpperCase() }));
-        toast.warning(r?.error || t("downloadZone.log.exeMissing", { exe: l.key.toUpperCase() }));
+        pushLog("error", userMessage(r?.error) || t("downloadZone.log.exeMissing"));
+        toast.warning(userMessage(r?.error) || t("downloadZone.log.exeMissing"));
       }
     } catch (e) {
-      pushLog("error", t("downloadZone.log.launchFailed", { label: t(l.labelKey), error: (e as Error).message }));
+      pushLog("error", t("downloadZone.log.launchFailed", { label: t(l.labelKey), error: userMessage((e as Error).message) }));
     }
   };
 
@@ -191,7 +192,7 @@ export default function DownloadZone() {
     try {
       await api.shellOpenExternal("https://violettool.top/upload.html");
     } catch (e) {
-      pushLog("error", t("downloadZone.log.openSiteFailed", { error: (e as Error).message }));
+      pushLog("error", t("downloadZone.log.openSiteFailed", { error: userMessage((e as Error).message) }));
     }
   };
 

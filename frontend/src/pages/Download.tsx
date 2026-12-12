@@ -33,6 +33,7 @@ import {
 import { PageEmpty } from "../components/PageEmpty";
 import { api, onHostEvent } from "../lib/api";
 import { clampPercent } from "../lib/percent";
+import { userMessage } from "../lib/userMessage";
 import { useI18n } from "../i18n";
 
 interface LogLine {
@@ -211,8 +212,8 @@ export default function Download() {
       });
       if (r && !r.ok) {
         setRunning(false);
-        pushLog("error", r.error || t("download.log.startFailed"));
-        toast.danger(r.error || t("download.log.startFailed"));
+        pushLog("error", userMessage(r.error) || t("download.log.startFailed"));
+        toast.danger(userMessage(r.error) || t("download.log.startFailed"));
       } else {
         toast.success(t("download.toast.started"), { description: trimmed });
       }

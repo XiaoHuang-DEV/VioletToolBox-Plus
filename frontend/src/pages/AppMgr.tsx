@@ -26,6 +26,7 @@ import ConfirmDialog, { ConfirmSpec } from "../components/ConfirmDialog";
 import { api, onHostEvent } from "../lib/api";
 import type { DeviceInfo } from "../lib/api";
 import { validateDeviceRemotePath } from "../lib/devicePath";
+import { userMessage } from "../lib/userMessage";
 import { useI18n } from "../i18n";
 
 interface LogLine {
@@ -170,12 +171,12 @@ export default function AppMgr() {
           pushLog("success", t("appMgr.log.namesResolved", { count: nameMap.size }));
         } catch (e) {
           if (seq === readSeqRef.current)
-            pushLog("warn", t("appMgr.warn.nameResolveUnavailable", { error: (e as Error).message }));
+            pushLog("warn", t("appMgr.warn.nameResolveUnavailable", { error: userMessage((e as Error).message) }));
         }
       }
     } catch (e) {
       if (seq === readSeqRef.current)
-        pushLog("error", t("appMgr.log.listError", { error: (e as Error).message }));
+        pushLog("error", t("appMgr.log.listError", { error: userMessage((e as Error).message) }));
     } finally {
       if (seq === readSeqRef.current) setReading(false);
     }
@@ -241,10 +242,10 @@ export default function AppMgr() {
         setProgress(100);
         pushLog("success", t("appMgr.log.installSuccess"));
       } else {
-        pushLog("error", t("appMgr.log.installFailed", { error: r?.error || t("appMgr.log.unknownError") }));
+        pushLog("error", t("appMgr.log.installFailed", { error: userMessage(r?.error) || t("appMgr.log.unknownError") }));
       }
     } catch (e) {
-      pushLog("error", t("appMgr.log.installError", { error: (e as Error).message }));
+      pushLog("error", t("appMgr.log.installError", { error: userMessage((e as Error).message) }));
     }
     setBusy(false);
   };
@@ -283,7 +284,7 @@ export default function AppMgr() {
         }
       } catch (e) {
         fail++;
-        pushLog("error", t("appMgr.log.uninstallError", { pkg, error: (e as Error).message }));
+        pushLog("error", t("appMgr.log.uninstallError", { pkg, error: userMessage((e as Error).message) }));
       }
     }
     pushLog(fail === 0 ? "success" : "warn", t("appMgr.log.uninstallDone", { ok, fail }));
@@ -366,7 +367,7 @@ export default function AppMgr() {
         }
         setProgress(Math.round(((i + 1) / picks.length) * 100));
       } catch (e) {
-        pushLog("error", t("appMgr.log.extractError", { pkg, error: (e as Error).message }));
+        pushLog("error", t("appMgr.log.extractError", { pkg, error: userMessage((e as Error).message) }));
       }
     }
     setBusy(false);
@@ -399,7 +400,7 @@ export default function AppMgr() {
         r.failedTargets?.forEach((target) => pushLog("error", t("appMgr.log.batchFailedItem", { label, target })));
       }
     } catch (e) {
-      pushLog("error", t("appMgr.log.batchError", { label, error: (e as Error).message }));
+      pushLog("error", t("appMgr.log.batchError", { label, error: userMessage((e as Error).message) }));
     }
     setBusy(false);
     void readList();
@@ -460,7 +461,7 @@ export default function AppMgr() {
             ? t("appMgr.miui.frozen")
             : t("appMgr.miui.freezeFailed", { detail: r?.detail || t("appMgr.log.unknownError") }));
         } catch (e) {
-          pushLog("error", t("appMgr.miui.freezeError", { error: (e as Error).message }));
+          pushLog("error", t("appMgr.miui.freezeError", { error: userMessage((e as Error).message) }));
         }
         setBusy(false);
       },
@@ -482,7 +483,7 @@ export default function AppMgr() {
             ? t("appMgr.miui.restored")
             : t("appMgr.miui.restoreFailed", { detail: r?.detail || t("appMgr.log.unknownError") }));
         } catch (e) {
-          pushLog("error", t("appMgr.miui.restoreError", { error: (e as Error).message }));
+          pushLog("error", t("appMgr.miui.restoreError", { error: userMessage((e as Error).message) }));
         }
         setBusy(false);
       },
@@ -512,7 +513,7 @@ export default function AppMgr() {
         r.failedTargets?.forEach((target) => pushLog("error", t("appMgr.log.installFailedItem", { target })));
       }
     } catch (e) {
-      pushLog("error", t("appMgr.log.batchInstallError", { error: (e as Error).message }));
+      pushLog("error", t("appMgr.log.batchInstallError", { error: userMessage((e as Error).message) }));
     }
     setBusy(false);
   };
