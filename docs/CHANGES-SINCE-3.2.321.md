@@ -195,7 +195,7 @@
 - 打包流程对 pem、pk8、key 与私钥标记做拦截，发布包中不出现任何私钥文件
 - 第三方组件、GPL 衍生资源与高通工具的重分发限制说明同步补齐
 - 新增 NOTICE 与第三方声明，KernelPatch、LKM_Patch 等随包资源的来源与许可单独记录
-- 安装包定义同步到 3.3.1，安装程序名称、文件版本与产品版本随版本号变更
+- 安装包定义随版本号同步，安装程序名称、文件版本与产品版本由 `installer/VioletToolBox.iss` 统一生成
 - 安装包在构建机上编译产出；未签名，首次运行会触发 SmartScreen 提示
 - 发布门禁脚本纳入版本库：`scripts/export-public.sh` 导出公开库树，`scripts/check-i18n-keys.mjs` 校验字典键覆盖，缺键即失败
 - 删除失效的 `src/App.config`：DPI 缩放交由 WPF 处理，该文件在代码与工程文件中均无引用
