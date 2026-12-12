@@ -1,0 +1,42 @@
+using System;
+using System.Collections.Generic;
+
+namespace WpfApp1
+{
+    /// <summary>
+    /// Builds the command line for an adb invocation that has to address one
+    /// device, and decides which device a command should address.
+    /// </summary>
+    public static class AdbInvocation
+    {
+        /// <summary>
+        /// Prefixes <paramref name="arguments"/> with <c>-s serial</c>. An empty
+        /// serial keeps the arguments untouched so single-device hosts behave as
+        /// before: adb then resolves the only connected device itself.
+        /// </summary>
+        public static string WithSerial(string? serial, string arguments)
+        {
+            var target = serial?.Trim();
+            return string.IsNullOrEmpty(target) ? arguments : $"-s {target} {arguments}";
+        }
+
+        /// <summary>
+        /// Returns the device to operate on: the only connected one, or the
+        /// explicit <paramref name="selected"/> serial when several are attached
+        /// and that serial is still connected. Returns null when the choice is
+        /// ambiguous, which callers turn into a "pick one" error.
+        /// </summary>
+        public static string? Pick(string? selected, IReadOnlyList<string> connected)
+        {
+            if (connected is null || connected.Count == 0) return null;
+            if (connected.Count == 1) return connected[0];
+            var target = selected?.Trim();
+            if (string.IsNullOrEmpty(target)) return null;
+            foreach (var serial in connected)
+            {
+                if (string.Equals(serial, target, StringComparison.Ordinal)) return serial;
+            }
+            return null;
+        }
+    }
+}

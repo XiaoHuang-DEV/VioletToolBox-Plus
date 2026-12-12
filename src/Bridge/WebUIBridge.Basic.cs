@@ -35,13 +35,48 @@ namespace WpfApp1
             File.Exists(path) ? File.ReadAllText(path) : null;
 
         // ── Single ADB / Fastboot device (-s) ──
+        // Serial picked on the device list; only used when several adb devices
+        // are attached at the same time.
+        private string? _selectedAdbSerial;
+
         private async Task<string> RequireSingleAdbSerialAsync()
         {
             var (_, out_, _) = await RunProcessAsync(_adbExe, "devices", timeoutSeconds: 15);
             var serials = ParseAdbSerials(out_);
             if (serials.Count == 0) throw new InvalidOperationException("未检测到 ADB 设备，请确认已连接并开启 USB 调试");
-            if (serials.Count > 1) throw new InvalidOperationException("检测到多台 ADB 设备，请只保留一台连接");
-            return serials[0];
+            var picked = AdbInvocation.Pick(_selectedAdbSerial, serials);
+            if (picked is not null) return picked;
+            throw new InvalidOperationException("检测到多台 ADB 设备，请在设备列表中选择要操作的一台");
+        }
+
+        /// <summary>
+        /// Runs adb against one device. A null serial keeps the plain command line
+        /// so callers that already resolved the target through
+        /// <see cref="RequireSingleAdbSerialAsync"/> behave exactly as before.
+        /// </summary>
+        private Task<(int Code, string Out, string Err)> RunAdbAsync(
+            string? serial, string arguments, int timeoutSeconds = 30, CancellationToken cancellationToken = default) =>
+            RunProcessAsync(_adbExe, AdbInvocation.WithSerial(serial, arguments),
+                timeoutSeconds: timeoutSeconds, cancellationToken: cancellationToken);
+
+        /// <summary>
+        /// Records the device the user picked on the list; an empty serial clears
+        /// the selection and falls back to the single-device rule.
+        /// </summary>
+        private async Task<object> DeviceSelectImpl(JsonElement args)
+        {
+            var serial = Str(args, "serial").Trim();
+            if (serial.Length == 0)
+            {
+                _selectedAdbSerial = null;
+                return new { ok = true, serial = (string?)null };
+            }
+            var (_, out_, _) = await RunProcessAsync(_adbExe, "devices", timeoutSeconds: 15);
+            var serials = ParseAdbSerials(out_);
+            if (!serials.Contains(serial))
+                return new { ok = false, error = "所选设备未连接，请刷新设备列表后重试。" };
+            _selectedAdbSerial = serial;
+            return new { ok = true, serial = (string?)serial };
         }
 
         private async Task<string> RequireSingleFastbootSerialAsync()
@@ -75,18 +110,18 @@ namespace WpfApp1
         // Attempt root: direct adbd root, then su, then adb root; return the shell prefix.
         private async Task<string> AdbRootPrefixAsync(string serial)
         {
-            var (idc, idout, _) = await RunProcessAsync(_adbExe, $"-s {serial} shell id", timeoutSeconds: 10);
+            var (idc, idout, _) = await RunAdbAsync(serial, $"shell id", timeoutSeconds: 10);
             if (idc == 0 && idout.Contains("uid=0", StringComparison.OrdinalIgnoreCase))
                 return "shell";
-            var (rc, rout, _) = await RunProcessAsync(_adbExe, $"-s {serial} shell \"su -c 'echo violet_root_ok'\"", timeoutSeconds: 15);
+            var (rc, rout, _) = await RunAdbAsync(serial, $"shell \"su -c 'echo violet_root_ok'\"", timeoutSeconds: 15);
             if (rc == 0 && rout.Contains("violet_root_ok", StringComparison.OrdinalIgnoreCase))
                 return "shell su -c";
-            var (dc, dout, _) = await RunProcessAsync(_adbExe, $"-s {serial} root", timeoutSeconds: 15);
+            var (dc, dout, _) = await RunAdbAsync(serial, $"root", timeoutSeconds: 15);
             var restarted = dout.Contains("restarting adbd", StringComparison.OrdinalIgnoreCase);
             if (dc == 0 && (restarted || dout.Contains("already running as root", StringComparison.OrdinalIgnoreCase)))
             {
                 if (restarted) await Task.Delay(2000);
-                var (vc, vout, _) = await RunProcessAsync(_adbExe, $"-s {serial} shell id", timeoutSeconds: 10);
+                var (vc, vout, _) = await RunAdbAsync(serial, $"shell id", timeoutSeconds: 10);
                 if (vc == 0 && vout.Contains("uid=0", StringComparison.OrdinalIgnoreCase))
                     return "shell";
             }
@@ -181,7 +216,7 @@ namespace WpfApp1
                     };
                     foreach (var c in repairs)
                     {
-                        var (code, out_, err) = await RunProcessAsync(_adbExe, $"-s {serial} {prefix} \"{c}\"", timeoutSeconds: 15);
+                        var (code, out_, err) = await RunAdbAsync(serial, $"{prefix} \"{c}\"", timeoutSeconds: 15);
                         repair.AppendLine($"> {c}: {(code == 0 ? "ok" : "fail")} {out_.Trim()}{err.Trim()}");
                         if (code != 0) LogEvent("basic", "warn", $"重建 /data/local/tmp 失败：{c}");
                     }
@@ -214,13 +249,13 @@ namespace WpfApp1
                 var prefix = await AdbRootPrefixAsync(serial);
                 // Framework path first: svc usb setFunctions mtp; fall back to the
                 // persistent setprop branch when svc is unavailable (upstream SwitchToMtpButton_Click).
-                var (svcCode, svcOut, svcErr) = await RunProcessAsync(_adbExe, $"-s {serial} shell \"svc usb setFunctions mtp\"", timeoutSeconds: 15);
+                var (svcCode, svcOut, svcErr) = await RunAdbAsync(serial, $"shell \"svc usb setFunctions mtp\"", timeoutSeconds: 15);
                 var sb = new StringBuilder();
                 var svcOk = svcCode == 0 && string.IsNullOrEmpty((svcErr + svcOut).Trim());
                 sb.AppendLine($"> svc usb setFunctions mtp: {(svcOk ? "ok" : "fallback")} {svcOut.Trim()}{svcErr.Trim()}");
                 if (!svcOk)
                 {
-                    var (code, out_, err) = await RunProcessAsync(_adbExe, $"-s {serial} {prefix} \"setprop persist.sys.usb.config mtp,adb\"", timeoutSeconds: 15);
+                    var (code, out_, err) = await RunAdbAsync(serial, $"{prefix} \"setprop persist.sys.usb.config mtp,adb\"", timeoutSeconds: 15);
                     sb.AppendLine($"> setprop persist.sys.usb.config mtp,adb: {(code == 0 ? "ok" : "fail")} {out_.Trim()}{err.Trim()}");
                     svcOk = code == 0;
                 }
@@ -273,7 +308,7 @@ namespace WpfApp1
                 var failed = 0;
                 foreach (var c in cmds)
                 {
-                    var (code, out_, err) = await RunProcessAsync(_adbExe, $"-s {serial} {prefix} \"{c}\"", timeoutSeconds: 15);
+                    var (code, out_, err) = await RunAdbAsync(serial, $"{prefix} \"{c}\"", timeoutSeconds: 15);
                     if (code != 0) failed++;
                     sb.AppendLine($"> {c}: {(code == 0 ? "ok" : "fail")} {out_.Trim()}{err.Trim()}");
                 }
@@ -296,7 +331,7 @@ namespace WpfApp1
                 };
                 foreach (var c in extraCmds)
                 {
-                    var (code, out_, err) = await RunProcessAsync(_adbExe, $"-s {serial} {prefix} \"{WrapShell(c)}\"", timeoutSeconds: 15);
+                    var (code, out_, err) = await RunAdbAsync(serial, $"{prefix} \"{WrapShell(c)}\"", timeoutSeconds: 15);
                     if (code != 0) failed++;
                     sb.AppendLine($"> {c}: {(code == 0 ? "ok" : "fail")} {out_.Trim()}{err.Trim()}");
                 }
@@ -338,7 +373,7 @@ namespace WpfApp1
                 foreach (var p in probes)
                 {
                     ct.ThrowIfCancellationRequested();
-                    var (_, out_, _) = await RunProcessAsync(_adbExe, $"-s {serial} {prefix} \"{p}\"", timeoutSeconds: 15, cancellationToken: ct);
+                    var (_, out_, _) = await RunAdbAsync(serial, $"{prefix} \"{p}\"", timeoutSeconds: 15, cancellationToken: ct);
                     var line = out_.Trim();
                     if (!string.IsNullOrEmpty(line)) sb.AppendLine($"{p}: {line}");
                 }
@@ -390,16 +425,16 @@ namespace WpfApp1
                     try
                     {
                         LogEvent("basic", "info", $"定位分区 {partition} 块设备...");
-                        var (_, lout, _) = await RunProcessAsync(_adbExe, $"-s {serial} {prefix} \"ls -l /dev/block/by-name/{partition} 2>/dev/null || ls -l /dev/block/bootdevice/by-name/{partition}\"", cancellationToken: ct, timeoutSeconds: 15);
+                        var (_, lout, _) = await RunAdbAsync(serial, $"{prefix} \"ls -l /dev/block/by-name/{partition} 2>/dev/null || ls -l /dev/block/bootdevice/by-name/{partition}\"", cancellationToken: ct, timeoutSeconds: 15);
                         var dev = Regex.Match(lout, @"(/dev/block/\S+)\s*$", RegexOptions.Multiline).Groups[1].Value.Trim();
                         if (string.IsNullOrEmpty(dev)) throw new InvalidOperationException($"未找到分区 {partition} 的块设备");
                         if (!BridgePathPolicy.IsSafeDevicePath(dev))
                             throw new InvalidOperationException($"块设备路径非法，已拒绝: {dev}");
                         LogEvent("basic", "info", $"块设备: {dev}，开始 dd 回读...");
-                        var (dc, dout, de) = await RunProcessAsync(_adbExe, $"-s {serial} {prefix} \"dd if={dev} of={remote} bs=4M\"", cancellationToken: ct, timeoutSeconds: 0);
+                        var (dc, dout, de) = await RunAdbAsync(serial, $"{prefix} \"dd if={dev} of={remote} bs=4M\"", cancellationToken: ct, timeoutSeconds: 0);
                         if (dc != 0) throw new InvalidOperationException("dd 回读失败: " + (dout + de).Trim());
                         LogEvent("basic", "info", $"拉取到本地 {destDir}...");
-                        var (pc, pout, pe) = await RunProcessAsync(_adbExe, $"-s {serial} pull \"{remote}\" \"{outputPath}\"", cancellationToken: ct, timeoutSeconds: 0);
+                        var (pc, pout, pe) = await RunAdbAsync(serial, $"pull \"{remote}\" \"{outputPath}\"", cancellationToken: ct, timeoutSeconds: 0);
                         if (pc != 0) throw new InvalidOperationException("pull 失败: " + (pout + pe).Trim());
                         LogEvent("basic", "success", $"分区 {partition} 已回读 -> {outputPath}");
                         PushEventSafe("basic.done", new { ok = true, subOperation = "read-partition", partition, path = outputPath });
@@ -408,7 +443,7 @@ namespace WpfApp1
                     {
                         try
                         {
-                            await RunProcessAsync(_adbExe, $"-s {serial} shell rm -f {remote}", cancellationToken: ct, timeoutSeconds: 15);
+                            await RunAdbAsync(serial, $"shell rm -f {remote}", cancellationToken: ct, timeoutSeconds: 15);
                         }
                         catch (Exception cleanupEx)
                         {
@@ -467,16 +502,16 @@ namespace WpfApp1
                     var prefix = await AdbRootPrefixAsync(serial);
                     var remote = "/sdcard/violet_gpt.bin";
                     LogEvent("basic", "info", "定位 GPT 分区...");
-                    var (_, gout, _) = await RunProcessAsync(_adbExe, $"-s {serial} {prefix} \"ls -l /dev/block/by-name/gpt 2>/dev/null || ls -l /dev/block/bootdevice/by-name/gpt 2>/dev/null\"", cancellationToken: ct, timeoutSeconds: 15);
+                    var (_, gout, _) = await RunAdbAsync(serial, $"{prefix} \"ls -l /dev/block/by-name/gpt 2>/dev/null || ls -l /dev/block/bootdevice/by-name/gpt 2>/dev/null\"", cancellationToken: ct, timeoutSeconds: 15);
                     var gptDev = Regex.Match(gout, @"(/dev/block/\S+)\s*$", RegexOptions.Multiline).Groups[1].Value.Trim();
                     if (!string.IsNullOrEmpty(gptDev) && !BridgePathPolicy.IsSafeDevicePath(gptDev))
                         throw new InvalidOperationException($"块设备路径非法，已拒绝: {gptDev}");
                     if (!string.IsNullOrEmpty(gptDev))
                     {
                         LogEvent("basic", "info", "正在备份 GPT 分区...");
-                        var (dc, dout, de) = await RunProcessAsync(_adbExe, $"-s {serial} {prefix} \"dd if={gptDev} of={remote} bs=4M\"", cancellationToken: ct, timeoutSeconds: 0);
+                        var (dc, dout, de) = await RunAdbAsync(serial, $"{prefix} \"dd if={gptDev} of={remote} bs=4M\"", cancellationToken: ct, timeoutSeconds: 0);
                         if (dc != 0) throw new InvalidOperationException("GPT 备份失败: " + (dout + de).Trim());
-                        var (pc, pout, pe) = await RunProcessAsync(_adbExe, $"-s {serial} pull \"{remote}\" \"{gptPath}\"", cancellationToken: ct, timeoutSeconds: 0);
+                        var (pc, pout, pe) = await RunAdbAsync(serial, $"pull \"{remote}\" \"{gptPath}\"", cancellationToken: ct, timeoutSeconds: 0);
                         if (pc != 0) throw new InvalidOperationException("pull 失败: " + (pout + pe).Trim());
                         LogEvent("basic", "success", $"GPT 已备份 -> {gptPath}");
                         PushEventSafe("basic.done", new { ok = true, subOperation = "backup-gpt", path = gptPath });
@@ -505,7 +540,7 @@ namespace WpfApp1
                             throw new InvalidOperationException("未能定位主块设备（sda/mmcblk0/mmcblk1），拒绝生成不完整的 GPT 备份。");
 
                         LogEvent("basic", "warn", $"未找到 gpt 分区，回退为读取主块设备 {diskDev} 的主 GPT + 末尾备份 GPT");
-                        var (ssc, ssout, sserr) = await RunProcessAsync(_adbExe, $"-s {serial} {prefix} \"blockdev --getss {diskDev}\"", cancellationToken: ct, timeoutSeconds: 15);
+                        var (ssc, ssout, sserr) = await RunAdbAsync(serial, $"{prefix} \"blockdev --getss {diskDev}\"", cancellationToken: ct, timeoutSeconds: 15);
                         var sectorSize = ssc == 0 && int.TryParse(ssout.Trim(), out var parsedSectorSize) && parsedSectorSize > 0
                             ? parsedSectorSize
                             : 512;
@@ -521,8 +556,8 @@ namespace WpfApp1
                         var (bc, bout, berr) = await RunProcessAsync(_adbExe,
                             $"-s {serial} {prefix} \"dd if={diskDev} of=/sdcard/violet_gpt_backup.bin bs={sectorSize} skip={backupStart} count=33\"", cancellationToken: ct, timeoutSeconds: 0);
                         if (bc != 0) throw new InvalidOperationException("备份 GPT 备份表失败: " + (bout + berr).Trim());
-                        var (p1, o1, e1) = await RunProcessAsync(_adbExe, $"-s {serial} pull /sdcard/violet_gpt_primary.bin \"{gptPath}\"", cancellationToken: ct, timeoutSeconds: 0);
-                        var (p2, o2, e2) = await RunProcessAsync(_adbExe, $"-s {serial} pull /sdcard/violet_gpt_backup.bin \"{gptBackupPath}\"", cancellationToken: ct, timeoutSeconds: 0);
+                        var (p1, o1, e1) = await RunAdbAsync(serial, $"pull /sdcard/violet_gpt_primary.bin \"{gptPath}\"", cancellationToken: ct, timeoutSeconds: 0);
+                        var (p2, o2, e2) = await RunAdbAsync(serial, $"pull /sdcard/violet_gpt_backup.bin \"{gptBackupPath}\"", cancellationToken: ct, timeoutSeconds: 0);
                         if (p1 != 0 || p2 != 0)
                             throw new InvalidOperationException($"GPT 备份拉取失败: {(o1 + e1 + o2 + e2).Trim()}");
                         try

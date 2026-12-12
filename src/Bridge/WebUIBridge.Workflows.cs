@@ -1660,11 +1660,11 @@ namespace WpfApp1
                         try
                         {
                             LogEvent("module", "info", $"推送模块 {Path.GetFileName(zipPath)} -> {remoteName} ...");
-                            var (pc, _, pe) = await RunProcessAsync(_adbExe, $"-s {serial} push \"{zipPath}\" {remotePath}", cancellationToken: ct);
+                            var (pc, _, pe) = await RunAdbAsync(serial, $"push \"{zipPath}\" {remotePath}", cancellationToken: ct);
                             if (pc != 0) throw new InvalidOperationException($"adb push 失败: {TruncateBridge(pe, 200)}");
 
                             LogEvent("module", "info", "检查 ROOT 权限...");
-                            var (rc, rout, _) = await RunProcessAsync(_adbExe, $"-s {serial} shell \"su -c 'echo root_check'\"", timeoutSeconds: 15, cancellationToken: ct);
+                            var (rc, rout, _) = await RunAdbAsync(serial, $"shell \"su -c 'echo root_check'\"", timeoutSeconds: 15, cancellationToken: ct);
                             if (!rout.Contains("root_check"))
                                 throw new InvalidOperationException("ROOT 权限未授予（请在手机上允许 su 弹窗）");
 
@@ -1691,7 +1691,7 @@ namespace WpfApp1
                         {
                             try
                             {
-                                await RunProcessAsync(_adbExe, $"-s {serial} shell rm -f {remotePath}", timeoutSeconds: 15);
+                                await RunAdbAsync(serial, $"shell rm -f {remotePath}", timeoutSeconds: 15);
                             }
                             catch (Exception cleanupEx)
                             {
@@ -1784,20 +1784,20 @@ namespace WpfApp1
                 }
                 var modName = $"module_{Guid.NewGuid():N}";
                 var remoteDir = $"/data/adb/modules/{modName}";
-                var (rmc, _, rme) = await RunProcessAsync(_adbExe, $"-s {serial} shell \"su -c 'rm -rf {remoteDir} && mkdir -p {remoteDir}'\"", timeoutSeconds: 15);
+                var (rmc, _, rme) = await RunAdbAsync(serial, $"shell \"su -c 'rm -rf {remoteDir} && mkdir -p {remoteDir}'\"", timeoutSeconds: 15);
                 if (rmc != 0) throw new InvalidOperationException($"创建模块目录失败: {TruncateBridge(rme, 150)}");
                 foreach (var localFile in Directory.GetFiles(tmpDir, "*", SearchOption.AllDirectories).OrderBy(p => p, StringComparer.OrdinalIgnoreCase))
                 {
                     ct.ThrowIfCancellationRequested();
                     var rel = SafeRelativeModulePath(localFile.Substring(tmpDir.Length).TrimStart('\\', '/').Replace('\\', '/'));
-                    var (pc, _, pe) = await RunProcessAsync(_adbExe, $"-s {serial} push \"{localFile}\" /data/local/tmp/_modfile");
+                    var (pc, _, pe) = await RunAdbAsync(serial, $"push \"{localFile}\" /data/local/tmp/_modfile");
                     if (pc != 0) throw new InvalidOperationException($"推送 {rel} 失败: {TruncateBridge(pe, 150)}");
                     var (cc, _, ce) = await RunProcessAsync(_adbExe,
                         $"-s {serial} shell \"su -c 'mkdir -p \\\"{remoteDir}/{Path.GetDirectoryName(rel).Replace('\\','/')}\\\" && cp /data/local/tmp/_modfile \\\"{remoteDir}/{rel}\\\" && rm -f /data/local/tmp/_modfile'\"",
                         timeoutSeconds: 30);
                     if (cc != 0) throw new InvalidOperationException($"复制 {rel} 到模块目录失败: {TruncateBridge(ce, 150)}");
                 }
-                var (chc, _, che) = await RunProcessAsync(_adbExe, $"-s {serial} shell \"su -c 'chmod -R 755 {remoteDir}'\"", timeoutSeconds: 15);
+                var (chc, _, che) = await RunAdbAsync(serial, $"shell \"su -c 'chmod -R 755 {remoteDir}'\"", timeoutSeconds: 15);
                 if (chc != 0) throw new InvalidOperationException($"设置模块权限失败: {TruncateBridge(che, 150)}");
                 LogEvent("module", "success", $"直接安装完成: {modName}（重启后生效）");
             }
@@ -1806,7 +1806,7 @@ namespace WpfApp1
                 try { Directory.Delete(tmpDir, true); } catch { }
                 try
                 {
-                    await RunProcessAsync(_adbExe, $"-s {serial} shell \"su -c 'rm -f /data/local/tmp/_modfile'\"", timeoutSeconds: 15);
+                    await RunAdbAsync(serial, $"shell \"su -c 'rm -f /data/local/tmp/_modfile'\"", timeoutSeconds: 15);
                 }
                 catch (Exception cleanupEx)
                 {
@@ -1924,15 +1924,15 @@ namespace WpfApp1
                     await Task.Run(() => ExtractSevenZipWithSharpCompress(zipPath, extractPath));
 
                     LogEvent("module", "info", "检查 ROOT 权限（请在手机上允许 su 弹窗）...");
-                    var (rc, rout, _) = await RunProcessAsync(_adbExe, $"-s {serial} shell \"su -c 'echo root_check'\"", timeoutSeconds: 15);
+                    var (rc, rout, _) = await RunAdbAsync(serial, $"shell \"su -c 'echo root_check'\"", timeoutSeconds: 15);
                     if (rc != 0 || !rout.Contains("root_check")) throw new InvalidOperationException("ROOT 权限未授予");
 
                     // Rebuild the fixed tool-owned staging directory; it never accepts external input.
-                    var (rmc, _, rme) = await RunProcessAsync(_adbExe, $"-s {serial} {suCommand} \"rm -rf {deviceStaging}\"", timeoutSeconds: 15);
+                    var (rmc, _, rme) = await RunAdbAsync(serial, $"{suCommand} \"rm -rf {deviceStaging}\"", timeoutSeconds: 15);
                     if (rmc != 0) throw new InvalidOperationException($"清理旧资源目录失败: {TruncateBridge(rme, 160)}");
-                    var (mkc, _, mke) = await RunProcessAsync(_adbExe, $"-s {serial} {suCommand} \"mkdir -p {deviceStaging}\"", timeoutSeconds: 15);
+                    var (mkc, _, mke) = await RunAdbAsync(serial, $"{suCommand} \"mkdir -p {deviceStaging}\"", timeoutSeconds: 15);
                     if (mkc != 0) throw new InvalidOperationException($"创建资源目录失败: {TruncateBridge(mke, 160)}");
-                    var (chc, _, che) = await RunProcessAsync(_adbExe, $"-s {serial} {suCommand} \"chmod 777 {deviceStaging}\"", timeoutSeconds: 15);
+                    var (chc, _, che) = await RunAdbAsync(serial, $"{suCommand} \"chmod 777 {deviceStaging}\"", timeoutSeconds: 15);
                     if (chc != 0) throw new InvalidOperationException($"设置资源目录权限失败: {TruncateBridge(che, 160)}");
                     stagingPrepared = true;
 
@@ -1947,12 +1947,12 @@ namespace WpfApp1
                     {
                         ct.ThrowIfCancellationRequested();
                         var fileName = Path.GetFileName(file);
-                        var (pc, _, pe) = await RunProcessAsync(_adbExe, $"-s {serial} push \"{file}\" {deviceStaging}/{fileName}");
+                        var (pc, _, pe) = await RunAdbAsync(serial, $"push \"{file}\" {deviceStaging}/{fileName}");
                         if (pc != 0) throw new InvalidOperationException($"推送 {fileName} 失败: {TruncateBridge(pe, 160)}");
                         done++;
                         PushEventSafe("progress", new { percent = done * 100.0 / total });
                     }
-                    var (pchc, _, pche) = await RunProcessAsync(_adbExe, $"-s {serial} {suCommand} \"chmod -R 777 {deviceStaging}/*\"", timeoutSeconds: 15);
+                    var (pchc, _, pche) = await RunAdbAsync(serial, $"{suCommand} \"chmod -R 777 {deviceStaging}/*\"", timeoutSeconds: 15);
                     if (pchc != 0) throw new InvalidOperationException($"设置资源文件权限失败: {TruncateBridge(pche, 160)}");
 
                     // PATCH-03: resolve module zips by name prefix instead of the fixed
@@ -2017,7 +2017,7 @@ namespace WpfApp1
                             var staged = Path.Combine(extractPath, ".feature_config");
                             if (File.Exists(staged))
                             {
-                                await RunProcessAsync(_adbExe, $"-s {serial} push \"{staged}\" {SukiSuFeatureConfig.StagedPath}", timeoutSeconds: 20);
+                                await RunAdbAsync(serial, $"push \"{staged}\" {SukiSuFeatureConfig.StagedPath}", timeoutSeconds: 20);
                                 var (sc, sout, se) = await RunProcessAsync(_adbExe,
                                     $"-s {serial} {suCommand} \"{SukiSuFeatureConfig.ReplaceSequence()}\"", timeoutSeconds: 20);
                                 if (sc != 0 || !sout.Contains("feature_config_replace_ok"))
@@ -2038,7 +2038,7 @@ namespace WpfApp1
                     // PATCH-13: stabilize the ADB link before the reboot point.
                     await EnsureAdbDeviceReadyForRebootAsync(serial, ct);
                     LogEvent("module", "info", "重启设备...");
-                    var (rebootCode, _, rebootErr) = await RunProcessAsync(_adbExe, $"-s {serial} reboot", timeoutSeconds: 15);
+                    var (rebootCode, _, rebootErr) = await RunAdbAsync(serial, $"reboot", timeoutSeconds: 15);
                     if (rebootCode != 0)
                         throw new InvalidOperationException($"重启设备失败: {TruncateBridge(rebootErr, 160)}");
                     LogEvent("module", "success", "隐藏 ROOT 环境刷写流程已完成");
@@ -2150,7 +2150,7 @@ namespace WpfApp1
                     {
                         ct.ThrowIfCancellationRequested();
                         LogEvent("module", "info", $"安装检测应用 {display} ({Path.GetFileName(apk)}) ...");
-                        var (ic, iout, ie) = await RunProcessAsync(_adbExe, $"-s {serial} install -r \"{apk}\"", cancellationToken: ct);
+                        var (ic, iout, ie) = await RunAdbAsync(serial, $"install -r \"{apk}\"", cancellationToken: ct);
                         var combined = iout + ie;
                         if (combined.Contains("Success"))
                         {
@@ -2164,13 +2164,13 @@ namespace WpfApp1
                         // the log states explicitly that the fallback path was taken.
                         LogEvent("module", "warn", $"adb install 未成功（{TruncateBridge(combined, 150)}），走 root pm 静默安装兜底");
                         var remoteApk = $"/data/local/tmp/{Path.GetFileName(apk)}";
-                        var (pc, _, pe) = await RunProcessAsync(_adbExe, $"-s {serial} push \"{apk}\" {remoteApk}", cancellationToken: ct);
+                        var (pc, _, pe) = await RunAdbAsync(serial, $"push \"{apk}\" {remoteApk}", cancellationToken: ct);
                         if (pc == 0)
                         {
                             var (rc, rout, re) = await RunProcessAsync(_adbExe,
                                 $"-s {serial} shell \"su -c 'pm install -r {remoteApk}'\"", timeoutSeconds: 60, cancellationToken: ct);
                             var rootCombined = rout + re;
-                            try { await RunProcessAsync(_adbExe, $"-s {serial} shell rm -f {remoteApk}", timeoutSeconds: 10); } catch { }
+                            try { await RunAdbAsync(serial, $"shell rm -f {remoteApk}", timeoutSeconds: 10); } catch { }
                             if (rootCombined.Contains("Success") || rc == 0 && rootCombined.Contains("Success", StringComparison.OrdinalIgnoreCase))
                             {
                                 okCount++;
@@ -2251,7 +2251,7 @@ namespace WpfApp1
             try
             {
                 // Generate the VCF via a content query
-                await RunProcessAsync(_adbExe, $"-s {serial} shell rm -f /sdcard/Download/contacts.vcf", timeoutSeconds: 15);
+                await RunAdbAsync(serial, $"shell rm -f /sdcard/Download/contacts.vcf", timeoutSeconds: 15);
                 var (qc, qout, _) = await RunProcessAsync(_adbExe,
                     $"-s {serial} shell content query --uri content://com.android.contacts/data/phones --projection display_name:data1",
                     timeoutSeconds: 15);
@@ -2271,9 +2271,9 @@ namespace WpfApp1
                 tempVcf = Path.Combine(Path.GetTempPath(), $"contacts_export_{Guid.NewGuid():N}.vcf");
                 File.WriteAllText(tempVcf, vcf.ToString(), new UTF8Encoding(false));
                 Directory.CreateDirectory(Path.GetDirectoryName(savePath)!);
-                var (pc, _, pe) = await RunProcessAsync(_adbExe, $"-s {serial} push \"{tempVcf}\" /sdcard/Download/contacts.vcf");
+                var (pc, _, pe) = await RunAdbAsync(serial, $"push \"{tempVcf}\" /sdcard/Download/contacts.vcf");
                 if (pc != 0) throw new InvalidOperationException($"push vcf 失败: {TruncateBridge(pe, 200)}");
-                var (rc, _, re) = await RunProcessAsync(_adbExe, $"-s {serial} pull /sdcard/Download/contacts.vcf \"{savePath}\"");
+                var (rc, _, re) = await RunAdbAsync(serial, $"pull /sdcard/Download/contacts.vcf \"{savePath}\"");
                 if (!File.Exists(savePath))
                     throw new InvalidOperationException($"pull vcf 失败: {TruncateBridge(re, 200)}");
                 LogEvent("backup", "success", $"联系人已导出 {count} 条 -> {savePath}");
@@ -2287,7 +2287,7 @@ namespace WpfApp1
                 }
                 try
                 {
-                    await RunProcessAsync(_adbExe, $"-s {serial} shell rm -f /sdcard/Download/contacts.vcf", timeoutSeconds: 15);
+                    await RunAdbAsync(serial, $"shell rm -f /sdcard/Download/contacts.vcf", timeoutSeconds: 15);
                 }
                 catch (Exception cleanupEx)
                 {
@@ -2638,8 +2638,8 @@ namespace WpfApp1
             const string deviceAapt = "/data/local/tmp/aapt-arm-pie";
             try
             {
-                await RunProcessAsync(_adbExe, $"-s {serial} push \"{aaptLocal}\" {deviceAapt}");
-                await RunProcessAsync(_adbExe, $"-s {serial} shell chmod 755 {deviceAapt}", timeoutSeconds: 15);
+                await RunAdbAsync(serial, $"push \"{aaptLocal}\" {deviceAapt}");
+                await RunAdbAsync(serial, $"shell chmod 755 {deviceAapt}", timeoutSeconds: 15);
 
                 foreach (var pkg in packages)
                 {
@@ -2673,7 +2673,7 @@ namespace WpfApp1
             {
                 try
                 {
-                    await RunProcessAsync(_adbExe, $"-s {serial} shell rm -f {deviceAapt}", timeoutSeconds: 15);
+                    await RunAdbAsync(serial, $"shell rm -f {deviceAapt}", timeoutSeconds: 15);
                 }
                 catch (Exception cleanupEx)
                 {
@@ -2711,9 +2711,9 @@ namespace WpfApp1
                 if (localSize == 0) throw new InvalidOperationException("APK 文件为空");
                 try
                 {
-                    var (pc, pout, perr) = await RunProcessAsync(_adbExe, $"-s {serial} push \"{apk}\" {remote}");
+                    var (pc, pout, perr) = await RunAdbAsync(serial, $"push \"{apk}\" {remote}");
                     if (pc != 0) throw new InvalidOperationException($"APK 推送失败: {TruncateBridge(pout + perr, 200)}");
-                    var (sc, sout, serr) = await RunProcessAsync(_adbExe, $"-s {serial} shell \"stat -c %s {remote}\"", timeoutSeconds: 15);
+                    var (sc, sout, serr) = await RunAdbAsync(serial, $"shell \"stat -c %s {remote}\"", timeoutSeconds: 15);
                     if (sc != 0 || !ulong.TryParse(sout.Trim(), out var remoteSize) || remoteSize != localSize)
                         throw new InvalidOperationException($"APK 推送后大小校验失败: {(sout + serr).Trim()}");
                     var (ic, iout, ie) = await RunProcessAsync(_adbExe,
@@ -2727,7 +2727,7 @@ namespace WpfApp1
                 {
                     try
                     {
-                        await RunProcessAsync(_adbExe, $"-s {serial} shell rm -f {remote}", timeoutSeconds: 15);
+                        await RunAdbAsync(serial, $"shell rm -f {remote}", timeoutSeconds: 15);
                     }
                     catch (Exception cleanupEx)
                     {
@@ -2786,7 +2786,7 @@ namespace WpfApp1
                         var remote = $"/data/local/tmp/violet_install_{i + 1}.apk";
                         try
                         {
-                            var (pc, pout, perr) = await RunProcessAsync(_adbExe, $"-s {serial} push \"{apk}\" {remote}");
+                            var (pc, pout, perr) = await RunAdbAsync(serial, $"push \"{apk}\" {remote}");
                             if (pc != 0)
                             {
                                 ok = false;
@@ -2805,7 +2805,7 @@ namespace WpfApp1
                         {
                             try
                             {
-                                await RunProcessAsync(_adbExe, $"-s {serial} shell \"su -c 'rm -f {remote}'\"", timeoutSeconds: 15);
+                                await RunAdbAsync(serial, $"shell \"su -c 'rm -f {remote}'\"", timeoutSeconds: 15);
                             }
                             catch (Exception cleanupEx)
                             {
