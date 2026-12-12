@@ -33,6 +33,7 @@ import {
 import { PageEmpty } from "../components/PageEmpty";
 import { api, onHostEvent } from "../lib/api";
 import { clampPercent } from "../lib/percent";
+import { useI18n } from "../i18n";
 
 interface LogLine {
   level: "info" | "success" | "warn" | "error";
@@ -43,6 +44,7 @@ interface LogLine {
 const SPLIT_OPTIONS = [1, 2, 4, 8, 16, 32];
 
 export default function Download() {
+  const { t } = useI18n();
   const [url, setUrl] = useState("");
   const [replaceUrl, setReplaceUrl] = useState("");
   const [outputDir, setOutputDir] = useState("");
@@ -75,14 +77,14 @@ export default function Download() {
       .downloadEngineStatus()
       .then((r) => {
         setEngine(r?.found ? "ready" : "missing");
-        if (r?.found && r.path) pushLog("success", `aria2c 引擎就绪：${r.path}`);
-        else pushLog("warn", "未找到 aria2c.exe，请确认它已随程序分发");
+        if (r?.found && r.path) pushLog("success", t("download.log.engineReady", { path: r.path }));
+        else pushLog("warn", t("download.log.engineMissing"));
       })
       .catch(() => {
         setEngine("missing");
-        pushLog("error", "引擎状态探测失败");
+        pushLog("error", t("download.log.engineProbeFailed"));
       });
-  }, [pushLog]);
+  }, [pushLog, t]);
 
   // Download event stream: download.progress / download.log / download.exited.
   useEffect(() => {
@@ -109,11 +111,11 @@ export default function Download() {
       if (ev.method === "download.verified") {
         const e = ev.args as { ok?: boolean; expected?: string; actual?: string; path?: string; error?: string } | null | undefined;
         if (e?.ok) {
-          pushLog("success", `SHA-256 校验通过：${e?.actual ?? ""}`);
-          toast.success("文件完整性校验通过");
+          pushLog("success", t("download.log.shaOk", { hash: e?.actual ?? "" }));
+          toast.success(t("download.toast.shaOk"));
         } else {
-          pushLog("error", `SHA-256 校验失败：${e?.error ?? "哈希不匹配"}，请勿使用该文件`);
-          toast.danger("文件完整性校验失败", { description: "已拒绝使用下载文件" });
+          pushLog("error", t("download.log.shaFailed", { error: e?.error ?? t("download.log.hashMismatch") }));
+          toast.danger(t("download.toast.shaFailed"), { description: t("download.toast.shaFailedDesc") });
         }
         return;
       }
@@ -123,58 +125,58 @@ export default function Download() {
         if (e?.ok === true && e?.verified === true) {
           setPercent(100);
           setPaused(false);
-          pushLog("success", "下载完成，SHA-256 校验通过。");
-          toast.success("下载完成");
+          pushLog("success", t("download.log.done"));
+          toast.success(t("download.toast.done"));
         } else if (e?.exitCode === 0) {
-          pushLog("error", "下载进程已退出，但文件完整性校验未通过，已拒绝使用该文件。");
-          toast.danger("下载文件校验未通过", { description: "请重新下载或更换下载源" });
+          pushLog("error", t("download.log.verifyRejected"));
+          toast.danger(t("download.toast.verifyRejected"), { description: t("download.toast.verifyRejectedDesc") });
         } else {
           pushLog(
             "warn",
-            `aria2c 退出码：${e?.exitCode ?? "?"}，链接可能已失效，可粘贴新链接后点“换链接续传”。`
+            t("download.log.exited", { code: e?.exitCode ?? "?" })
           );
-          toast.warning(`下载异常退出（码 ${e?.exitCode ?? "?"}），可换链接续传`);
+          toast.warning(t("download.toast.exited", { code: e?.exitCode ?? "?" }));
         }
       }
     });
-  }, [pushLog]);
+  }, [pushLog, t]);
 
   const pickDir = async () => {
-    const r = await api.folderPick("选择保存目录");
+    const r = await api.folderPick(t("download.pick.saveDirTitle"));
     if (r?.path) {
       setOutputDir(r.path);
-      pushLog("info", `保存目录：${r.path}`);
+      pushLog("info", t("download.log.saveDir", { path: r.path }));
     }
   };
 
   const openDir = async () => {
     if (!outputDir) {
-      pushLog("warn", "请先选择保存目录");
+      pushLog("warn", t("download.log.pickSaveDirFirst"));
       return;
     }
     try {
       await api.exec("explorer.exe", [outputDir]);
     } catch (e) {
-      pushLog("error", `打开目录失败：${(e as Error).message}`);
+      pushLog("error", t("download.log.openDirFailed", { error: (e as Error).message }));
     }
   };
 
   const startDownload = async (targetUrl: string, reason: string) => {
     if (running && !paused) {
-      pushLog("warn", "已有下载任务在运行中");
+      pushLog("warn", t("download.log.busy"));
       return;
     }
     const trimmed = targetUrl.trim();
     if (!trimmed) {
-      pushLog("warn", "请先输入下载链接");
+      pushLog("warn", t("download.log.needUrl"));
       return;
     }
     if (!outputDir.trim()) {
-      pushLog("warn", "请先选择保存目录");
+      pushLog("warn", t("download.log.pickSaveDirFirst"));
       return;
     }
     if (!/^[0-9a-fA-F]{64}$/.test(sha256.trim())) {
-      pushLog("warn", "请填写 64 位十六进制 SHA-256，下载必须校验完整性");
+      pushLog("warn", t("download.log.needSha"));
       return;
     }
     const headers = headersText
@@ -196,7 +198,7 @@ export default function Download() {
     setPercent(0);
     setSpeed("");
     setEta("");
-    pushLog("info", `${reason}：${trimmed}`);
+    pushLog("info", t("download.log.reason", { reason, url: trimmed }));
     try {
       const r = await api.downloadStart({
         url: trimmed,
@@ -207,48 +209,48 @@ export default function Download() {
       });
       if (r && !r.ok) {
         setRunning(false);
-        pushLog("error", r.error || "下载启动失败");
-        toast.danger(r.error || "下载启动失败");
+        pushLog("error", r.error || t("download.log.startFailed"));
+        toast.danger(r.error || t("download.log.startFailed"));
       } else {
-        toast.success("下载已启动", { description: trimmed });
+        toast.success(t("download.toast.started"), { description: trimmed });
       }
     } catch (e) {
       setRunning(false);
-      pushLog("error", `下载启动失败：${(e as Error).message}`);
-      toast.danger("下载启动失败", { description: (e as Error).message });
+      pushLog("error", t("download.log.startFailedDetail", { error: (e as Error).message }));
+      toast.danger(t("download.log.startFailed"), { description: (e as Error).message });
     }
   };
 
   const onPause = async () => {
     if (!running) {
-      pushLog("info", "当前没有运行中的下载任务");
+      pushLog("info", t("download.log.noTask"));
       return;
     }
-    pushLog("info", "正在暂停下载...");
+    pushLog("info", t("download.log.pausing"));
     try {
       const r = (await api.downloadPause()) as { ok?: boolean; error?: string };
-      if (r?.ok === false) throw new Error(r.error || "下载进程未能停止");
+      if (r?.ok === false) throw new Error(r.error || t("download.log.pauseStopFailed"));
       setPaused(true);
-      toast.info("下载已暂停，点“开始下载”可从分片续传");
+      toast.info(t("download.toast.paused"));
     } catch (e) {
-      pushLog("error", `暂停失败：${(e as Error).message}`);
+      pushLog("error", t("download.log.pauseFailed", { error: (e as Error).message }));
     }
   };
 
   const onPrimary = () => {
     if (paused) {
-      startDownload(replaceUrl.trim() || url.trim(), "继续下载");
+      startDownload(replaceUrl.trim() || url.trim(), t("download.primary.resume"));
     } else {
-      startDownload(url, "开始下载");
+      startDownload(url, t("download.primary.start"));
     }
   };
 
   const onReplace = () => {
     if (!replaceUrl.trim()) {
-      pushLog("warn", "请先在右侧“续传链接”粘贴新的动态链接");
+      pushLog("warn", t("download.log.needReplaceUrl"));
       return;
     }
-    startDownload(replaceUrl, "使用新链接继续");
+    startDownload(replaceUrl, t("download.log.reasonNewLink"));
   };
 
   const taskState: "idle" | "running" | "paused" | "done" = running
@@ -261,14 +263,18 @@ export default function Download() {
 
   const stateChip: { label: string; color: "default" | "success" | "warning" } =
     taskState === "running"
-      ? { label: "下载中", color: "success" }
+      ? { label: t("download.chip.running"), color: "success" }
       : taskState === "paused"
-        ? { label: "已暂停", color: "warning" }
+        ? { label: t("download.chip.paused"), color: "warning" }
         : taskState === "done"
-          ? { label: "已完成", color: "success" }
-          : { label: "待机", color: "default" };
+          ? { label: t("download.chip.done"), color: "success" }
+          : { label: t("download.chip.idle"), color: "default" };
 
-  const primaryLabel = running ? "下载中..." : paused ? "继续下载" : "开始下载";
+  const primaryLabel = running
+    ? t("download.primary.running")
+    : paused
+      ? t("download.primary.resume")
+      : t("download.primary.start");
   const effectiveUrl = paused ? replaceUrl.trim() || url.trim() : url.trim();
   const canStart =
     engine === "ready" &&
@@ -281,14 +287,14 @@ export default function Download() {
       {/* Header */}
       <div className="mb-4 flex items-start justify-between">
         <div>
-          <h1 className="page-title">断点续传</h1>
+          <h1 className="page-title">{t("download.title")}</h1>
           <p className="page-subtitle">
-            aria2c 多线程下载 · 链接失效后可用新动态链接续传
+            {t("download.subtitle")}
           </p>
         </div>
         <div className="flex items-center gap-3">
           <Chip color={engine === "ready" ? "success" : "warning"} variant="soft" size="md">
-            {engine === "ready" ? "aria2c 就绪" : "未找到 aria2c.exe"}
+            {engine === "ready" ? t("download.chip.ready") : t("download.chip.missing")}
           </Chip>
           <Chip color={stateChip.color} variant="soft" size="md">
             {stateChip.label}
@@ -303,36 +309,36 @@ export default function Download() {
             <Card>
               <Card.Header>
                 <h2 className="card__title flex items-center gap-2 text-[15px]">
-                  <FileDown size={16} className="text-accent" /> 下载任务
+                  <FileDown size={16} className="text-accent" /> {t("download.card.tasks")}
                 </h2>
               </Card.Header>
               <Card.Content className="flex flex-col gap-4">
                 <TextField value={url} onChange={setUrl} className="w-full">
-                  <Label>下载链接（URL）</Label>
+                  <Label>{t("download.label.url")}</Label>
                   <Input placeholder="https://..." />
                 </TextField>
 
                 <TextField value={sha256} onChange={setSha256} className="w-full">
-                  <Label>SHA-256（必填，下载完成强制校验，不匹配自动删除）</Label>
-                  <Input placeholder="64 位十六进制哈希" />
+                  <Label>{t("download.label.sha256")}</Label>
+                  <Input placeholder={t("download.placeholder.sha256")} />
                 </TextField>
 
                 <div>
-                  <Label>保存位置（目录或完整文件路径，可指定输出文件名）</Label>
+                  <Label>{t("download.label.saveLocation")}</Label>
                   <div className="mt-1.5 flex gap-2">
                     <TextField value={outputDir} onChange={setOutputDir} className="min-w-0 flex-1">
-                      <Input placeholder="选择目录，或填写完整文件路径" />
+                      <Input placeholder={t("download.placeholder.saveLocation")} />
                     </TextField>
                     <Button variant="outline" size="sm" onPress={pickDir}>
                       <FolderOpen size={14} />
-                      浏览
+                      {t("download.button.browse")}
                     </Button>
                     <Button
                       variant="ghost"
                       size="md"
                       isIconOnly
                       onPress={openDir}
-                      aria-label="打开保存目录"
+                      aria-label={t("download.aria.openDir")}
                     >
                       <FolderOutput size={14} />
                     </Button>
@@ -342,11 +348,11 @@ export default function Download() {
                 <div className="flex items-center gap-2">
                   <Button variant="outline" size="sm" onPress={onPause} isDisabled={!running}>
                     <Pause size={14} />
-                    暂停
+                    {t("download.button.pause")}
                   </Button>
                   <Button variant="outline" size="sm" onPress={onReplace} isDisabled={running && !paused}>
                     <ArrowRightLeft size={14} />
-                    换链接续传
+                    {t("download.button.replaceLink")}
                   </Button>
                 </div>
 
@@ -362,7 +368,7 @@ export default function Download() {
                     {primaryLabel}
                   </Button>
                   <Tooltip.Content>
-                    <p>未找到 aria2c.exe，请先配置下载引擎</p>
+                    <p>{t("download.tooltip.engineMissing")}</p>
                   </Tooltip.Content>
                 </Tooltip>
               </Card.Content>
@@ -372,7 +378,7 @@ export default function Download() {
             <Card>
               <Card.Header>
                 <h2 className="card__title flex items-center gap-2 text-[15px]">
-                  <Gauge size={16} className="text-accent" /> 当前任务
+                  <Gauge size={16} className="text-accent" /> {t("download.card.current")}
                 </h2>
               </Card.Header>
               <Card.Content className="flex flex-col gap-3">
@@ -389,7 +395,7 @@ export default function Download() {
                     </span>
                     <span className="flex items-center gap-1">
                       <Network size={13} />
-                      {connections > 0 ? `${connections} 连接` : "--"}
+                      {connections > 0 ? t("download.connections", { count: connections }) : "--"}
                     </span>
                   </span>
                 </div>
@@ -399,7 +405,7 @@ export default function Download() {
                   size="md"
                 />
                 <p className="truncate text-[12px] text-foreground/45" title={url}>
-                  {url || "未开始"}
+                  {url || t("download.current.empty")}
                 </p>
               </Card.Content>
             </Card>
@@ -409,22 +415,22 @@ export default function Download() {
           <Card>
             <Card.Header>
               <h2 className="card__title flex items-center gap-2 text-[15px]">
-                <SlidersHorizontal size={16} className="text-accent" /> 高级设置
+                <SlidersHorizontal size={16} className="text-accent" /> {t("download.card.advanced")}
               </h2>
             </Card.Header>
             <Card.Content className="flex flex-col gap-4">
               <div>
-                <Label>续传链接（动态链接失效后替换用）</Label>
+                <Label>{t("download.label.replaceUrl")}</Label>
                 <Input
                   value={replaceUrl}
                   onChange={(e) => setReplaceUrl(e.target.value)}
-                  placeholder="可选，换链接续传时使用"
+                  placeholder={t("download.placeholder.replaceUrl")}
                   className="mt-1.5 w-full"
                 />
               </div>
 
               <div>
-                <Label>连接数 split（1-32，默认 16）</Label>
+                <Label>{t("download.label.split")}</Label>
                 <RadioGroup
                   value={String(split)}
                   onChange={(v) => setSplit(Number(v))}
@@ -445,7 +451,7 @@ export default function Download() {
               </div>
 
               <div>
-                <Label>自定义请求头（每行一条，可选）</Label>
+                <Label>{t("download.label.headers")}</Label>
                 <TextArea
                   value={headersText}
                   onChange={(e) => setHeadersText(e.target.value)}
@@ -456,7 +462,7 @@ export default function Download() {
               </div>
 
               <div className="rounded-xl bg-foreground/[0.03] p-3 text-[12px] leading-relaxed text-foreground/55">
-                基于 aria2c --continue=true：暂停后点“继续下载”从分片续传；动态链接过期时在此粘贴新链接，再点“换链接续传”。
+                {t("download.advanced.note")}
               </div>
             </Card.Content>
           </Card>
@@ -467,24 +473,24 @@ export default function Download() {
           <div className="flex items-center justify-between border-b border-foreground/10 px-4 py-2">
             <span className="flex items-center gap-2 text-[13px] font-semibold">
               <FileText size={14} className="text-accent" />
-              下载日志
+              {t("download.log.title")}
             </span>
             <Tooltip delay={0}><Button
               variant="ghost"
               size="sm"
               isIconOnly
               onPress={() => setLogs([])}
-              aria-label="清空日志"
+              aria-label={t("download.log.clearAria")}
             >
               <Trash2 size={14} />
-            </Button><Tooltip.Content><p>清空日志</p></Tooltip.Content></Tooltip>
+            </Button><Tooltip.Content><p>{t("download.log.clearTooltip")}</p></Tooltip.Content></Tooltip>
           </div>
           <div
             ref={logRef}
             className="mono-log min-h-24 max-h-44 overflow-y-auto bg-foreground/[0.03] p-3 text-[11.5px] leading-relaxed"
           >
             {logs.length === 0 ? (
-              <PageEmpty title="暂无日志" hint="操作日志将在此显示" />
+              <PageEmpty title={t("download.log.emptyTitle")} hint={t("download.log.emptyHint")} />
             ) : (
               logs.map((l, i) => (
                 <p

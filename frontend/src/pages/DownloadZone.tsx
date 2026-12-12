@@ -31,6 +31,7 @@ import {
 } from "lucide-react";
 import { PageEmpty } from "../components/PageEmpty";
 import { api, onHostEvent } from "../lib/api";
+import { useI18n, type I18nKey } from "../i18n";
 
 interface LogLine {
   level: "info" | "success" | "warn" | "error";
@@ -45,66 +46,67 @@ interface ResourceItem {
 // Data source.
 const CATEGORIES: {
   key: string;
-  label: string;
+  labelKey: I18nKey;
   src: string;
   icon: typeof HardDrive;
 }[] = [
   {
     key: "driver",
-    label: "刷机驱动",
+    labelKey: "downloadZone.category.driver",
     src: "https://gitee.com/smartpaocai/smart-tool/blob/master/download/qudong.json",
     icon: HardDrive,
   },
   {
     key: "root",
-    label: "ROOT管理器",
+    labelKey: "downloadZone.category.root",
     src: "https://gitee.com/smartpaocai/smart-tool/blob/master/download/rootmanager.json",
     icon: ShieldCheck,
   },
   {
     key: "kernel4",
-    label: "4系内核AK3",
+    labelKey: "downloadZone.category.kernel4",
     src: "https://gitee.com/smartpaocai/smart-tool/blob/master/download/kernel4.json",
     icon: Cpu,
   },
   {
     key: "oneplusak3",
-    label: "一加专用AK3",
+    labelKey: "downloadZone.category.oneplusAk3",
     src: "https://gitee.com/smartpaocai/smart-tool/blob/master/download/oneplusak3",
     icon: FolderArchive,
   },
   {
     key: "oujiaak3",
-    label: "欧加通用AK3",
+    labelKey: "downloadZone.category.oujiaAk3",
     src: "https://gitee.com/smartpaocai/smart-tool/blob/master/download/oujia.json",
     icon: FolderArchive,
   },
   {
     key: "androidak3",
-    label: "安卓通用AK3",
+    labelKey: "downloadZone.category.androidAk3",
     src: "https://gitee.com/smartpaocai/smart-tool/blob/master/download/android.json",
     icon: FolderArchive,
   },
   {
     key: "software",
-    label: "实用软件",
+    labelKey: "downloadZone.category.software",
     src: "https://gitee.com/smartpaocai/smart-tool/blob/master/download/apk.json",
     icon: Wrench,
   },
   {
     key: "userupload",
-    label: "用户上传",
+    labelKey: "downloadZone.category.userUpload",
     src: "https://violettool.top/public.json",
     icon: CloudUpload,
   },
 ];
 
-const LAUNCHERS: { key: "neko" | "ndm"; label: string; note: string; icon: typeof Download }[] = [
-  { key: "neko", label: "官方下载器", note: "exe/Neko.exe", icon: Download },
-  { key: "ndm", label: "NDM下载器", note: "NDM.exe", icon: DownloadCloud },
+const LAUNCHERS: { key: "neko" | "ndm"; labelKey: I18nKey; note: string; icon: typeof Download }[] = [
+  { key: "neko", labelKey: "downloadZone.launcher.neko", note: "exe/Neko.exe", icon: Download },
+  { key: "ndm", labelKey: "downloadZone.launcher.ndm", note: "NDM.exe", icon: DownloadCloud },
 ];
 
 export default function DownloadZone() {
+  const { t } = useI18n();
   const [active, setActive] = useState<(typeof CATEGORIES)[number] | null>(null);
   const [items, setItems] = useState<ResourceItem[]>([]);
   const [loading, setLoading] = useState(false);
@@ -139,26 +141,26 @@ export default function DownloadZone() {
     setItems([]);
     setLoadError("");
     setLoading(true);
-    pushLog("info", `正在获取${cat.label}列表...`);
+    pushLog("info", t("downloadZone.log.fetching", { label: t(cat.labelKey) }));
     try {
       const r = await api.downloadZoneFetchList(cat.key);
       if (seq !== loadSeqRef.current) return;
       if (r?.ok && r.items) {
         setItems(r.items);
         setZoneStatus("ready");
-        pushLog("success", `已加载 ${r.items.length} 个${cat.label}条目`);
+        pushLog("success", t("downloadZone.log.loaded", { count: r.items.length, label: t(cat.labelKey) }));
       } else {
         setZoneStatus("error");
-        setLoadError(r?.error || "未解析到任何条目");
-        pushLog("warn", r?.error || "列表为空");
-        toast.warning(`「${cat.label}」列表为空`, { description: r?.error });
+        setLoadError(r?.error || t("downloadZone.log.noEntries"));
+        pushLog("warn", r?.error || t("downloadZone.log.listEmpty"));
+        toast.warning(t("downloadZone.toast.listEmpty", { label: t(cat.labelKey) }), { description: r?.error });
       }
     } catch (e) {
       if (seq !== loadSeqRef.current) return;
       setZoneStatus("error");
       setLoadError((e as Error).message);
-      pushLog("error", `获取${cat.label}列表失败：${(e as Error).message}`);
-      toast.danger(`「${cat.label}」列表加载失败`, { description: (e as Error).message });
+      pushLog("error", t("downloadZone.log.fetchFailed", { label: t(cat.labelKey), error: (e as Error).message }));
+      toast.danger(t("downloadZone.toast.fetchFailed", { label: t(cat.labelKey) }), { description: (e as Error).message });
     } finally {
       if (seq === loadSeqRef.current) setLoading(false);
     }
@@ -166,31 +168,31 @@ export default function DownloadZone() {
 
   const openUrl = async (item: ResourceItem) => {
     if (!item.url) {
-      pushLog("error", "下载链接为空");
+      pushLog("error", t("downloadZone.log.emptyUrl"));
       return;
     }
     try {
       await api.shellOpenExternal(item.url);
-      pushLog("info", `已打开链接：${item.url}`);
+      pushLog("info", t("downloadZone.log.opened", { url: item.url }));
     } catch (e) {
-      pushLog("error", `打开链接失败：${(e as Error).message}`);
-      toast.danger("打开链接失败", { description: (e as Error).message });
+      pushLog("error", t("downloadZone.log.openFailed", { error: (e as Error).message }));
+      toast.danger(t("downloadZone.toast.openFailed"), { description: (e as Error).message });
     }
   };
 
   const launchExe = async (l: (typeof LAUNCHERS)[number]) => {
-    pushLog("info", `正在启动${l.label}...`);
+    pushLog("info", t("downloadZone.log.launching", { label: t(l.labelKey) }));
     try {
       const r = await api.downloadZoneLaunchExe(l.key);
       if (r?.ok) {
-        pushLog("success", `已启动${l.label}`);
-        toast.success(`${l.label}已启动`);
+        pushLog("success", t("downloadZone.log.launched", { label: t(l.labelKey) }));
+        toast.success(t("downloadZone.toast.launched", { label: t(l.labelKey) }));
       } else {
-        pushLog("error", r?.error || `未找到 ${l.key.toUpperCase()}.exe`);
-        toast.warning(r?.error || `未找到 ${l.key.toUpperCase()}.exe`);
+        pushLog("error", r?.error || t("downloadZone.log.exeMissing", { exe: l.key.toUpperCase() }));
+        toast.warning(r?.error || t("downloadZone.log.exeMissing", { exe: l.key.toUpperCase() }));
       }
     } catch (e) {
-      pushLog("error", `${l.label}启动失败：${(e as Error).message}`);
+      pushLog("error", t("downloadZone.log.launchFailed", { label: t(l.labelKey), error: (e as Error).message }));
     }
   };
 
@@ -198,28 +200,28 @@ export default function DownloadZone() {
     try {
       await api.shellOpenExternal("https://violettool.top/upload.html");
     } catch (e) {
-      pushLog("error", `打开官网失败：${(e as Error).message}`);
+      pushLog("error", t("downloadZone.log.openSiteFailed", { error: (e as Error).message }));
     }
   };
 
   const filtered = items.filter((it) => it.name.toLowerCase().includes(search.toLowerCase()));
 
   const zoneChip = loading
-    ? { label: "加载中...", color: "accent" as const }
+    ? { label: t("downloadZone.chip.loading"), color: "accent" as const }
     : zoneStatus === "ready"
-      ? { label: "列表已加载", color: "success" as const }
+      ? { label: t("downloadZone.chip.loaded"), color: "success" as const }
       : zoneStatus === "error"
-        ? { label: "列表加载失败", color: "warning" as const }
-        : { label: "待选择分类", color: "default" as const };
+        ? { label: t("downloadZone.chip.loadFailed"), color: "warning" as const }
+        : { label: t("downloadZone.chip.pickCategory"), color: "default" as const };
 
   return (
     <div className="mx-auto max-w-[1400px] px-6 py-6">
       {/* Header */}
       <div className="mb-4 flex items-start justify-between">
         <div>
-          <h1 className="page-title">下载专区</h1>
+          <h1 className="page-title">{t("downloadZone.title")}</h1>
           <p className="page-subtitle">
-            刷机驱动 / ROOT / 内核AK3 / 实用软件等资源汇总（源：Gitee smart-tool 仓库）
+            {t("downloadZone.subtitle")}
           </p>
         </div>
         <div className="flex items-center gap-3">
@@ -228,7 +230,7 @@ export default function DownloadZone() {
           </Chip>
           <Button variant="outline" size="sm" onPress={openWebsite}>
             <ExternalLink size={14} />
-            上传资源 violettool.top
+            {t("downloadZone.button.upload")}
           </Button>
         </div>
       </div>
@@ -246,7 +248,7 @@ export default function DownloadZone() {
                     <Icon size={20} strokeWidth={1.6} />
                   </div>
                   <div className="w-full min-w-0">
-                    <div className="truncate text-[13.5px] font-semibold">{c.label}</div>
+                    <div className="truncate text-[13.5px] font-semibold">{t(c.labelKey)}</div>
                     <div className="mt-0.5 truncate text-[11px] text-foreground/45" title={c.src}>
                       {c.src}
                     </div>
@@ -261,7 +263,7 @@ export default function DownloadZone() {
                     isDisabled={loading}
                   >
                     <FolderArchive size={13} />
-                    打开列表
+                    {t("downloadZone.button.openList")}
                   </Button>
                 </Card.Footer>
               </Card>
@@ -273,14 +275,14 @@ export default function DownloadZone() {
         <div className="flex items-center gap-2 rounded-2xl border border-foreground/10 bg-surface px-4 py-2.5">
           <span className="flex items-center gap-1.5 text-[12.5px] text-foreground/55">
             <Rocket size={14} className="text-accent" />
-            本地下载器
+            {t("downloadZone.local.launchers")}
           </span>
           {LAUNCHERS.map((l) => {
             const Icon = l.icon;
             return (
               <Button key={l.key} variant="outline" size="sm" onPress={() => launchExe(l)}>
                 <Icon size={14} />
-                {l.label}
+                {t(l.labelKey)}
                 <span className="text-foreground/40">({l.note})</span>
               </Button>
             );
@@ -292,10 +294,10 @@ export default function DownloadZone() {
           <Card.Header className="flex items-center justify-between gap-2">
             <h2 className="card__title flex items-center gap-2 text-[15px]">
               <FolderArchive size={16} className="text-accent" />
-              {active ? `${active.label} · 资源列表` : "资源列表"}
+              {active ? t("downloadZone.list.titleActive", { label: t(active.labelKey) }) : t("downloadZone.list.title")}
             </h2>
             {active && (
-              <div className="w-56"><SearchField value={search} onChange={setSearch} className="w-full"><SearchField.Group><SearchField.Input placeholder="搜索资源名称" /><SearchField.ClearButton /></SearchField.Group></SearchField></div>
+              <div className="w-56"><SearchField value={search} onChange={setSearch} className="w-full"><SearchField.Group><SearchField.Input placeholder={t("downloadZone.search.placeholder")} /><SearchField.ClearButton /></SearchField.Group></SearchField></div>
             )}
           </Card.Header>
           <Card.Content className="min-h-44 flex-1">
@@ -309,8 +311,8 @@ export default function DownloadZone() {
             ) : !active ? (
               <PageEmpty
                 icon={<FolderArchive size={22} />}
-                title="尚未选择分类"
-                hint="选择上方分类磁贴加载资源列表"
+                title={t("downloadZone.empty.pickTitle")}
+                hint={t("downloadZone.empty.pickHint")}
                 className="h-44 min-h-0"
               />
             ) : filtered.length === 0 ? (
@@ -318,28 +320,29 @@ export default function DownloadZone() {
                 {zoneStatus === "error" ? (
                   <>
                     <TriangleAlert size={22} className="text-warning" />
-                    <p className="text-[12.5px] font-medium text-foreground/70">列表加载失败</p>
+                    <p className="text-[12.5px] font-medium text-foreground/70">{t("downloadZone.error.loadFailed")}</p>
                     <p className="max-w-md text-[12px] leading-relaxed text-foreground/45">
-                      {loadError || "请稍后重试"}
-                      {" · 源："}
+                      {loadError || t("downloadZone.error.retry")}
+                      {" · "}
+                      {t("downloadZone.error.source")}
                       {active.src}
                     </p>
                   </>
                 ) : (
                   <>
                     <FolderArchive size={22} className="text-foreground/25" />
-                    <p className="text-[12.5px] text-foreground/45">无匹配资源</p>
+                    <p className="text-[12.5px] text-foreground/45">{t("downloadZone.empty.noMatch")}</p>
                   </>
                 )}
               </div>
             ) : (
-              <Table variant="secondary" aria-label="资源列表">
+              <Table variant="secondary" aria-label={t("downloadZone.list.aria")}>
                 <Table.ScrollContainer>
-                  <Table.Content aria-label="资源列表" className="text-[12.5px]">
+                  <Table.Content aria-label={t("downloadZone.list.aria")} className="text-[12.5px]">
                     <Table.Header>
-                      <Table.Column isRowHeader>名称</Table.Column>
-                      <Table.Column>来源链接</Table.Column>
-                      <Table.Column>操作</Table.Column>
+                      <Table.Column isRowHeader>{t("downloadZone.table.name")}</Table.Column>
+                      <Table.Column>{t("downloadZone.table.source")}</Table.Column>
+                      <Table.Column>{t("downloadZone.table.action")}</Table.Column>
                     </Table.Header>
                     <Table.Body>
                       {filtered.map((it, i) => (
@@ -360,7 +363,7 @@ export default function DownloadZone() {
                           <Table.Cell>
                             <Button variant="outline" size="sm" onPress={() => openUrl(it)}>
                               <ExternalLink size={13} />
-                              打开
+                              {t("downloadZone.button.open")}
                             </Button>
                           </Table.Cell>
                         </Table.Row>
@@ -373,13 +376,13 @@ export default function DownloadZone() {
           </Card.Content>
           {active && (
             <Card.Footer className="flex items-center gap-2 border-t border-foreground/10">
-              <span className="text-[12px] text-foreground/45">共 {filtered.length} 项</span>
+              <span className="text-[12px] text-foreground/45">{t("downloadZone.list.count", { count: filtered.length })}</span>
               <Button variant="outline" size="sm" onPress={() => loadCategory(active)}>
                 <RotateCcw size={13} />
-                刷新
+                {t("downloadZone.button.refresh")}
               </Button>
               <span className="ml-auto text-[11.5px] text-foreground/40">
-                「打开」调用系统浏览器下载；上传资源请访问 violettool.top/upload.html
+                {t("downloadZone.list.footerNote")}
               </span>
             </Card.Footer>
           )}
@@ -390,24 +393,24 @@ export default function DownloadZone() {
           <div className="flex items-center justify-between border-b border-foreground/10 px-4 py-2">
             <span className="flex items-center gap-2 text-[13px] font-semibold">
               <FileText size={14} className="text-accent" />
-              下载专区日志
+              {t("downloadZone.log.title")}
             </span>
             <Tooltip delay={0}><Button
               variant="ghost"
               size="sm"
               isIconOnly
               onPress={() => setLogs([])}
-              aria-label="清空日志"
+              aria-label={t("downloadZone.log.clearAria")}
             >
               <Trash2 size={14} />
-            </Button><Tooltip.Content><p>清空日志</p></Tooltip.Content></Tooltip>
+            </Button><Tooltip.Content><p>{t("downloadZone.log.clearTooltip")}</p></Tooltip.Content></Tooltip>
           </div>
           <div
             ref={logRef}
             className="mono-log min-h-24 max-h-44 overflow-y-auto bg-foreground/[0.03] p-3 text-[11.5px] leading-relaxed"
           >
             {logs.length === 0 ? (
-              <PageEmpty title="暂无日志" hint="操作日志将在此显示" />
+              <PageEmpty title={t("downloadZone.log.emptyTitle")} hint={t("downloadZone.log.emptyHint")} />
             ) : (
               logs.map((l, i) => (
                 <p
