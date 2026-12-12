@@ -1,11 +1,47 @@
 using System.Linq;
 using System.Text.Json;
+using OplusEdlTool.Services;
 using Xunit;
 
 namespace VioletToolBox.Tests;
 
 public sealed class WebUISafetyTests
 {
+    [Fact]
+    public void BuiltinMiscWriteAcceptsOnlyFixedBuiltinImagesOnMisc()
+    {
+        WpfApp1.WebUIWindow.GuardBuiltinMiscWrite("misc", MiscImageBuilder.BuildRecovery());
+        WpfApp1.WebUIWindow.GuardBuiltinMiscWrite("misc", MiscImageBuilder.BuildFastbootd());
+    }
+
+    [Fact]
+    public void BuiltinMiscWriteRejectsOtherPartitions()
+    {
+        Assert.Throws<InvalidOperationException>(() =>
+            WpfApp1.WebUIWindow.GuardBuiltinMiscWrite("system", MiscImageBuilder.BuildRecovery()));
+    }
+
+    [Fact]
+    public void BuiltinMiscWriteRejectsTamperedOrForeignImages()
+    {
+        var tampered = MiscImageBuilder.BuildRecovery();
+        tampered[100] = 0x55;
+        Assert.Throws<InvalidOperationException>(() =>
+            WpfApp1.WebUIWindow.GuardBuiltinMiscWrite("misc", tampered));
+
+        Assert.Throws<InvalidOperationException>(() =>
+            WpfApp1.WebUIWindow.GuardBuiltinMiscWrite("misc", new byte[MiscImageBuilder.TotalSize]));
+    }
+
+    [Fact]
+    public void GenericFlashStillRejectsMisc()
+    {
+        // The controlled exception does not open the generic write gate: edl.flashSelected /
+        // TWRP user images writing misc stay rejected through GuardPartitionWrite.
+        Assert.Throws<InvalidOperationException>(() =>
+            WpfApp1.WebUIWindow.GuardPartitionWrite("misc"));
+    }
+
     [Fact]
     public void FastbootFlashBootRequiresFlashBootConfirmation()
     {
@@ -77,6 +113,15 @@ public sealed class WebUISafetyTests
         // EdlErasePartitions calls GuardPartitionErase before EdlLongTaskAsync reaches the service layer.
         Assert.Throws<InvalidOperationException>(() =>
             WpfApp1.WebUIWindow.GuardPartitionErase("persist"));
+    }
+
+    [Fact]
+    public void FactoryResetTargetsPassEraseGate()
+    {
+        // EDL-15: the factory-reset channel erases exactly userdata/metadata/frp; each target
+        // must pass GuardPartitionErase, while misc.img patching stays blocked (not implemented).
+        foreach (var target in new[] { "userdata", "metadata", "frp" })
+            WpfApp1.WebUIWindow.GuardPartitionErase(target);
     }
 
     [Theory]

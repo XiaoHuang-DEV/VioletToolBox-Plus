@@ -10,10 +10,23 @@ using VioletToolBox.Core;
 
 namespace OplusEdlTool.Services
 {
+    public sealed record OfpExtractResult(string OutputDir, IReadOnlyList<string> Files, string? KeyTier);
+
     public class OfpDecryptor
     {
         private Action<string>? _log;
+        private Action<double>? _progress;
+        private readonly List<string> _extractedFiles = new();
 
+        // Upstream MTK raw tier (9th table) uses a plain ASCII key/iv pair that the
+        // deobfuscation-driven table below cannot derive; it is registered here so a
+        // miss reports an explicit unsupported tier instead of a generic failure.
+        private const string UnsupportedMtkRawTier = "MTK-9(ab3f76d7989207f2/2bf515b3a9737835)";
+
+        // Protocol constants for decrypting official OFP packages. They identify the
+        // OEM key tier, are the same values every OFP extractor ships, and are not
+        // user or build credentials. Never echo a derived key or IV into the log:
+        // Log() output reaches the UI log panel and the session buffer read by MCP.
         private static readonly (string version, string mc, string userkey, string ivec)[] KeySets = new[]
         {
             ("V1.4.17/1.4.27", "27827963787265EF89D126B69A495A21", "82C50203285A2CE7D8C3E198383CE94C", "422DD5399181E223813CD8ECDF2E4D72"),
@@ -28,12 +41,33 @@ namespace OplusEdlTool.Services
             ("MTK-4", "1C3288822BF824259DC852C1733127D3", "E7918D22799181CF2312176C9E2DF298", "3247F889A7B6DECBCA3E28693E4AAAFE"),
             ("MTK-5", "1E4F32239D65A57D37D2266D9A775D43", "A332D3C3E42F5A3E931DD991729A321D", "3F2A35399A373377674155ECF28FD19A"),
             ("MTK-6", "122D57E92A518AFF5E3C786B7C34E189", "DD6DF2D9543785674522717219989FB0", "12698965A132C76136CC88C5DD94EE91"),
+            // Upstream MTK table rows that repeat QC material; kept for match-order parity.
+            ("MTK-A", "67657963787565E837D226B69A495D21", "F6C50203515A2CE7D8C3E1F938B7E94C", "42F2D5399137E2B2813CD8ECDF2F4D72"),
+            ("MTK-B", "27827963787265EF89D126B69A495A21", "82C50203285A2CE7D8C3E198383CE94C", "422DD5399181E223813CD8ECDF2E4D72"),
             ("V2.1.x", "D4D2CD61D4D2CD61D4D2CD61D4D2CD61", "D4D2CD61D4D2CD61D4D2CD61D4D2CD61", "D4D2CD61D4D2CD61D4D2CD61D4D2CD61"),
             ("V3.0.x", "2442CE821A4F352D44D2CE8D1A4F352D", "2442CE821A4F352D44D2CE8D1A4F352D", "2442CE821A4F352D44D2CE8D1A4F352D"),
         };
 
-        public OfpDecryptor(Action<string>? log = null) { _log = log; }
+        public OfpDecryptor(Action<string>? log = null, Action<double>? progress = null)
+        {
+            _log = log;
+            _progress = progress;
+        }
+
         private void Log(string msg) => _log?.Invoke(msg);
+        private void ReportProgress(double percent) => _progress?.Invoke(percent);
+
+        /// <summary>Standalone extraction entry: returns the output directory, artifact manifest and matched tier.</summary>
+        public OfpExtractResult DecryptDetailed(string ofpFilePath, string? outputDir = null)
+        {
+            var dir = Decrypt(ofpFilePath, outputDir);
+            if (dir == null)
+                throw new InvalidDataException(
+                    $"未知密钥档位：该 OFP 的加密档位未命中内置 QC 六表 / MTK 九表（含 {UnsupportedMtkRawTier} 原始档位），无法解包。");
+            return new OfpExtractResult(dir, _extractedFiles.ToArray(), _matchedTier);
+        }
+
+        private string? _matchedTier;
 
         private static byte Swap(byte ch) => (byte)(((ch & 0xF) << 4) + ((ch & 0xF0) >> 4));
         
@@ -177,7 +211,7 @@ namespace OplusEdlTool.Services
                 byte[] ivec = Convert.FromHexString(keyset.ivec);
                 var (key, iv) = GenerateKey(mc, userkey, ivec);
                 
-                Log($"Trying {keyset.version}: key={Encoding.UTF8.GetString(key)}, iv={Encoding.UTF8.GetString(iv)}");
+                Log($"Trying {keyset.version} keyset");
                 
                 try
                 {
@@ -188,6 +222,7 @@ namespace OplusEdlTool.Services
                     
                     if (xml.Contains("<?xml"))
                     {
+                        _matchedTier = keyset.version;
                         Log($"Found key: {keyset.version}");
                         int lastGt = xml.LastIndexOf('>');
                         if (lastGt > 0)
@@ -209,6 +244,7 @@ namespace OplusEdlTool.Services
                 string xml = Encoding.UTF8.GetString(dec);
                 if (xml.Contains("<?xml"))
                 {
+                    _matchedTier = "generatekey1";
                     Log("Found key using generatekey1");
                     int lastGt = xml.LastIndexOf('>');
                     if (lastGt > 0)
@@ -250,6 +286,8 @@ namespace OplusEdlTool.Services
 
         public string? Decrypt(string ofpFilePath, string? outputDir = null)
         {
+            _extractedFiles.Clear();
+            _matchedTier = null;
             if (!File.Exists(ofpFilePath)) { Log($"File not found: {ofpFilePath}"); return null; }
             using (var rf = new FileStream(ofpFilePath, FileMode.Open, FileAccess.Read))
             {
@@ -269,7 +307,7 @@ namespace OplusEdlTool.Services
             var (pagesize, key, iv, xml) = ExtractXml(ofpFilePath);
             if (pagesize == 0 || key == null || iv == null || xml == null)
             {
-                Log("Unknown key. Aborting");
+                Log($"未知密钥档位：未命中内置 QC 六表 / MTK 九表（含 {UnsupportedMtkRawTier} 原始档位），无法解包。");
                 return null;
             }
 
@@ -277,6 +315,7 @@ namespace OplusEdlTool.Services
             if (File.Exists(profilePath))
                 throw new InvalidOperationException("输出目录已存在 ProFile.xml，拒绝覆盖用户文件。");
             File.WriteAllText(profilePath, xml);
+            _extractedFiles.Add(profilePath);
             Log("Saved ProFile.xml");
 
             var root = XElement.Parse(xml);
@@ -336,6 +375,8 @@ namespace OplusEdlTool.Services
                 wf.Write(buffer, 0, read);
                 remaining -= read;
             }
+            _extractedFiles.Add(destFile);
+            ReportProgress(_extractedFiles.Count);
         }
 
         private void DecryptFile(byte[] key, byte[] iv, string srcFile, string destPath, string wfilename, long start, long rlength, long decryptSize)
@@ -371,6 +412,8 @@ namespace OplusEdlTool.Services
                     remaining -= read;
                 }
             }
+            _extractedFiles.Add(destFile);
+            ReportProgress(_extractedFiles.Count);
         }
 
         private static long ParseSectorValue(XElement item, string attribute, int pageSize)
@@ -468,6 +511,8 @@ namespace OplusEdlTool.Services
                             throw new InvalidDataException("OFP ZIP 解压体积超过预算，已停止。");
                         output.Write(buffer, 0, read);
                     }
+                    _extractedFiles.Add(destination);
+                    ReportProgress(_extractedFiles.Count);
                 }
                 Log($"Extracted ZIP to {extractPath}");
                 return extractPath;

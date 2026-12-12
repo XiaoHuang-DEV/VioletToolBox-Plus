@@ -15,7 +15,7 @@ namespace VioletToolBox.Tests;
 public sealed class XiaomiFlashGuardTests
 {
     private static readonly List<string> BootloaderPackage = new() { "abl", "xbl", "tz", "bootloader" };
-    private static readonly List<string> DataOnlyPackage = new() { "super", "userdata" };
+    private static readonly List<string> DataOnlyPackage = new() { "userdata", "metadata" };
     private static readonly Dictionary<string, ulong> EmptyCapacities = new();
 
     // ── 9-7 bootloader state ──────────────────────────────────────────────
@@ -59,21 +59,21 @@ public sealed class XiaomiFlashGuardTests
     [Fact]
     public void ConfirmBasicCombo_Passes()
     {
-        WebUIWindow.ValidateXiaomiFlashConfirm("XIAOMI-FLASH", false, out var skipArb);
+        WebUIWindow.ValidateXiaomiFlashConfirm("XIAOMI-FLASH", false, false, out var skipArb);
         Assert.False(skipArb);
     }
 
     [Fact]
     public void ConfirmBlLockCombo_Passes()
     {
-        WebUIWindow.ValidateXiaomiFlashConfirm("XIAOMI-FLASH+BL-LOCK", true, out var skipArb);
+        WebUIWindow.ValidateXiaomiFlashConfirm("XIAOMI-FLASH+WIPE-DATA+BL-LOCK", true, true, out var skipArb);
         Assert.False(skipArb);
     }
 
     [Fact]
     public void ConfirmSkipArbCombo_PassesWithOverrideFlag()
     {
-        WebUIWindow.ValidateXiaomiFlashConfirm("XIAOMI-FLASH+SKIP-ARB-CHECK", false, out var skipArb);
+        WebUIWindow.ValidateXiaomiFlashConfirm("XIAOMI-FLASH+SKIP-ARB-CHECK", false, false, out var skipArb);
         Assert.True(skipArb);
     }
 
@@ -81,28 +81,56 @@ public sealed class XiaomiFlashGuardTests
     public void ConfirmMissingBaseToken_Rejected()
     {
         Assert.Throws<InvalidOperationException>(() =>
-            WebUIWindow.ValidateXiaomiFlashConfirm("BL-LOCK", true, out _));
+            WebUIWindow.ValidateXiaomiFlashConfirm("BL-LOCK", true, true, out _));
     }
 
     [Fact]
     public void ConfirmRelockFlagWithoutBlLockToken_Rejected()
     {
         Assert.Throws<InvalidOperationException>(() =>
-            WebUIWindow.ValidateXiaomiFlashConfirm("XIAOMI-FLASH", true, out _));
+            WebUIWindow.ValidateXiaomiFlashConfirm("XIAOMI-FLASH", false, true, out _));
     }
 
     [Fact]
     public void ConfirmBlLockTokenWithoutRelockFlag_Rejected()
     {
         Assert.Throws<InvalidOperationException>(() =>
-            WebUIWindow.ValidateXiaomiFlashConfirm("XIAOMI-FLASH+BL-LOCK", false, out _));
+            WebUIWindow.ValidateXiaomiFlashConfirm("XIAOMI-FLASH+BL-LOCK", false, false, out _));
+    }
+
+    [Fact]
+    public void ConfirmWipeCombo_Passes()
+    {
+        WebUIWindow.ValidateXiaomiFlashConfirm("XIAOMI-FLASH+WIPE-DATA", true, false, out var skipArb);
+        Assert.False(skipArb);
+    }
+
+    [Fact]
+    public void ConfirmWipePlusRelockCombo_Passes()
+    {
+        WebUIWindow.ValidateXiaomiFlashConfirm("XIAOMI-FLASH+WIPE-DATA+BL-LOCK", true, true, out var skipArb);
+        Assert.False(skipArb);
+    }
+
+    [Fact]
+    public void ConfirmClearDataWithoutWipeToken_Rejected()
+    {
+        Assert.Throws<InvalidOperationException>(() =>
+            WebUIWindow.ValidateXiaomiFlashConfirm("XIAOMI-FLASH", true, false, out _));
+    }
+
+    [Fact]
+    public void ConfirmWipeTokenWithoutClearData_Rejected()
+    {
+        Assert.Throws<InvalidOperationException>(() =>
+            WebUIWindow.ValidateXiaomiFlashConfirm("XIAOMI-FLASH+WIPE-DATA", false, false, out _));
     }
 
     [Fact]
     public void ConfirmUnknownToken_Rejected()
     {
         Assert.Throws<InvalidOperationException>(() =>
-            WebUIWindow.ValidateXiaomiFlashConfirm("XIAOMI-FLASH+FOO", false, out _));
+            WebUIWindow.ValidateXiaomiFlashConfirm("XIAOMI-FLASH+FOO", false, false, out _));
     }
 
     // ── 9-4 anti-rollback metadata parsing ─────────────────────────────────
@@ -171,6 +199,14 @@ public sealed class XiaomiFlashGuardTests
     }
 
     [Fact]
+    public void SuperPackage_IsExemptFromAntiRollbackMetadataGate()
+    {
+        // super has no anti-rollback index; product binding, not this gate, covers it.
+        WebUIWindow.VerifyXiaomiAntiRollback(new List<string> { "super" }, true, 3, null, false, out var applied);
+        Assert.False(applied);
+    }
+
+    [Fact]
     public void PackageIndex_DeviceUnknown_BootPackage_Rejected()
     {
         // The comparison cannot be completed; the missing device field must not be guessed.
@@ -182,6 +218,12 @@ public sealed class XiaomiFlashGuardTests
     public void PackageIndex_DeviceUnknown_DataOnlyPackage_Passes()
     {
         WebUIWindow.VerifyXiaomiAntiRollback(DataOnlyPackage, false, null, 2, false, out _);
+    }
+
+    [Fact]
+    public void PackageIndex_DeviceUnknown_SuperPackage_IsExemptFromAntiRollbackComparison()
+    {
+        WebUIWindow.VerifyXiaomiAntiRollback(new List<string> { "super" }, false, null, 2, false, out _);
     }
 
     // ── 9-3 empty capacity table (Xiaomi side, same gate as Ouga) ──────────
@@ -199,7 +241,7 @@ public sealed class XiaomiFlashGuardTests
         var package = new List<(string Name, ulong ImageSize)>
         {
             ("persist", 4096UL),
-            ("super", 2UL * 1024 * 1024 * 1024),
+            ("userdata", 2UL * 1024 * 1024 * 1024),
         };
         var evaluation = WholeRomPolicy.Evaluate(package, EmptyCapacities);
         Assert.Contains("persist", evaluation.SkippedPartitions, StringComparer.OrdinalIgnoreCase);

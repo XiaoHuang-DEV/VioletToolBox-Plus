@@ -12,6 +12,7 @@ namespace VioletToolBox.Tests;
 /// and the terminal event/slot cleanup never run. The safe seam always starts the
 /// body, which observes the token itself and still reaches its terminal path.
 /// </summary>
+[Collection(DetachedTaskCounterGroup.Name)]
 public sealed class R3P2PBasicLongTaskScheduleTests
 {
     [Fact]

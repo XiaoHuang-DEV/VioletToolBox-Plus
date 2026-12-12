@@ -444,17 +444,48 @@ rwIDAQAB
             return result.Length > 120 ? result[..120] : result;
         }
 
+        /// <summary>
+        /// Builds the redirected start info for an adb child process. Both pipes are locked onto
+        /// UTF-8; adb output may carry Chinese device text, and leaving the encoding unset falls
+        /// back to the system OEM code page. Kept internal so the encoding contract can be
+        /// exercised from the test assembly.
+        /// </summary>
+        internal static ProcessStartInfo BuildAdbStartInfo(string adbPath, IEnumerable<string> arguments)
+        {
+            var psi = new ProcessStartInfo
+            {
+                FileName = adbPath,
+                UseShellExecute = false,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                CreateNoWindow = true
+            };
+            foreach (var argument in arguments)
+                psi.ArgumentList.Add(argument ?? string.Empty);
+            ProcessOutputEncoding.Apply(psi);
+            return psi;
+        }
+
+        /// <summary>Same UTF-8 locked start info for the <c>adb start-server</c> probe.</summary>
+        internal static ProcessStartInfo BuildStartServerStartInfo(string adbPath)
+        {
+            var psi = new ProcessStartInfo
+            {
+                FileName = adbPath,
+                Arguments = "start-server",
+                UseShellExecute = false,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                CreateNoWindow = true
+            };
+            ProcessOutputEncoding.Apply(psi);
+            return psi;
+        }
+
         private (string stdout, int rc) AdbCmd(params string[] arguments)
         {
             var cancellationToken = _runToken;
-            using var p = new Process();
-            p.StartInfo.FileName = GetAdbPath();
-            foreach (string argument in arguments)
-                p.StartInfo.ArgumentList.Add(argument);
-            p.StartInfo.UseShellExecute = false;
-            p.StartInfo.RedirectStandardOutput = true;
-            p.StartInfo.RedirectStandardError = true;
-            p.StartInfo.CreateNoWindow = true;
+            using var p = new Process { StartInfo = BuildAdbStartInfo(GetAdbPath(), arguments) };
             p.Start();
             // Read both pipes concurrently; sequential ReadToEnd can deadlock when the
             // other pipe fills before the first one reaches EOF.
@@ -635,13 +666,7 @@ rwIDAQAB
 
         private async Task EnsureAdbServerRunningAsync()
         {
-            using var p = new Process();
-            p.StartInfo.FileName = GetAdbPath();
-            p.StartInfo.Arguments = "start-server";
-            p.StartInfo.UseShellExecute = false;
-            p.StartInfo.RedirectStandardOutput = true;
-            p.StartInfo.RedirectStandardError = true;
-            p.StartInfo.CreateNoWindow = true;
+            using var p = new Process { StartInfo = BuildStartServerStartInfo(GetAdbPath()) };
             p.Start();
 
             Task<string> outputTask = BoundedProcessOutput.ReadAsync(p.StandardOutput, cancellationToken: _runToken);

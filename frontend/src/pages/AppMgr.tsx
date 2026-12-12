@@ -49,13 +49,14 @@ interface ToolPaths {
   toolsDir: string | null;
 }
 
-type ListMode = "all" | "system" | "third";
+type ListMode = "all" | "system" | "third" | "frozen";
 
-// Package list flags: -s = system, -3 = third-party.
+// Package list flags: -s = system, -3 = third-party, -d = disabled (frozen).
 const LIST_FLAG: Record<ListMode, string> = {
   all: "",
   system: "-s",
   third: "-3",
+  frozen: "-d",
 };
 
 const PAGE_SIZE = 20;
@@ -372,6 +373,159 @@ export default function AppMgr() {
     setBusy(false);
   };
 
+  // ── Dedicated app-management batch operations (backend validates package names
+  // and enforces the per-operation confirm word; no generic shell write access) ──
+  const runBatchOp = async (
+    op: "freeze" | "unfreeze" | "clearData",
+    confirm: string,
+    label: string
+  ) => {
+    if (busy) return;
+    const picks = selectedRows.filter((r) => isSafePackageName(r.pkg));
+    if (picks.length === 0) {
+      pushLog("warn", "请勾选合法包名的应用");
+      return;
+    }
+    setBusy(true);
+    setProgress(0);
+    try {
+      const call =
+        op === "freeze" ? api.appFreeze : op === "unfreeze" ? api.appUnfreeze : api.appClearData;
+      const r = await call(picks.map((p) => p.pkg), confirm);
+      if (r) {
+        pushLog(
+          r.failed === 0 ? "success" : "warn",
+          `${label}完成：成功 ${r.success}/${r.total}，失败 ${r.failed}`
+        );
+        r.failedTargets?.forEach((t) => pushLog("error", `${label}失败: ${t}`));
+      }
+    } catch (e) {
+      pushLog("error", `${label}异常: ${(e as Error).message}`);
+    }
+    setBusy(false);
+    void readList();
+  };
+
+  const requestFreeze = () => {
+    if (busy) return;
+    const picks = selectedRows;
+    if (picks.length === 0) { pushLog("warn", "请勾选要冻结的应用"); return; }
+    setConfirmState({
+      title: `冻结所选应用（${picks.length} 个）`,
+      description:
+        `将通过 pm disable-user 冻结以下应用，冻结后不可启动，可解冻恢复：\n\n` +
+        `${picks.slice(0, 20).map((r) => r.pkg).join("\n")}\n\n` +
+        `包名由后端专用方法再次校验，确认词：APP-FREEZE。`,
+      confirmText: "APP-FREEZE",
+      confirmLabel: "确认冻结",
+      action: () => void runBatchOp("freeze", "APP-FREEZE", "冻结"),
+    });
+  };
+
+  const requestUnfreeze = () => {
+    if (busy) return;
+    const picks = selectedRows;
+    if (picks.length === 0) { pushLog("warn", "请勾选要解冻的应用"); return; }
+    setConfirmState({
+      title: `解冻所选应用（${picks.length} 个）`,
+      description:
+        `将通过 pm enable 解冻以下应用：\n\n` +
+        `${picks.slice(0, 20).map((r) => r.pkg).join("\n")}\n\n` +
+        `包名由后端专用方法再次校验，确认词：APP-UNFREEZE。`,
+      confirmText: "APP-UNFREEZE",
+      confirmLabel: "确认解冻",
+      action: () => void runBatchOp("unfreeze", "APP-UNFREEZE", "解冻"),
+    });
+  };
+
+  const requestClearData = () => {
+    if (busy) return;
+    const picks = selectedRows;
+    if (picks.length === 0) { pushLog("warn", "请勾选要清除数据的应用"); return; }
+    setConfirmState({
+      title: `清除应用数据（${picks.length} 个）`,
+      description:
+        `将通过 pm clear 清除以下应用的全部数据，此操作不可恢复：\n\n` +
+        `${picks.slice(0, 20).map((r) => r.pkg).join("\n")}\n\n` +
+        `⚠️ 请确认已备份重要数据；包名由后端专用方法再次校验，确认词：APP-CLEAR-DATA。`,
+      confirmText: "APP-CLEAR-DATA",
+      confirmLabel: "确认清除",
+      action: () => void runBatchOp("clearData", "APP-CLEAR-DATA", "清除数据"),
+    });
+  };
+
+  // MIUI system-updater freeze / restore: fixed package, dedicated methods.
+  const requestFreezeMiuiUpdater = () => {
+    if (busy) return;
+    setConfirmState({
+      title: "冻结小米系统更新",
+      description:
+        `将通过 pm uninstall -k --user 0 停用 com.android.updater，OTA 不再提示与下载；` +
+        `应用数据保留，可通过「恢复系统更新」还原。\n\n确认词：MIUI-UPDATER-FREEZE。`,
+      confirmText: "MIUI-UPDATER-FREEZE",
+      confirmLabel: "确认冻结",
+      action: async () => {
+        setBusy(true);
+        try {
+          const r = await api.appFreezeMiuiUpdater("MIUI-UPDATER-FREEZE");
+          pushLog(r?.ok ? "success" : "error", r?.ok ? "小米系统更新已冻结" : `冻结失败: ${r?.detail || "未知错误"}`);
+        } catch (e) {
+          pushLog("error", `冻结系统更新异常: ${(e as Error).message}`);
+        }
+        setBusy(false);
+      },
+    });
+  };
+
+  const requestRestoreMiuiUpdater = () => {
+    if (busy) return;
+    setConfirmState({
+      title: "恢复小米系统更新",
+      description:
+        `将通过 cmd package install-existing 还原 com.android.updater。\n\n确认词：MIUI-UPDATER-RESTORE。`,
+      confirmText: "MIUI-UPDATER-RESTORE",
+      confirmLabel: "确认恢复",
+      action: async () => {
+        setBusy(true);
+        try {
+          const r = await api.appRestoreMiuiUpdater("MIUI-UPDATER-RESTORE");
+          pushLog(r?.ok ? "success" : "error", r?.ok ? "小米系统更新已恢复" : `恢复失败: ${r?.detail || "未知错误"}`);
+        } catch (e) {
+          pushLog("error", `恢复系统更新异常: ${(e as Error).message}`);
+        }
+        setBusy(false);
+      },
+    });
+  };
+
+  // Batch APK install: multi-select, root probe once, root silent install with
+  // adb install fallback; per-item success/failure summary.
+  const installApks = async () => {
+    if (busy) return;
+    if (!ensureReady()) return;
+    const picked = await api.filePickMany(
+      "选择 APK 安装包",
+      "APK 安装包 (*.apk;*.apk.*)|*.apk;*.apk.*|所有文件 (*.*)|*.*"
+    );
+    const files = picked?.paths ?? [];
+    if (files.length === 0) return;
+    setBusy(true);
+    setProgress(0);
+    try {
+      const r = await api.appInstallApks(files, "INSTALL-ROOT");
+      if (r) {
+        pushLog(
+          r.failed === 0 ? "success" : "warn",
+          `批量安装完成：成功 ${r.success}/${r.total}，失败 ${r.failed}`
+        );
+        r.failedTargets?.forEach((t) => pushLog("error", `安装失败: ${t}`));
+      }
+    } catch (e) {
+      pushLog("error", `批量安装异常: ${(e as Error).message}`);
+    }
+    setBusy(false);
+  };
+
   // Pagination window (first/last page + current ±1, collapsed with ellipsis).
   const pageItems: (number | "e1" | "e2")[] = (() => {
     if (totalPages <= 7) {
@@ -386,7 +540,7 @@ export default function AppMgr() {
   return (
     <div className="mx-auto max-w-[1400px] px-6 py-6">
       {/* Header */}
-      <div className="mb-6 flex items-start justify-between">
+      <div className="mb-4 flex items-start justify-between">
         <div>
           <h1 className="page-title">应用管理</h1>
           <p className="page-subtitle">
@@ -412,6 +566,7 @@ export default function AppMgr() {
                 <Tabs.Tab id="all" className="whitespace-nowrap">全部</Tabs.Tab>
                 <Tabs.Tab id="system" className="whitespace-nowrap">系统</Tabs.Tab>
                 <Tabs.Tab id="third" className="whitespace-nowrap">第三方</Tabs.Tab>
+                <Tabs.Tab id="frozen" className="whitespace-nowrap">已冻结</Tabs.Tab>
               </Tabs.List>
             </Tabs>
             <div className="w-44"><SearchField value={search} onChange={(v: string) => { setSearch(v); setPage(1); }} className="w-full"><SearchField.Group><SearchField.Input placeholder="搜索应用名 / 包名" /><SearchField.ClearButton /></SearchField.Group></SearchField></div>
@@ -520,6 +675,20 @@ export default function AppMgr() {
             <Upload size={13} />
             安装 APK
           </Button>
+          <Button variant="secondary" size="sm" onPress={installApks} isDisabled={busy}>
+            <Upload size={13} />
+            批量安装 APK
+          </Button>
+          <Separator orientation="vertical" className="mx-1 h-5" />
+          <Button variant="secondary" size="sm" onPress={requestFreeze} isDisabled={busy || selectedCount === 0}>
+            冻结所选
+          </Button>
+          <Button variant="secondary" size="sm" onPress={requestUnfreeze} isDisabled={busy || selectedCount === 0}>
+            解冻所选
+          </Button>
+          <Button variant="secondary" size="sm" onPress={requestClearData} isDisabled={busy || selectedCount === 0}>
+            清除数据
+          </Button>
           <Separator orientation="vertical" className="mx-1 h-5" />
           <Button variant="danger" size="sm" onPress={requestUninstallSelected} isDisabled={busy || selectedCount === 0}>
             <Trash2 size={13} />
@@ -529,6 +698,14 @@ export default function AppMgr() {
             <FolderOutput size={13} />
             提取 APK
           </Button>
+          <div className="flex items-center gap-2">
+            <Button variant="ghost" size="sm" onPress={requestFreezeMiuiUpdater} isDisabled={busy}>
+              冻结系统更新
+            </Button>
+            <Button variant="ghost" size="sm" onPress={requestRestoreMiuiUpdater} isDisabled={busy}>
+              恢复系统更新
+            </Button>
+          </div>
           <span className="ml-auto text-[12px] text-foreground/45">
             {busy ? "执行中…" : `已选 ${selectedCount} 项`}
           </span>
@@ -536,7 +713,7 @@ export default function AppMgr() {
       </Card>
 
       {/* Extract progress */}
-      <div className="mt-4 flex items-center gap-4 rounded-2xl border border-foreground/10 bg-surface p-3">
+      <div className="mt-3 flex items-center gap-4 rounded-2xl border border-foreground/10 bg-surface p-3">
         <span className="text-[12px] text-foreground/55">提取进度</span>
         <div className="flex-1">
           <ProgressBar value={progress} color={progress >= 100 ? "success" : "accent"} size="md" />
@@ -548,7 +725,7 @@ export default function AppMgr() {
       </div>
 
       {/* Log: full-width bottom bar */}
-      <div className="mt-4 shrink-0">
+      <div className="mt-3 shrink-0">
         <div className="mb-1.5 flex items-center justify-between">
           <span className="text-[12.5px] font-medium text-foreground/60">日志</span>
           <Tooltip delay={0}><Button
@@ -563,7 +740,7 @@ export default function AppMgr() {
         </div>
         <div
           ref={logRef}
-          className="mono-log h-44 overflow-y-auto rounded-2xl border border-foreground/10 bg-foreground/[0.03] p-3 text-[11.5px] leading-relaxed"
+          className="mono-log min-h-24 max-h-44 overflow-y-auto rounded-2xl border border-foreground/10 bg-foreground/[0.03] p-3 text-[11.5px] leading-relaxed"
         >
           {logs.length === 0 ? (
             <PageEmpty title="暂无日志" hint="操作日志将在此显示" />

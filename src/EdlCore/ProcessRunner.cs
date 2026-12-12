@@ -97,7 +97,36 @@ namespace OplusEdlTool.Services
             System.Action<string>? onLine = null,
             System.Action<int>? onPercent = null,
             TimeSpan? timeout = null,
+            System.Collections.Generic.IReadOnlyDictionary<string, string>? envOverrides = null,
             CancellationToken cancellationToken = default)
+        {
+            var psi = BuildRawStartInfo(fileName, args, workingDir);
+            ApplyEnvOverrides(psi, envOverrides);
+            return RunCoreAsync(psi, onLine, onPercent, timeout, cancellationToken);
+        }
+
+        public static Task<(int, string)> RunAsync(
+            string fileName,
+            System.Collections.Generic.IEnumerable<string> arguments,
+            string workingDir,
+            System.Action<string>? onLine = null,
+            System.Action<int>? onPercent = null,
+            TimeSpan? timeout = null,
+            System.Collections.Generic.IReadOnlyDictionary<string, string>? envOverrides = null,
+            CancellationToken cancellationToken = default)
+        {
+            var psi = BuildStartInfo(fileName, workingDir, arguments);
+            ApplyEnvOverrides(psi, envOverrides);
+            return RunCoreAsync(psi, onLine, onPercent, timeout, cancellationToken);
+        }
+
+        /// <summary>
+        /// Raw-argument overload: callers pass a pre-joined argument string, so it must land in
+        /// <see cref="ProcessStartInfo.Arguments"/> untouched instead of ArgumentList quoting.
+        /// Both pipes are locked onto UTF-8 so loader output with Chinese characters decodes
+        /// without the OEM code page. Kept internal for the encoding contract tests.
+        /// </summary>
+        internal static ProcessStartInfo BuildRawStartInfo(string fileName, string args, string workingDir)
         {
             var psi = new ProcessStartInfo
             {
@@ -109,17 +138,19 @@ namespace OplusEdlTool.Services
                 RedirectStandardError = true,
                 CreateNoWindow = true
             };
-            return RunCoreAsync(psi, onLine, onPercent, timeout, cancellationToken);
+            ProcessOutputEncoding.Apply(psi);
+            return psi;
         }
 
-        public static Task<(int, string)> RunAsync(
+        /// <summary>
+        /// Argument-list overload: each token goes through ArgumentList so the shell quoting
+        /// stays explicit. Both pipes are locked onto UTF-8; kept internal for the encoding
+        /// contract tests.
+        /// </summary>
+        internal static ProcessStartInfo BuildStartInfo(
             string fileName,
-            System.Collections.Generic.IEnumerable<string> arguments,
             string workingDir,
-            System.Action<string>? onLine = null,
-            System.Action<int>? onPercent = null,
-            TimeSpan? timeout = null,
-            CancellationToken cancellationToken = default)
+            System.Collections.Generic.IEnumerable<string>? arguments)
         {
             var psi = new ProcessStartInfo
             {
@@ -130,11 +161,31 @@ namespace OplusEdlTool.Services
                 RedirectStandardError = true,
                 CreateNoWindow = true
             };
-            foreach (var argument in arguments)
+            if (arguments != null)
             {
-                psi.ArgumentList.Add(argument ?? string.Empty);
+                foreach (var argument in arguments)
+                {
+                    psi.ArgumentList.Add(argument ?? string.Empty);
+                }
             }
-            return RunCoreAsync(psi, onLine, onPercent, timeout, cancellationToken);
+            ProcessOutputEncoding.Apply(psi);
+            return psi;
+        }
+
+        /// <summary>
+        /// Applies per-child environment variables without touching the parent process environment.
+        /// A null or empty override set leaves the inherited environment untouched.
+        /// </summary>
+        private static void ApplyEnvOverrides(
+            ProcessStartInfo psi,
+            System.Collections.Generic.IReadOnlyDictionary<string, string>? envOverrides)
+        {
+            if (envOverrides == null) return;
+            foreach (var entry in envOverrides)
+            {
+                if (string.IsNullOrWhiteSpace(entry.Key)) continue;
+                psi.Environment[entry.Key] = entry.Value ?? string.Empty;
+            }
         }
 
         private static async Task<(int, string)> RunCoreAsync(

@@ -8,6 +8,8 @@ using VioletToolBox.Core;
 
 namespace OplusEdlTool.Services
 {
+    public sealed record OpsExtractResult(string OutputDir, IReadOnlyList<string> Files, string MboxVersion);
+
     public class OpsDecryptor
     {
         private static readonly uint[] Key = new uint[] { 0x9ee3b5d1, 0x9d04ea5e, 0xabd51d67, 0xafcbafd2 };
@@ -16,12 +18,32 @@ namespace OplusEdlTool.Services
         private static readonly byte[] Mbox4 = new byte[] { 0xC4, 0x5D, 0x05, 0x71, 0x99, 0xDD, 0xBB, 0xEE, 0x29, 0xA1, 0x6D, 0xC7, 0xAD, 0xBF, 0xA4, 0x3F, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x0a, 0x00 };
         private byte[] _currentMbox = Mbox5;
         private Action<string>? _log;
+        private Action<double>? _progress;
+        private readonly List<string> _extractedFiles = new();
+        private string _mboxVersion = "MBox5";
 
-        public OpsDecryptor(Action<string>? log = null) { _log = log; }
+        public OpsDecryptor(Action<string>? log = null, Action<double>? progress = null)
+        {
+            _log = log;
+            _progress = progress;
+        }
+
         private void Log(string msg) => _log?.Invoke(msg);
+        private void ReportProgress(double percent) => _progress?.Invoke(percent);
+
+        /// <summary>Standalone extraction entry: returns output directory, artifact manifest and MBox version.</summary>
+        public OpsExtractResult DecryptDetailed(string opsFilePath, string? outputDir = null)
+        {
+            var dir = Decrypt(opsFilePath, outputDir);
+            if (dir == null)
+                throw new InvalidDataException("未知密钥档位：该 OPS 未命中 MBox4 / MBox5 / MBox6 密钥表，无法解包。");
+            return new OpsExtractResult(dir, _extractedFiles.ToArray(), _mboxVersion);
+        }
 
         public string? Decrypt(string opsFilePath, string? outputDir = null)
         {
+            _extractedFiles.Clear();
+            _mboxVersion = "MBox5";
             if (!File.Exists(opsFilePath)) { Log($"File not found: {opsFilePath}"); return null; }
             
             string basePath = Path.GetDirectoryName(opsFilePath) ?? ".";
@@ -29,19 +51,21 @@ namespace OplusEdlTool.Services
             Directory.CreateDirectory(extractPath);
 
             string? xml = null;
-            foreach (var mbox in new[] { Mbox5, Mbox6, Mbox4 })
+            foreach (var (mbox, version) in new[] { (Mbox5, "MBox5"), (Mbox6, "MBox6"), (Mbox4, "MBox4") })
             {
                 _currentMbox = mbox;
+                _mboxVersion = version;
                 xml = ExtractXml(opsFilePath);
-                if (xml != null) { Log($"Found valid key"); break; }
+                if (xml != null) { Log($"Found valid key ({version})"); break; }
             }
-            
+
             if (xml == null) { Log("Unsupported key!"); return null; }
 
             var settingsPath = Path.Combine(extractPath, "settings.xml");
             if (File.Exists(settingsPath))
                 throw new InvalidOperationException("输出目录已存在 settings.xml，拒绝覆盖用户文件。");
             File.WriteAllText(settingsPath, xml);
+            _extractedFiles.Add(settingsPath);
             
             var root = XElement.Parse(xml);
             foreach (var child in root.Elements())
@@ -255,6 +279,8 @@ namespace OplusEdlTool.Services
                 wf.Write(buffer, 0, read);
                 remaining -= read;
             }
+            _extractedFiles.Add(destFile);
+            ReportProgress(_extractedFiles.Count);
         }
 
         private void DecryptFile(string srcFile, string destPath, string wfilename, long start, long length)
@@ -276,6 +302,8 @@ namespace OplusEdlTool.Services
             byte[] outp = KeyCustomDecrypt(data);
             using var wf = new FileStream(destFile, FileMode.CreateNew, FileAccess.Write);
             wf.Write(outp, 0, (int)Math.Min(outp.Length, length));
+            _extractedFiles.Add(destFile);
+            ReportProgress(_extractedFiles.Count);
         }
 
         private static long ParseSectorOffset(XElement item, string attribute)

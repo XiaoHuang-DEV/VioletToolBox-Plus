@@ -4,6 +4,7 @@ using Xunit;
 
 namespace VioletToolBox.Tests;
 
+[Collection(DetachedTaskCounterGroup.Name)]
 public sealed class LongTaskCancelHelperTests
 {
     [Fact]

@@ -1,0 +1,31 @@
+VioletToolBox-Plus
+Copyright (C) 2026 VioletToolBox-Plus contributors
+
+This program is a derivative work of VioletToolBox
+(https://github.com/Smart-Paocai/VioletToolBox).
+Copyright (C) Smart-Paocai and VioletToolBox contributors.
+
+The upstream project is licensed under the GNU General Public License,
+version 3 or later. This project is distributed under the same terms;
+the full license text is in the LICENSE file in the repository root.
+
+Modifications made in this derivative work (2026):
+
+  - Replaced the single-window WPF implementation with a WPF host plus a
+    WebView2/React front end, with page-to-backend calls routed through a
+    bridge layer.
+  - Added independent write safety gates for Fastboot, TWRP, EDL and ROM
+    flashing, including partition protection and confirm-word checks.
+  - Added an embedded MCP stdio service for external agent access.
+  - Consolidated bundled binaries and build inputs under vendor/.
+
+This program is distributed in the hope that it will be useful, but
+WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU General
+Public License for more details.
+
+This derivative work is not affiliated with, endorsed by, or sponsored by
+the upstream author.
+
+Third-party components and their licenses are listed in
+THIRD_PARTY_NOTICES.md.

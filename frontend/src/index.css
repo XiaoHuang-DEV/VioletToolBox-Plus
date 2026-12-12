@@ -147,11 +147,25 @@ select,
 
 /* HeroUI cards become one working plane instead of stacked floating tiles. */
 .card {
+  min-width: 0;
   gap: 0.75rem;
-  padding: 1.125rem;
+  padding: 1rem;
   border: 1px solid var(--border);
   border-radius: var(--radius-card);
   box-shadow: var(--shadow-card);
+}
+
+.card > *,
+.card__content,
+.card__header,
+.card__footer {
+  min-width: 0;
+}
+
+.card input,
+.card textarea,
+.card [role="listbox"] {
+  min-width: 0;
 }
 
 .card.card--transparent {
@@ -281,6 +295,15 @@ select,
    Text links and icon-only controls keep their own padding. */
 .button:not(.h-auto):not(.button--icon-only):not(.p-0) {
   padding-block: 0.25rem;
+}
+
+/* Pair a small button with a text field at the same 36px control height.
+   HeroUI's desktop `sm` button is 32px, 2px shorter than the input, which
+   makes action buttons look vertically adrift in dense configuration rows. */
+.textfield + .button {
+  height: 2.25rem;
+  min-height: 2.25rem;
+  flex-shrink: 0;
 }
 
 /* Bordered footers carry controls; keep the divider from touching them. */

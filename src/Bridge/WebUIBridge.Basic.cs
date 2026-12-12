@@ -1,4 +1,5 @@
 using System;
+using System.Buffers.Binary;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -71,17 +72,23 @@ namespace WpfApp1
             return serials;
         }
 
-        // Attempt root: prefer su, fall back to adb root; return the shell prefix.
+        // Attempt root: direct adbd root, then su, then adb root; return the shell prefix.
         private async Task<string> AdbRootPrefixAsync(string serial)
         {
+            var (idc, idout, _) = await RunProcessAsync(_adbExe, $"-s {serial} shell id", timeoutSeconds: 10);
+            if (idc == 0 && idout.Contains("uid=0", StringComparison.OrdinalIgnoreCase))
+                return "shell";
             var (rc, rout, _) = await RunProcessAsync(_adbExe, $"-s {serial} shell \"su -c 'echo violet_root_ok'\"", timeoutSeconds: 15);
             if (rc == 0 && rout.Contains("violet_root_ok", StringComparison.OrdinalIgnoreCase))
                 return "shell su -c";
             var (dc, dout, _) = await RunProcessAsync(_adbExe, $"-s {serial} root", timeoutSeconds: 15);
-            if (dc == 0 && dout.Contains("restarting adbd", StringComparison.OrdinalIgnoreCase))
+            var restarted = dout.Contains("restarting adbd", StringComparison.OrdinalIgnoreCase);
+            if (dc == 0 && (restarted || dout.Contains("already running as root", StringComparison.OrdinalIgnoreCase)))
             {
-                await Task.Delay(2000);
-                return "shell";
+                if (restarted) await Task.Delay(2000);
+                var (vc, vout, _) = await RunProcessAsync(_adbExe, $"-s {serial} shell id", timeoutSeconds: 10);
+                if (vc == 0 && vout.Contains("uid=0", StringComparison.OrdinalIgnoreCase))
+                    return "shell";
             }
             throw new InvalidOperationException("设备未获取 root 权限（su / adb root 均不可用）");
         }
@@ -155,7 +162,38 @@ namespace WpfApp1
                 LogEvent("basic", "info", (so + se).Trim());
                 var (d1, dout, _) = await RunProcessAsync(_adbExe, "devices", timeoutSeconds: 15);
                 LogEvent("basic", d1 == 0 ? "success" : "error", "ADB 服务已就绪: " + dout.Trim());
-                return new { ok = d1 == 0, @out = dout.Trim() };
+
+                // Rooted repair sequence: rebuild /data/local/tmp with 777 and the
+                // shell_data_file SELinux context (upstream FixAdbButton_Click). Runs
+                // only when root is available; without root the restart still counts as fixed.
+                var repair = new StringBuilder();
+                try
+                {
+                    var serial = await RequireSingleAdbSerialAsync();
+                    var prefix = await AdbRootPrefixAsync(serial);
+                    var repairs = new[]
+                    {
+                        "rm -rf /data/local/tmp/",
+                        "rm -rf /data/local/Tmp/",
+                        "mkdir -p /data/local/tmp/",
+                        "chmod 777 /data/local/tmp/",
+                        "chcon -R u:object_r:shell_data_file:s0 /data/local/tmp"
+                    };
+                    foreach (var c in repairs)
+                    {
+                        var (code, out_, err) = await RunProcessAsync(_adbExe, $"-s {serial} {prefix} \"{c}\"", timeoutSeconds: 15);
+                        repair.AppendLine($"> {c}: {(code == 0 ? "ok" : "fail")} {out_.Trim()}{err.Trim()}");
+                        if (code != 0) LogEvent("basic", "warn", $"重建 /data/local/tmp 失败：{c}");
+                    }
+                    LogEvent("basic", "info", "root 下已重建 /data/local/tmp 权限与 SELinux 上下文");
+                }
+                catch (InvalidOperationException rootEx)
+                {
+                    LogEvent("basic", "warn", $"未获取 root，跳过 /data/local/tmp 重建（{rootEx.Message}）");
+                    repair.AppendLine($"root 不可用，跳过 tmp 重建：{rootEx.Message}");
+                }
+
+                return new { ok = d1 == 0, @out = dout.Trim() + Environment.NewLine + repair.ToString() };
             }
             finally
             {
@@ -174,10 +212,21 @@ namespace WpfApp1
             {
                 var serial = await RequireSingleAdbSerialAsync();
                 var prefix = await AdbRootPrefixAsync(serial);
-                var (code, out_, err) = await RunProcessAsync(_adbExe, $"-s {serial} {prefix} \"setprop persist.sys.usb.config mtp,adb\"", timeoutSeconds: 15);
-                var text = (out_ + err).Trim();
-                LogEvent("basic", code == 0 ? "success" : "error", "切换 MTP+ADB: " + (string.IsNullOrEmpty(text) ? "ok" : text));
-                return new { ok = code == 0, @out = text };
+                // Framework path first: svc usb setFunctions mtp; fall back to the
+                // persistent setprop branch when svc is unavailable (upstream SwitchToMtpButton_Click).
+                var (svcCode, svcOut, svcErr) = await RunProcessAsync(_adbExe, $"-s {serial} shell \"svc usb setFunctions mtp\"", timeoutSeconds: 15);
+                var sb = new StringBuilder();
+                var svcOk = svcCode == 0 && string.IsNullOrEmpty((svcErr + svcOut).Trim());
+                sb.AppendLine($"> svc usb setFunctions mtp: {(svcOk ? "ok" : "fallback")} {svcOut.Trim()}{svcErr.Trim()}");
+                if (!svcOk)
+                {
+                    var (code, out_, err) = await RunProcessAsync(_adbExe, $"-s {serial} {prefix} \"setprop persist.sys.usb.config mtp,adb\"", timeoutSeconds: 15);
+                    sb.AppendLine($"> setprop persist.sys.usb.config mtp,adb: {(code == 0 ? "ok" : "fail")} {out_.Trim()}{err.Trim()}");
+                    svcOk = code == 0;
+                }
+                var text = sb.ToString().Trim();
+                LogEvent("basic", svcOk ? "success" : "error", "切换 MTP+ADB: " + (string.IsNullOrEmpty(text) ? "ok" : text));
+                return new { ok = svcOk, @out = text };
             }
             finally
             {
@@ -225,6 +274,29 @@ namespace WpfApp1
                 foreach (var c in cmds)
                 {
                     var (code, out_, err) = await RunProcessAsync(_adbExe, $"-s {serial} {prefix} \"{c}\"", timeoutSeconds: 15);
+                    if (code != 0) failed++;
+                    sb.AppendLine($"> {c}: {(code == 0 ? "ok" : "fail")} {out_.Trim()}{err.Trim()}");
+                }
+
+                // Persist security properties and the securitycenter XML items (upstream
+                // :6751-6766). Every command runs isolated and reports itself; a failure
+                // never aborts the remaining items.
+                var suWrap = prefix == "shell su -c";
+                string WrapShell(string c) => suWrap ? c.Replace("\"", "\\\"") : c;
+                var xmlFile = "/data/data/com.miui.securitycenter/shared_prefs/remote_provider_preferences.xml";
+                var extraCmds = new[]
+                {
+                    "getprop persist.security.adbinput | grep -q '^1$' || setprop persist.security.adbinput 1; getprop persist.security.adbinput",
+                    "getprop persist.fastboot.enable | grep -q '^1$' || setprop persist.fastboot.enable 1; getprop persist.fastboot.enable",
+                    $"XML_FILE={xmlFile}; if [ -f \"\\$XML_FILE\" ]; then echo securitycenter_xml_found; else echo securitycenter_xml_missing; fi",
+                    $"XML_FILE={xmlFile}; if grep -q security_adb_install_enable \"\\$XML_FILE\"; then sed -i \"/security_adb_install_enable/s/false/true/\" \"\\$XML_FILE\" && echo adb_install_enable_set; else sed -i \"3a \\\\    <boolean name=\\\"security_adb_install_enable\\\" value=\\\"true\\\" />\" \"\\$XML_FILE\" && echo adb_install_enable_inserted; fi",
+                    $"XML_FILE={xmlFile}; if grep -q permcenter_install_intercept_enabled \"\\$XML_FILE\"; then sed -i \"/permcenter_install_intercept_enabled/s/true/false/\" \"\\$XML_FILE\" && echo install_intercept_disabled; else sed -i \"3a \\\\    <boolean name=\\\"permcenter_install_intercept_enabled\\\" value=\\\"false\\\" />\" \"\\$XML_FILE\" && echo install_intercept_inserted; fi",
+                    $"grep security_adb_install_enable \"\\$XML_FILE\"; grep permcenter_install_intercept_enabled \"\\$XML_FILE\"",
+                    "PROCESS_ID=$(pidof com.miui.securitycenter.remote); if [ -n \"\\$PROCESS_ID\" ]; then kill -9 \"\\$PROCESS_ID\" && echo securitycenter_remote_killed; else echo securitycenter_remote_not_running; fi"
+                };
+                foreach (var c in extraCmds)
+                {
+                    var (code, out_, err) = await RunProcessAsync(_adbExe, $"-s {serial} {prefix} \"{WrapShell(c)}\"", timeoutSeconds: 15);
                     if (code != 0) failed++;
                     sb.AppendLine($"> {c}: {(code == 0 ? "ok" : "fail")} {out_.Trim()}{err.Trim()}");
                 }
@@ -283,7 +355,7 @@ namespace WpfApp1
         }
 
         // ═══════════ 6. basic.readPartition: read back a partition via ADB root (dd → pull) ═══════════
-        private object BasicReadPartition(JsonElement args)
+        private async Task<object> BasicReadPartition(JsonElement args)
         {
             var partition = Str(args, "partition");
             var destDir = Str(args, "destDir");
@@ -292,6 +364,12 @@ namespace WpfApp1
             if (string.IsNullOrWhiteSpace(destDir)) throw new InvalidOperationException("缺少 destDir");
             destDir = SafePath.ValidateUserOutputDirectory(destDir, "destDir");
             var outputPath = SafePath.ValidateNewOutputFile(Path.Combine(destDir, partition + ".img"));
+
+            // Fail fast before the asynchronous task is detached: without root the
+            // dd read can never work, and returning ok=true would look like success.
+            var preflightSerial = await RequireSingleAdbSerialAsync();
+            await AdbRootPrefixAsync(preflightSerial);
+
             var cts = new CancellationTokenSource();
             _basicCts.Replace(cts);
             if (!_basicCts.TryGetToken(out var ct))
@@ -324,6 +402,7 @@ namespace WpfApp1
                         var (pc, pout, pe) = await RunProcessAsync(_adbExe, $"-s {serial} pull \"{remote}\" \"{outputPath}\"", cancellationToken: ct, timeoutSeconds: 0);
                         if (pc != 0) throw new InvalidOperationException("pull 失败: " + (pout + pe).Trim());
                         LogEvent("basic", "success", $"分区 {partition} 已回读 -> {outputPath}");
+                        PushEventSafe("basic.done", new { ok = true, subOperation = "read-partition", partition, path = outputPath });
                     }
                     finally
                     {
@@ -337,8 +416,16 @@ namespace WpfApp1
                         }
                     }
                 }
-                catch (OperationCanceledException) { LogEvent("basic", "warn", "回读已取消"); }
-                catch (Exception ex) { LogEvent("basic", "error", "回读失败: " + ex); }
+                catch (OperationCanceledException)
+                {
+                    LogEvent("basic", "warn", "回读已取消");
+                    PushEventSafe("basic.done", new { ok = false, subOperation = "read-partition", error = "已取消" });
+                }
+                catch (Exception ex)
+                {
+                    LogEvent("basic", "error", "回读失败: " + ex);
+                    PushEventSafe("basic.done", new { ok = false, subOperation = "read-partition", error = BridgeErrorText.Sanitize(ex.Message) });
+                }
                 finally
                 {
                     if (gateAcquired) DeviceOperationGate.Release();
@@ -349,13 +436,19 @@ namespace WpfApp1
         }
 
         // ═══════════ 7. basic.backupGpt: back up GPT (prefer the gpt partition; fall back to primary GPT plus trailing backup GPT) ═══════════
-        private object BasicBackupGpt(JsonElement args)
+        private async Task<object> BasicBackupGpt(JsonElement args)
         {
             var destDir = Str(args, "destDir");
             if (string.IsNullOrWhiteSpace(destDir)) throw new InvalidOperationException("缺少 destDir");
             destDir = SafePath.ValidateUserOutputDirectory(destDir, "destDir");
             var gptPath = SafePath.ValidateNewOutputFile(Path.Combine(destDir, "gpt.bin"));
             var gptBackupPath = SafePath.ValidateNewOutputFile(Path.Combine(destDir, "gpt_backup.bin"));
+
+            // Same fail-fast rule as basic.readPartition: no root means the dd copy
+            // cannot succeed, so reject synchronously instead of acking a doomed task.
+            var preflightSerial = await RequireSingleAdbSerialAsync();
+            await AdbRootPrefixAsync(preflightSerial);
+
             var cts = new CancellationTokenSource();
             _basicCts.Replace(cts);
             if (!_basicCts.TryGetToken(out var ct))
@@ -386,6 +479,7 @@ namespace WpfApp1
                         var (pc, pout, pe) = await RunProcessAsync(_adbExe, $"-s {serial} pull \"{remote}\" \"{gptPath}\"", cancellationToken: ct, timeoutSeconds: 0);
                         if (pc != 0) throw new InvalidOperationException("pull 失败: " + (pout + pe).Trim());
                         LogEvent("basic", "success", $"GPT 已备份 -> {gptPath}");
+                        PushEventSafe("basic.done", new { ok = true, subOperation = "backup-gpt", path = gptPath });
                     }
                     else
                     {
@@ -431,11 +525,30 @@ namespace WpfApp1
                         var (p2, o2, e2) = await RunProcessAsync(_adbExe, $"-s {serial} pull /sdcard/violet_gpt_backup.bin \"{gptBackupPath}\"", cancellationToken: ct, timeoutSeconds: 0);
                         if (p1 != 0 || p2 != 0)
                             throw new InvalidOperationException($"GPT 备份拉取失败: {(o1 + e1 + o2 + e2).Trim()}");
+                        try
+                        {
+                            ValidateBasicGptBackup(gptPath, gptBackupPath, sectorSize);
+                        }
+                        catch
+                        {
+                            try { File.Delete(gptPath); } catch { }
+                            try { File.Delete(gptBackupPath); } catch { }
+                            throw;
+                        }
                         LogEvent("basic", "success", $"GPT 主表+备份表已备份 -> {gptPath} / {gptBackupPath}");
+                        PushEventSafe("basic.done", new { ok = true, subOperation = "backup-gpt", path = gptPath, backupPath = gptBackupPath });
                     }
                 }
-                catch (OperationCanceledException) { LogEvent("basic", "warn", "备份已取消"); }
-                catch (Exception ex) { LogEvent("basic", "error", "备份失败: " + ex); }
+                catch (OperationCanceledException)
+                {
+                    LogEvent("basic", "warn", "备份已取消");
+                    PushEventSafe("basic.done", new { ok = false, subOperation = "backup-gpt", error = "已取消" });
+                }
+                catch (Exception ex)
+                {
+                    LogEvent("basic", "error", "备份失败: " + ex);
+                    PushEventSafe("basic.done", new { ok = false, subOperation = "backup-gpt", error = BridgeErrorText.Sanitize(ex.Message) });
+                }
                 finally
                 {
                     if (!string.IsNullOrEmpty(serial))
@@ -458,6 +571,43 @@ namespace WpfApp1
             return new { ok = true };
         }
 
+        // Validates the fallback GPT copy before it is reported as a backup. The
+        // emulator/loop images used in acceptance have no GPT at LBA0..33; copying
+        // 34 sectors would otherwise "succeed" with a boot sector, so the primary
+        // and backup headers and both entry arrays must pass the same CRC checks
+        // used by the visual-flash GPT reader.
+        private static void ValidateBasicGptBackup(string primaryPath, string backupPath, int sectorSize)
+        {
+            var primary = File.ReadAllBytes(primaryPath);
+            var headerOffset = sectorSize;
+            if (sectorSize <= 0 || primary.Length < headerOffset + 92 ||
+                Encoding.ASCII.GetString(primary, headerOffset, 8) != "EFI PART")
+                throw new InvalidDataException("主 GPT Header 签名无效，设备可能没有 GPT 分区表");
+
+            var entryLba = BinaryPrimitives.ReadUInt64LittleEndian(primary.AsSpan(headerOffset + 72, 8));
+            var entryCount = BinaryPrimitives.ReadUInt32LittleEndian(primary.AsSpan(headerOffset + 80, 4));
+            var entrySize = BinaryPrimitives.ReadUInt32LittleEndian(primary.AsSpan(headerOffset + 84, 4));
+            VfValidateGptHeaderAndEntries(
+                primary,
+                checked((int)(entryLba * (ulong)sectorSize)),
+                sectorSize,
+                entryCount,
+                entrySize);
+
+            var backup = File.ReadAllBytes(backupPath);
+            var backupHeaderOffset = 32 * sectorSize;
+            if (backup.Length < backupHeaderOffset + 92 ||
+                Encoding.ASCII.GetString(backup, backupHeaderOffset, 8) != "EFI PART")
+                throw new InvalidDataException("备份 GPT Header 签名无效");
+            VfValidateGptHeaderAndEntries(
+                backup,
+                0,
+                sectorSize,
+                entryCount,
+                entrySize,
+                backupHeaderOffset);
+        }
+
         // ═══════════ 8. basic.xiaomiFlash: official Xiaomi fastboot flash (per-partition fastboot + optional data wipe/relock) ═══════════
         private object BasicXiaomiFlash(JsonElement args)
         {
@@ -472,11 +622,12 @@ namespace WpfApp1
                 throw new InvalidOperationException("必须填写期望机型代号：不允许在未绑定机型的情况下整包刷写");
             if (!Regex.IsMatch(expectedProduct, @"^[A-Za-z0-9_\-]{1,64}$"))
                 throw new InvalidOperationException("期望机型代号包含非法字符");
-            // Confirm word combines the base token with optional BL-LOCK (relock) and
-            // SKIP-ARB-CHECK (explicit anti-rollback override). The parser rejects a missing
-            // base token or a relock/override that does not match the requested flags.
+            // Confirm word combines the base token with optional WIPE-DATA (data wipe),
+            // BL-LOCK (relock) and SKIP-ARB-CHECK (explicit anti-rollback override). The
+            // parser rejects a missing base token or a wipe/relock/override that does not
+            // match the requested flags.
             var skipArbCheck = false;
-            WebUIWindow.ValidateXiaomiFlashConfirm(Str(args, "confirm", ""), lockBl, out skipArbCheck);
+            WebUIWindow.ValidateXiaomiFlashConfirm(Str(args, "confirm", ""), clearData, lockBl, out skipArbCheck);
             var cts = new CancellationTokenSource();
             _basicCts.Replace(cts);
             if (!_basicCts.TryGetToken(out var ct))

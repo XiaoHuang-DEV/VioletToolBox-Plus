@@ -13,7 +13,8 @@ namespace VioletToolBox.Tests;
 public sealed class OugaProductBindingTests
 {
     private static readonly List<string> BootloaderPackage = new() { "abl", "xbl", "tz", "bootloader" };
-    private static readonly List<string> DataOnlyPackage = new() { "super", "userdata" };
+    private static readonly List<string> BootChainPackage = new() { "boot", "init_boot", "vendor_boot", "dtbo", "vbmeta", "super" };
+    private static readonly List<string> DataOnlyPackage = new() { "userdata", "metadata", "cache" };
 
     [Fact]
     public void BootloaderPackage_MismatchedProduct_Rejected()
@@ -91,6 +92,34 @@ public sealed class OugaProductBindingTests
         WebUIWindow.VerifyOugaProductBinding(DataOnlyPackage, null, true, "product: whatever");
     }
 
+    [Theory]
+    [InlineData("boot")]
+    [InlineData("init_boot")]
+    [InlineData("vendor_boot")]
+    [InlineData("dtbo")]
+    [InlineData("vbmeta")]
+    [InlineData("vbmeta_system")]
+    [InlineData("vbmeta_vendor")]
+    [InlineData("super")]
+    [InlineData("modem")]
+    [InlineData("recovery")]
+    public void BootChainAndSystemImages_RequireProductBinding(string partition)
+    {
+        var package = new List<string> { partition };
+        Assert.True(WebUIWindow.OugaPackageRequiresProductBinding(package));
+        Assert.Throws<InvalidOperationException>(() =>
+            WebUIWindow.ValidateOugaExpectedProduct(package, null));
+        Assert.Throws<InvalidOperationException>(() =>
+            WebUIWindow.VerifyOugaProductBinding(package, null, true, "product: whatever"));
+    }
+
+    [Fact]
+    public void BootChainPackage_WithoutExpectedProduct_RejectedAtPreDeviceCheck()
+    {
+        Assert.Throws<InvalidOperationException>(() =>
+            WebUIWindow.ValidateOugaExpectedProduct(BootChainPackage, ""));
+    }
+
     [Fact]
     public void SlotSuffix_BootloaderPartition_StillRequiresBinding()
     {
@@ -133,7 +162,7 @@ public sealed class OugaProductBindingTests
         var package = new List<(string Name, ulong ImageSize)>
         {
             ("persist", 4096UL),
-            ("super", 2UL * 1024 * 1024 * 1024),
+            ("userdata", 2UL * 1024 * 1024 * 1024),
         };
         var evaluation = WholeRomPolicy.Evaluate(package, EmptyCapacities);
         Assert.Contains("persist", evaluation.SkippedPartitions, StringComparer.OrdinalIgnoreCase);
@@ -145,6 +174,13 @@ public sealed class OugaProductBindingTests
             .ToList();
         Assert.DoesNotContain("persist", remaining, StringComparer.OrdinalIgnoreCase);
         WebUIWindow.ValidateOugaCapacityTable(remaining, EmptyCapacities);
+    }
+
+    [Fact]
+    public void EmptyCapacityTable_SuperTarget_IsRejected()
+    {
+        Assert.Throws<InvalidOperationException>(() =>
+            WebUIWindow.ValidateOugaCapacityTable(new List<string> { "super" }, EmptyCapacities));
     }
 
     [Fact]

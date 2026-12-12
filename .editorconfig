@@ -155,16 +155,6 @@ dotnet_diagnostic.CA1835.severity = none
 # CA2016 : persistence/log write deliberately does not observe the caller token so the record is flushed before unwinding
 dotnet_diagnostic.CA2016.severity = none
 
-[src/EdlCore/RawProgramXmlProcessor.cs]
-# CA1304 : locale-sensitive string API for UI/log/file-name text; invariant culture would change Chinese output
-dotnet_diagnostic.CA1304.severity = none
-# CA1305 : locale-sensitive formatting for UI/log/local file names; wire-format numbers are formatted explicitly
-dotnet_diagnostic.CA1305.severity = none
-# CA1311 : culture-sensitive case conversion for UI text; invariant casing would alter Chinese-facing output
-dotnet_diagnostic.CA1311.severity = none
-# CA1862 : case-insensitive comparison form kept for parity with the reference parser
-dotnet_diagnostic.CA1862.severity = none
-
 [src/EdlCore/SuperMergeService.cs]
 # CA1822 : handler kept as an instance member so the single bridge dispatch table resolves uniformly
 dotnet_diagnostic.CA1822.severity = none
@@ -213,8 +203,10 @@ dotnet_diagnostic.CA1870.severity = none
 # CA1838 : P/Invoke StringBuilder marshalling retained for the existing Win32 signature
 dotnet_diagnostic.CA1838.severity = none
 
-[src/PayloadDumper/Core/BsDiff.cs]
-# CA1707 : legacy assembly name (violet_payload) and root namespace (Payload_Dumper_C_) are kept for binary and tooling compatibility.
+[src/PayloadDumper/**/*.cs]
+# CA1707 : legacy assembly name (violet_payload) and root namespace (Payload_Dumper_C_) are kept for binary and tooling
+# compatibility. The diagnostic is reported once per compilation on whichever file the compiler visits first, so the
+# suppression has to cover the whole project instead of a single file.
 dotnet_diagnostic.CA1707.severity = none
 
 # --- Format and lifetime exceptions (kept out of the generated block above) ---
@@ -246,6 +238,10 @@ dotnet_diagnostic.CA1068.severity = none
 
 [src/Bridge/WebUIBridge.Basic.cs]
 # CA1001 : WebUIWindow lifetime is owned by Application; CTS slots are cleared when the window closes.
+dotnet_diagnostic.CA1001.severity = none
+
+[src/Bridge/WebUIBridge.AppOps.cs]
+# CA1001 : same partial WebUIWindow; CTS slots are cleared when the window closes.
 dotnet_diagnostic.CA1001.severity = none
 
 [src/EdlCore/SuperMergeService.cs]
@@ -366,6 +362,22 @@ dotnet_diagnostic.CA1707.severity = none
 dotnet_diagnostic.CA1861.severity = none
 
 [tests/VioletToolBox.Tests/DoneEventContractTests.cs]
+# CA1707 : test names use the Method_Scenario_Expectation convention
+dotnet_diagnostic.CA1707.severity = none
+
+[tests/VioletToolBox.Tests/RomLinkClassifierTests.cs]
+# CA1707 : test names use the Method_Scenario_Expectation convention
+dotnet_diagnostic.CA1707.severity = none
+
+[tests/VioletToolBox.Tests/LenovoPackageMatcherTests.cs]
+# CA1707 : test names use the Method_Scenario_Expectation convention
+dotnet_diagnostic.CA1707.severity = none
+
+[tests/VioletToolBox.Tests/DriverListParserTests.cs]
+# CA1707 : test names use the Method_Scenario_Expectation convention
+dotnet_diagnostic.CA1707.severity = none
+
+[tests/VioletToolBox.Tests/RomOutputPathTests.cs]
 # CA1707 : test names use the Method_Scenario_Expectation convention
 dotnet_diagnostic.CA1707.severity = none
 
@@ -492,5 +504,15 @@ dotnet_diagnostic.CA1707.severity = none
 dotnet_diagnostic.CA1861.severity = none
 
 [tests/VioletToolBox.Tests/PartitionGuardSlotTests.cs]
+# CA1707 : test names use the Method_Scenario_Expectation convention
+dotnet_diagnostic.CA1707.severity = none
+
+[tests/VioletToolBox.Tests/AvbRebuilderTests.cs]
+# CA1707 : test names use the Method_Scenario_Expectation convention
+dotnet_diagnostic.CA1707.severity = none
+# CA1861 : small constant list fixture argument
+dotnet_diagnostic.CA1861.severity = none
+
+[tests/VioletToolBox.Tests/ToolRegistryContractTests.cs]
 # CA1707 : test names use the Method_Scenario_Expectation convention
 dotnet_diagnostic.CA1707.severity = none

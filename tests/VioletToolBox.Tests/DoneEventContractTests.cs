@@ -30,6 +30,8 @@ public sealed class DoneEventContractTests
         DoneEventContract.OperationEdl,
         DoneEventContract.OperationDowngrade,
         DoneEventContract.OperationVisualFlash,
+        DoneEventContract.OperationRom,
+        DoneEventContract.OperationAvb,
     };
 
     [Theory]

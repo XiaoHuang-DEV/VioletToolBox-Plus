@@ -411,6 +411,28 @@ public static class ZipStoredEntryLocator
         throw new FileNotFoundException($"ZIP 中未找到以 {entrySuffix} 结尾的条目");
     }
 
+    /// <summary>
+    /// Lists central-directory entries when the source is a ZIP; returns null for non-ZIP
+    /// input instead of throwing, so callers can branch into the generic ZIP mode.
+    /// </summary>
+    public static async ValueTask<IReadOnlyList<ZipEntryInfo>?> TryListEntriesAsync(
+        IRandomAccessReader file,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await ListEntriesAsync(file, cancellationToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
     public static async ValueTask<IReadOnlyList<ZipEntryInfo>> ListEntriesAsync(
         IRandomAccessReader file,
         CancellationToken cancellationToken)

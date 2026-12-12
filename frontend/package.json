@@ -8,7 +8,8 @@
     "build": "tsc -b && vite build",
     "preview": "vite preview",
     "lint": "eslint .",
-    "test": "node --experimental-strip-types --test tests/logic.test.ts tests/r3s5.test.ts tests/doneBuffer.test.ts tests/twrpWatchdog.test.ts"
+    "check:i18n": "node scripts/check-i18n.mjs",
+    "test": "node --experimental-strip-types --test tests/logic.test.ts tests/r3s5.test.ts tests/doneBuffer.test.ts tests/twrpWatchdog.test.ts tests/fs.test.ts tests/patchPlan.test.ts"
   },
   "dependencies": {
     "@heroui/react": "^3.2.6",

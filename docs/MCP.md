@@ -11,7 +11,7 @@ stdio 传输，无窗口
 
 ## 工具
 
-76 个桥接工具，加 `violet_get_events` 元工具，共 77 个
+94 个桥接工具，加 `violet_get_events` 元工具，共 95 个
 清单与 JSON Schema 以 `src/MCP/ToolRegistry.cs` 为准
 桥接复用 `WebUIWindow.InvokeBridgeAsync`，与前端同一套执行路径
 
@@ -44,8 +44,12 @@ stdio 传输，无窗口
 - `edl.forceOem`：`CONFIRM-UNLOCK`，擦除 frp 强开 OEM
 - `edl.writeGpt`：`WRITE-GPT`
 - `edl.formatLun`：`FORMAT-LUN<n>`，LUN0 直接拒绝
-- `ouga.flashStart`：`OUGA-FLASH`，含引导分区时必须传 `expectedProduct`
-- `basic.xiaomiFlash`：`XIAOMI-FLASH`，回锁加 `BL-LOCK`，跳过 anti 核对加 `SKIP-ARB-CHECK`
+- `ouga.flashStart`：`OUGA-FLASH`，含引导分区时必须传 `expectedProduct`；`aftersalesMode` 显式三态 `fb`/`fbd`/`brick`，与旧布尔开关互斥
+- `basic.xiaomiFlash`：`XIAOMI-FLASH`，清除数据追加 `WIPE-DATA`，回锁加 `BL-LOCK`，跳过 anti 核对加 `SKIP-ARB-CHECK`
+- `ouga.arb_check`：只读，无确认词；设备回读需 root，不写入任何 ARB 分区
+- 未注册进 MCP 的后端破坏性入口同样带确认词二次校验：FBD 修复 `OUGA-FBD-FIX`、全自动救砖 `OUGA-BRICK`（仅前端交互入口，不暴露给 MCP）
+- 脱机修补 / 全自动 ROOT 的破坏性入口不进 MCP；只读规划工具 `patch.schemes`、`patch.planOffline`、`patch.autoRootProbe`、`root.detectManager` 仅做识别与资源核对，不执行 PE、不写设备。修补镜像刷写独立走 `FLASH-BOOT` 并经 `GuardPartitionWrite`，仅放行 boot / init_boot
+- `avb_analyze`（`avb.analyze`）：只读解析 vbmeta 头部与描述符，返回主公钥/链式公钥位数与 SHA-256、方案判定；不修改文件、不访问设备。破坏性离线重签 `avb.sign` 不进 MCP，仅前端入口，需确认词 `AVB-SIGN`、后端二次校验、`GuardAvbLocalRewrite` 放行清单（vbmeta / vbmeta_system / boot / init_boot），写前备份原镜像、写后回读校验
 - `repair.run`：先走前端交互确认；`SUPER-MISMATCH` 仅用于 Super 尺寸不符的人工豁免
 
 详细分区守卫与残余风险见 `docs/DEVICE-SAFETY.md`

@@ -138,7 +138,7 @@ export default function MCPAgent() {
     <>
     <div className="mx-auto max-w-[1400px] px-6 py-6">
       {/* Header */}
-      <div className="mb-6 flex items-start justify-between">
+      <div className="mb-4 flex items-start justify-between">
         <div>
           <h1 className="page-title">MCP Agent 接入</h1>
           <p className="page-subtitle max-w-[820px]">
@@ -165,7 +165,7 @@ export default function MCPAgent() {
       </div>
 
       {/* Launch method + connection config */}
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+      <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
         {/* Launch command */}
         <Card>
           <Card.Header>
@@ -188,6 +188,14 @@ export default function MCPAgent() {
             </Alert>
             <div className="flex gap-2">
               <CopyBtn text={`${EXE_COMMAND} --mcp-stdio`} label="复制启动命令" />
+            </div>
+            <div className="rounded-xl border border-foreground/10 bg-foreground/[0.02] p-3 text-[11.5px] leading-relaxed text-foreground/50">
+              <p className="mb-1.5 font-medium text-foreground/65">接入步骤</p>
+              <ol className="list-decimal space-y-1 ps-4">
+                <li>复制启动命令，确认 exe 的实际路径。</li>
+                <li>把右侧 mcpServers 配置写入 Agent 的配置文件。</li>
+                <li>重启 Agent，在工具列表中确认 violet-toolbox 已加载。</li>
+              </ol>
             </div>
           </Card.Content>
         </Card>
@@ -222,7 +230,7 @@ export default function MCPAgent() {
       </div>
 
       {/* Security notes */}
-      <Card className="mt-4">
+      <Card className="mt-3">
         <Card.Header>
           <h2 className="card__title flex items-center gap-2 text-[15px]">
             <ShieldCheck size={16} className="text-accent" /> 安全闸：破坏性操作必须带确认词
@@ -260,7 +268,7 @@ export default function MCPAgent() {
       </Card>
 
       {/* Tool list */}
-      <Card className="mt-4">
+      <Card className="mt-3">
         <Card.Header>
           <h2 className="card__title flex items-center gap-2 text-[15px]">
             <Braces size={16} className="text-accent" /> 工具清单（tools/list）

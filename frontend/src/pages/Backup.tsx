@@ -32,6 +32,7 @@ import {
 } from "lucide-react";
 import { PageEmpty } from "../components/PageEmpty";
 import { api, DeviceInfo, EMPTY_DEVICE } from "../lib/api";
+import { useI18n } from "../i18n";
 import { parseContactQueryLine } from "../lib/contacts";
 import { sanitizeDeviceFileName } from "../lib/devicePath";
 
@@ -97,11 +98,67 @@ function hasExt(name: string, exts: string[]) {
   return isSafeDeviceFileName(name) && exts.some((e) => n.endsWith(e));
 }
 
+// 4-slot concurrency gate for photo thumbnails: the fs.preview channel pulls one
+// base64 payload at a time; the queue bounds parallel fetches and releases slots
+// in order. Unmounted thumbs still release their slot when the promise settles.
+const previewQueue: (() => void)[] = [];
+let previewActive = 0;
+
+function acquirePreviewSlot(run: () => void) {
+  if (previewActive < 4) {
+    previewActive++;
+    run();
+    return;
+  }
+  previewQueue.push(run);
+}
+
+function releasePreviewSlot() {
+  const next = previewQueue.shift();
+  if (next) next();
+  else previewActive--;
+}
+
+/** Lazy thumbnail for one photo; cancels on unmount/tab switch. */
+function PhotoThumb({ item }: { item: FileItem }) {
+  const [url, setUrl] = useState<string | null>(null);
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    acquirePreviewSlot(() => {
+      api
+        .fsPreview(item.phonePath)
+        .then((r) => {
+          releasePreviewSlot();
+          if (cancelled) return;
+          if (r.ok && r.data && r.mime) setUrl(`data:${r.mime};base64,${r.data}`);
+          else setFailed(true);
+        })
+        .catch(() => {
+          releasePreviewSlot();
+          if (!cancelled) setFailed(true);
+        });
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [item.phonePath]);
+
+  if (url) {
+    return <img src={url} alt={item.name} className="h-16 w-full rounded-lg object-cover" />;
+  }
+  if (failed) return <FileText size={20} className="text-foreground/35" />;
+  return <div className="h-16 w-full animate-pulse rounded-lg bg-foreground/10" />;
+}
+
 export default function Backup() {
+  const { t } = useI18n();
   const [dev, setDev] = useState<DeviceInfo>(EMPTY_DEVICE);
   const [adbPath, setAdbPath] = useState<string | null>(null);
   const [adbPending, setAdbPending] = useState(false);
   const [mode, setMode] = useState<Mode>("photos");
+  const kindLabel = () => t(mode === "photos" ? "backup.kind.photos" : "backup.kind.videos");
   const [files, setFiles] = useState<FileItem[]>([]);
   const [loadingList, setLoadingList] = useState(false);
   const [destDir, setDestDir] = useState("");
@@ -145,18 +202,18 @@ export default function Backup() {
       const r = await api.toolPaths();
       if (r?.adb) {
         setAdbPath(r.adb);
-        pushLog("success", `ADB：${r.adb}`);
+        pushLog("success", t("backup.log.adbFound", { path: r.adb }));
         return r.adb;
       }
-      pushLog("warn", "tool.paths 未返回 adb 路径");
+      pushLog("warn", t("backup.log.adbMissing"));
       return null;
     } catch (e) {
-      pushLog("error", `获取 ADB 路径失败：${(e as Error).message}`);
+      pushLog("error", t("backup.log.adbResolveFailed", { error: (e as Error).message }));
       return null;
     } finally {
       setAdbPending(false);
     }
-  }, [adbPath, pushLog]);
+  }, [adbPath, pushLog, t]);
 
   /* ===== Photo/video file list (adb shell ls) ===== */
   const loadList = async () => {
@@ -167,7 +224,7 @@ export default function Backup() {
     const items: FileItem[] = [];
     try {
       if (mode === "photos") {
-        pushLog("info", `正在列出 ${PHOTO_DIR} ...`);
+        pushLog("info", t("backup.log.listing", { dir: PHOTO_DIR }));
         const r = await api.exec(adb, ["shell", "ls", PHOTO_DIR]);
         for (const line of (r.out || "").split(/\r?\n/)) {
           const name = line.trim();
@@ -178,7 +235,7 @@ export default function Backup() {
       } else {
         for (const dir of VIDEO_DIRS) {
           try {
-            pushLog("info", `正在列出 ${dir} ...`);
+            pushLog("info", t("backup.log.listing", { dir }));
             const r = await api.exec(adb, ["shell", "ls", dir]);
             if (r.code !== 0 || (r.out || "").includes("No such file")) continue;
             for (const line of (r.out || "").split(/\r?\n/)) {
@@ -195,11 +252,11 @@ export default function Backup() {
       pushLog(
         items.length ? "success" : "warn",
         items.length
-          ? `共列出 ${items.length} 个${mode === "photos" ? "图片" : "视频"}文件`
-          : "未找到匹配的文件"
+          ? t("backup.log.listed", { count: items.length, kind: kindLabel() })
+          : t("backup.log.noneFound")
       );
     } catch (e) {
-      pushLog("error", `列出文件失败：${(e as Error).message}`);
+      pushLog("error", t("backup.log.listFailed", { error: (e as Error).message }));
     }
     setLoadingList(false);
   };
@@ -210,12 +267,12 @@ export default function Backup() {
   const startBackup = async () => {
     const selected = files.filter((f) => f.selected);
     if (selected.length === 0) {
-      pushLog("warn", `请先勾选要备份的${mode === "photos" ? "图片" : "视频"}`);
+      pushLog("warn", t("backup.log.pickBackupFirst", { kind: kindLabel() }));
       return;
     }
     let targetDir = destDir;
     if (!targetDir) {
-      const r = await api.folderPick(`选择${mode === "photos" ? "图片" : "视频"}保存位置`);
+      const r = await api.folderPick(t("backup.pick.saveTitle", { kind: kindLabel() }));
       if (!r?.path) return;
       targetDir = r.path;
       setDestDir(targetDir);
@@ -228,7 +285,7 @@ export default function Backup() {
     setTotal(selected.length);
     let okCount = 0;
     const fails: string[] = [];
-    pushLog("info", `开始备份 ${selected.length} 个文件到 ${targetDir} ...`);
+    pushLog("info", t("backup.log.backupStart", { count: selected.length, dir: targetDir }));
 
     for (const f of selected) {
       const localPath = `${targetDir.replace(/[\\/]+$/, "")}\\${f.name}`;
@@ -239,23 +296,23 @@ export default function Backup() {
           pushLog("success", `✓ ${f.name}`);
         } else {
           fails.push(f.name);
-          pushLog("error", `✗ ${f.name}：${(r.err || r.out || "未知错误").trim()}`);
+          pushLog("error", t("backup.log.itemFailed", { name: f.name, error: (r.err || r.out || t("backup.log.unknownError")).trim() }));
         }
       } catch (e) {
         fails.push(f.name);
-        pushLog("error", `✗ ${f.name}：${(e as Error).message}`);
+        pushLog("error", t("backup.log.itemFailed", { name: f.name, error: (e as Error).message }));
       }
       setDone((d) => d + 1);
     }
 
     pushLog(
       fails.length === 0 ? "success" : "warn",
-      `备份完成：成功 ${okCount}，失败 ${fails.length}，保存到 ${targetDir}`
+      t("backup.log.backupDone", { ok: okCount, failed: fails.length, dir: targetDir })
     );
     if (fails.length === 0) {
-      toastOk(`备份完成：成功 ${okCount} 个文件`);
+      toastOk(t("backup.toast.backupDone", { ok: okCount }));
     } else {
-      toastDanger(`备份部分失败：成功 ${okCount}，失败 ${fails.length}`, targetDir);
+      toastDanger(t("backup.toast.backupPartial", { ok: okCount, failed: fails.length }), targetDir);
     }
     setRunning(false);
   };
@@ -265,7 +322,7 @@ export default function Backup() {
     const adb = await ensureAdb();
     if (!adb) return;
     setRunning(true);
-    pushLog("info", "正在从手机读取联系人数据...");
+    pushLog("info", t("backup.log.readingContacts"));
     try {
       const r = await api.exec(adb, CONTACTS_QUERY);
       const rows: ContactRow[] = [];
@@ -274,26 +331,26 @@ export default function Backup() {
         if (parsed) rows.push(parsed);
       }
       setContacts(rows);
-      pushLog(rows.length ? "success" : "warn", `读取到 ${rows.length} 个联系人`);
+      pushLog(rows.length ? "success" : "warn", t("backup.log.contactsRead", { count: rows.length }));
     } catch (e) {
-      pushLog("error", `读取联系人失败：${(e as Error).message}`);
+      pushLog("error", t("backup.log.contactsReadFailed", { error: (e as Error).message }));
     }
     setRunning(false);
   };
 
   /* ===== Contacts restore: pick the VCF file ===== */
   const pickVcf = async () => {
-    const r = await api.filePick("选择要恢复的通讯录文件", "VCF 文件 (*.vcf)|*.vcf|所有文件 (*.*)|*.*");
+    const r = await api.filePick(t("backup.pick.vcfTitle"), t("backup.filter.vcf"));
     if (r?.path) {
       setVcfPath(r.path);
-      pushLog("info", `已选择 ${r.path}`);
+      pushLog("info", t("backup.log.pickedVcf", { path: r.path }));
     }
   };
 
   /* ===== Contacts restore: adb push the VCF to /sdcard/ ===== */
   const uploadVcf = async () => {
     if (!vcfPath) {
-      pushLog("warn", "请先选择要还原的 .vcf 文件");
+      pushLog("warn", t("backup.log.pickVcfFirst"));
       return;
     }
     const adb = await ensureAdb();
@@ -301,42 +358,42 @@ export default function Backup() {
     const rawName = vcfPath.split(/[\\/]/).pop() || "contacts.vcf";
     const fileName = sanitizeDeviceFileName(rawName);
     if (fileName !== rawName) {
-      pushLog("warn", "文件名含非法字符，已回退为 contacts.vcf");
+      pushLog("warn", t("backup.log.fileNameFallback"));
     }
     setRunning(true);
-    pushLog("info", `正在上传 ${fileName} 到手机 /sdcard/ ...`);
+    pushLog("info", t("backup.log.uploading", { fileName }));
     try {
       const up = await api.exec(adb, ["push", vcfPath, `/sdcard/${fileName}`], "ADB-TRANSFER");
       if (up.code === 0 && !(up.err || "").includes("error")) {
-        pushLog("success", `通讯录文件已上传到手机 /sdcard/${fileName}，请在手机上打开导入`);
+        pushLog("success", t("backup.log.vcfUploaded", { fileName }));
       } else {
-        pushLog("error", `上传失败：${(up.err || up.out || "未知错误").trim()}`);
+        pushLog("error", t("backup.log.uploadFailed", { error: (up.err || up.out || t("backup.log.unknownError")).trim() }));
       }
     } catch (e) {
-      pushLog("error", `上传失败：${(e as Error).message}`);
+      pushLog("error", t("backup.log.uploadFailed", { error: (e as Error).message }));
     }
     setRunning(false);
   };
 
   /* ===== Contacts VCF export (content query builds the VCF, push/pull, then parse VCARD count) ===== */
   const exportVcf = async () => {
-    const r = await api.folderPick("选择 VCF 保存位置");
+    const r = await api.folderPick(t("backup.pick.vcfSaveTitle"));
     if (!r?.path) return;
     const savePath = `${r.path.replace(/[\\/]+$/, "")}\\contacts.vcf`;
     setRunning(true);
-    pushLog("info", "正在从手机导出通讯录 VCF ...");
+    pushLog("info", t("backup.log.exporting"));
     try {
       const res = await api.contactsExportVcf(savePath);
       if (res.ok) {
-        pushLog("success", `通讯录导出成功：共 ${res.count} 个联系人，已保存到 ${savePath}`);
-        toastOk(`通讯录导出成功：${res.count} 个联系人`, savePath);
+        pushLog("success", t("backup.log.exportDone", { count: res.count, path: savePath }));
+        toastOk(t("backup.toast.exportDone", { count: res.count }), savePath);
       } else {
-        pushLog("error", `导出失败：${res.error || "未知错误"}`);
-        toastDanger("通讯录导出失败", res.error || "未知错误");
+        pushLog("error", t("backup.log.exportFailed", { error: res.error || t("backup.log.unknownError") }));
+        toastDanger(t("backup.toast.exportFailed"), res.error || t("backup.log.unknownError"));
       }
     } catch (e) {
-      pushLog("error", `导出失败：${(e as Error).message}`);
-      toastDanger("通讯录导出失败", (e as Error).message);
+      pushLog("error", t("backup.log.exportFailed", { error: (e as Error).message }));
+      toastDanger(t("backup.toast.exportFailed"), (e as Error).message);
     }
     setRunning(false);
   };
@@ -355,40 +412,40 @@ export default function Backup() {
       {/* Header: title on the left, status group on the right */}
       <div className="mb-4 flex items-start justify-between">
         <div>
-          <h1 className="page-title">备份助手</h1>
+          <h1 className="page-title">{t("backup.title")}</h1>
           <p className="page-subtitle">
-            通过 ADB 拉取手机照片、视频，导出与还原通讯录
+            {t("backup.subtitle")}
           </p>
         </div>
         <div className="flex items-center gap-2">
           <Chip color={dev.connected ? "success" : "default"} variant="soft" size="md">
             <Smartphone size={13} className="mr-1" />
-            {dev.connected ? dev.serial || "ADB 已连接" : "ADB 未连接"}
+            {dev.connected ? dev.serial || t("backup.chip.connected") : t("backup.chip.disconnected")}
           </Chip>
           <Chip color={adbChip} variant="soft" size="md">
-            {adbPath ? "ADB 就绪" : "ADB 未配置"}
+            {adbPath ? t("backup.chip.ready") : t("backup.chip.notConfigured")}
           </Chip>
         </div>
       </div>
 
-      <div className="flex min-h-0 flex-col gap-4">
-        <div className="grid grid-cols-[minmax(0,1fr)_320px] gap-4">
+      <div className="flex min-h-0 flex-col gap-3">
+        <div className="grid grid-cols-[minmax(0,1fr)_320px] gap-3">
           {/* ===== Main column: core content (tabs + list) ===== */}
           <Card className="flex min-w-0 flex-col">
             <Card.Header className="flex-col items-stretch gap-3">
               <Tabs variant="secondary" selectedKey={mode} onSelectionChange={(k) => setMode(k as Mode)}>
-                <Tabs.List aria-label="备份分类">
+                <Tabs.List aria-label={t("backup.tabs.aria")}>
                   <Tabs.Tab id="photos">
                     <Images size={14} className="mr-1.5" />
-                    照片备份
+                    {t("backup.tabs.photos")}
                   </Tabs.Tab>
                   <Tabs.Tab id="videos">
                     <Video size={14} className="mr-1.5" />
-                    视频备份
+                    {t("backup.tabs.videos")}
                   </Tabs.Tab>
                   <Tabs.Tab id="contacts">
                     <BookUser size={14} className="mr-1.5" />
-                    通讯录
+                    {t("backup.tabs.contacts")}
                   </Tabs.Tab>
                 </Tabs.List>
               </Tabs>
@@ -398,25 +455,25 @@ export default function Backup() {
                   <>
                     <Button variant="secondary" size="sm" onPress={loadList} isDisabled={loadingList || running}>
                       <RefreshCw size={13} className={loadingList ? "animate-spin" : ""} />
-                      加载文件列表
+                      {t("backup.button.loadList")}
                     </Button>
                     <Button variant="tertiary" size="sm" onPress={() => setAll(true)} isDisabled={files.length === 0}>
                       <CheckSquare size={13} />
-                      全选
+                      {t("backup.button.selectAll")}
                     </Button>
                     <Button variant="tertiary" size="sm" onPress={() => setAll(false)} isDisabled={files.length === 0}>
                       <Square size={13} />
-                      清除
+                      {t("backup.button.clear")}
                     </Button>
                     <Chip color="accent" variant="soft" size="sm" className="ml-auto">
-                      已选 {selectedCount} / {files.length}
+                      {t("backup.chip.selected", { selected: selectedCount, total: files.length })}
                     </Chip>
                   </>
                 ) : (
                   <>
                     <Button variant="secondary" size="sm" onPress={readContacts} isDisabled={running}>
                       <RefreshCw size={13} />
-                      读取联系人
+                      {t("backup.button.readContacts")}
                     </Button>
                   </>
                 )}
@@ -433,14 +490,40 @@ export default function Backup() {
                       <Video size={22} className="text-foreground/25" />
                     )}
                     <p className="text-[12.5px] text-foreground/45">
-                      点击「加载文件列表」读取手机{mode === "photos" ? "照片" : "视频"}
+                      {t("backup.empty.loadHint", { kind: kindLabel() })}
                     </p>
+                  </div>
+                ) : mode === "photos" ? (
+                  <div className="grid grid-cols-3 gap-2 sm:grid-cols-4 md:grid-cols-6">
+                    {files.map((f) => (
+                      <button
+                        key={f.phonePath}
+                        type="button"
+                        onClick={() =>
+                          setFiles((fs) =>
+                            fs.map((x) => (x.phonePath === f.phonePath ? { ...x, selected: !x.selected } : x))
+                          )
+                        }
+                        className={[
+                          "flex flex-col items-center gap-1 rounded-xl border p-2 text-center transition-colors",
+                          f.selected
+                            ? "border-accent bg-accent/5"
+                            : "border-foreground/10 hover:border-foreground/20",
+                        ].join(" ")}
+                      >
+                        <PhotoThumb item={f} />
+                        <span className="w-full truncate text-[11px] text-foreground/70" title={f.name}>
+                          {f.name}
+                        </span>
+                        <span className="text-[10px] text-foreground/40">{f.selected ? t("backup.grid.selected") : " "}</span>
+                      </button>
+                    ))}
                   </div>
                 ) : (
                   <Table className="text-[12.5px]">
                     <Table.ScrollContainer className="overflow-auto">
                       <Table.Content
-                        aria-label={mode === "photos" ? "照片文件列表" : "视频文件列表"}
+                        aria-label={t("backup.videoListAria")}
                         selectionMode="multiple"
                         selectedKeys={new Set(files.filter((f) => f.selected).map((f) => f.phonePath))}
                         onSelectionChange={(keys) => {
@@ -452,16 +535,14 @@ export default function Backup() {
                         }}
                       >
                         <Table.Header>
-                          <Table.Column id="name">文件名</Table.Column>
-                          {mode === "videos" && <Table.Column id="dir">来源目录</Table.Column>}
+                          <Table.Column id="name">{t("backup.table.fileName")}</Table.Column>
+                          <Table.Column id="dir">{t("backup.table.sourceDir")}</Table.Column>
                         </Table.Header>
                         <Table.Body>
                           {files.map((f) => (
                             <Table.Row key={f.phonePath} id={f.phonePath}>
                               <Table.Cell>{f.name}</Table.Cell>
-                              {mode === "videos" && (
-                                <Table.Cell>{f.phonePath.replace(f.name, "")}</Table.Cell>
-                              )}
+                              <Table.Cell>{f.phonePath.replace(f.name, "")}</Table.Cell>
                             </Table.Row>
                           ))}
                         </Table.Body>
@@ -473,16 +554,16 @@ export default function Backup() {
                 <div className="flex h-full min-h-44 flex-col items-center justify-center gap-2 text-center">
                   <BookUser size={22} className="text-foreground/25" />
                   <p className="text-[12.5px] text-foreground/45">
-                    点击「读取联系人」通过 adb content query 拉取手机通讯录
+                    {t("backup.contactsEmptyHint")}
                   </p>
                 </div>
               ) : (
                 <Table className="text-[12.5px]">
                   <Table.ScrollContainer className="overflow-auto">
-                    <Table.Content aria-label="联系人列表">
+                    <Table.Content aria-label={t("backup.contactsListAria")}>
                       <Table.Header>
-                        <Table.Column id="name">姓名</Table.Column>
-                        <Table.Column id="phone">电话</Table.Column>
+                        <Table.Column id="name">{t("backup.table.name")}</Table.Column>
+                        <Table.Column id="phone">{t("backup.table.phone")}</Table.Column>
                       </Table.Header>
                       <Table.Body>
                         {contacts.map((c, i) => (
@@ -510,34 +591,40 @@ export default function Backup() {
                 ) : (
                   <BookUser size={16} className="text-accent" />
                 )}
-                {mode === "photos" ? "照片备份设置" : mode === "videos" ? "视频备份设置" : "通讯录操作"}
+                {mode === "photos"
+                  ? t("backup.card.photos")
+                  : mode === "videos"
+                    ? t("backup.card.videos")
+                    : t("backup.card.contacts")}
               </h2>
             </Card.Header>
-            <Card.Content className="flex flex-col gap-4">
+            <Card.Content className="flex flex-1 flex-col gap-4">
               {mode !== "contacts" ? (
                 <>
                   <p className="text-[12px] text-foreground/50">
-                    源：{mode === "photos" ? PHOTO_DIR : "6 个媒体目录合并"} · 勾选文件后开始拉取
+                    {mode === "photos"
+                      ? t("backup.source.photos", { dir: PHOTO_DIR })
+                      : t("backup.source.videos")}
                   </p>
                   {/* Target directory: input flex-1, browse button right-aligned on the same row */}
                   <div className="flex items-end gap-2">
                     <TextField value={destDir} onChange={setDestDir} isReadOnly className="min-w-0 flex-1">
-                      <Label>备份保存目录</Label>
-                      <Input placeholder="选择保存位置" />
+                      <Label>{t("backup.field.saveLabel")}</Label>
+                      <Input placeholder={t("backup.field.savePlaceholder")} />
                     </TextField>
                     <Button
                       variant="outline"
                       size="sm"
                       onPress={async () => {
-                        const r = await api.folderPick(`选择${mode === "photos" ? "图片" : "视频"}保存位置`);
+                        const r = await api.folderPick(t("backup.pick.saveTitle", { kind: kindLabel() }));
                         if (r?.path) {
                           setDestDir(r.path);
-                          pushLog("info", `保存目录：${r.path}`);
+                          pushLog("info", t("backup.log.saveDir", { path: r.path }));
                         }
                       }}
                     >
                       <FolderOpen size={14} />
-                      浏览
+                      {t("backup.button.browse")}
                     </Button>
                   </div>
                   {/* Primary action: primary md fullWidth, at card bottom */}
@@ -549,36 +636,41 @@ export default function Backup() {
                     isDisabled={running || files.length === 0}
                   >
                     <FolderDown size={15} />
-                    备份选中{mode === "photos" ? "图片" : "视频"}（{selectedCount}）
+                    {t("backup.button.backupSelected", { kind: kindLabel(), count: selectedCount })}
                   </Button>
                 </>
               ) : (
                 <>
                   <p className="text-[12px] text-foreground/50">
-                    导出：查询手机联系人并生成 VCF 到本地；还原：push VCF 到手机 /sdcard/ 后手动导入
+                    {t("backup.contactsHelp")}
                   </p>
                   {/* Restore: VCF input + pick button right-aligned on the same row */}
                   <div className="flex items-end gap-2">
                     <TextField value={vcfPath} onChange={setVcfPath} isReadOnly className="min-w-0 flex-1">
-                      <Label>要还原的通讯录文件（.vcf）</Label>
-                      <Input placeholder="选择本地 VCF 文件" />
+                      <Label>{t("backup.field.vcfLabel")}</Label>
+                      <Input placeholder={t("backup.field.vcfPlaceholder")} />
                     </TextField>
-                    <Button variant="outline" size="sm" onPress={pickVcf} aria-label="选择 VCF">
+                    <Button variant="outline" size="sm" onPress={pickVcf} aria-label={t("backup.button.vcfAria")}>
                       <FolderOpen size={14} />
-                      浏览
+                      {t("backup.button.browse")}
                     </Button>
                   </div>
                   <Button variant="secondary" size="sm" fullWidth onPress={uploadVcf} isDisabled={running}>
                     <PhoneIncoming size={14} />
-                    上传到手机 /sdcard/
+                    {t("backup.button.uploadVcf")}
                   </Button>
                   {/* Primary action: export VCF */}
                   <Button variant="primary" size="md" fullWidth onPress={exportVcf} isDisabled={running}>
                     <FolderDown size={15} />
-                    导出为 VCF
+                    {t("backup.button.exportVcf")}
                   </Button>
                 </>
               )}
+              <div className="mt-auto rounded-xl border border-foreground/10 bg-foreground/[0.02] p-3 text-[11.5px] leading-relaxed text-foreground/45">
+                {mode === "contacts"
+                  ? t("backup.hint.contacts")
+                  : t("backup.hint.files")}
+              </div>
             </Card.Content>
           </Card>
         </div>
@@ -587,7 +679,7 @@ export default function Backup() {
         <div className="shrink-0 rounded-2xl border border-foreground/10 bg-surface">
           <div className="flex items-center gap-3 border-b border-foreground/10 px-3 py-2">
             <FileText size={14} className="text-accent" />
-            <span className="text-[13px] font-medium">日志</span>
+            <span className="text-[13px] font-medium">{t("backup.log.title")}</span>
             <div className="flex flex-1 items-center gap-2">
               <ProgressBar
                 value={percent}
@@ -596,7 +688,13 @@ export default function Backup() {
                 className="flex-1"
               />
               <span className="w-24 text-right text-[11px] text-foreground/55">
-                {total > 0 ? (done >= total ? `完成 ${done}/${total}` : `${done}/${total}`) : running ? "处理中" : "待机"}
+                {total > 0
+                  ? done >= total
+                    ? t("backup.progress.done", { done, total })
+                    : `${done}/${total}`
+                  : running
+                    ? t("backup.progress.busy")
+                    : t("backup.progress.idle")}
               </span>
             </div>
             <Tooltip delay={0}><Button
@@ -604,17 +702,17 @@ export default function Backup() {
               size="sm"
               isIconOnly
               onPress={() => setLogs([])}
-              aria-label="清空日志"
+              aria-label={t("backup.log.clearAria")}
             >
               <Trash2 size={14} />
-            </Button><Tooltip.Content><p>清空日志</p></Tooltip.Content></Tooltip>
+            </Button><Tooltip.Content><p>{t("backup.log.clearTooltip")}</p></Tooltip.Content></Tooltip>
           </div>
           <div
             ref={logRef}
-            className="mono-log h-44 overflow-y-auto rounded-b-2xl bg-foreground/[0.03] p-3 text-[11.5px] leading-relaxed"
+            className="mono-log min-h-24 max-h-44 overflow-y-auto rounded-b-2xl bg-foreground/[0.03] p-3 text-[11.5px] leading-relaxed"
           >
             {logs.length === 0 ? (
-              <PageEmpty title="暂无日志" hint="操作日志将在此显示" />
+              <PageEmpty title={t("backup.log.emptyTitle")} hint={t("backup.log.emptyHint")} />
             ) : (
               logs.map((l, i) => (
                 <p

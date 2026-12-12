@@ -1,15 +1,14 @@
 /**
  * Product-binding gate helpers for OPPO/OnePlus/Realme whole-ROM flash.
  *
- * Mirrors the backend `WebUISafety` rules: a package carrying any boot-chain
- * partition (BL/TZ/ABL and similar model-specific firmware) must declare a
- * valid expected product before flashing; pure data-only packages are waived.
- * Keep the partition class list and the product pattern in sync with the
- * backend gate when either side changes.
+ * Mirrors the backend `WebUISafety` rules: a package carrying any model-specific
+ * boot-chain or system partition must declare a valid expected product before
+ * flashing; pure user-data packages are waived. Keep the partition class list and
+ * the product pattern in sync with the backend gate when either side changes.
  */
 
-/** Boot-chain partitions whose firmware is model-specific, case-insensitive. */
-const BOOTLOADER_CLASS_PARTITIONS = new Set([
+/** Model-specific boot-chain and system partitions, case-insensitive. */
+const PRODUCT_BOUND_PARTITIONS = new Set([
   "bootloader",
   "abl",
   "xbl",
@@ -34,6 +33,18 @@ const BOOTLOADER_CLASS_PARTITIONS = new Set([
   "mdtp",
   "cpu",
   "dsp",
+  "lk",
+  "preloader",
+  "modem",
+  "boot",
+  "init_boot",
+  "vendor_boot",
+  "dtbo",
+  "vbmeta",
+  "vbmeta_system",
+  "vbmeta_vendor",
+  "recovery",
+  "super",
 ]);
 
 /** Allowed expected-product code: letters, digits, underscore and dash, 1-64 chars. */
@@ -49,7 +60,7 @@ export function ougaPartitionBaseName(partition: string): string {
 /** True when the selected package carries any boot-chain partition that requires product binding. */
 export function ougaRequiresProductBinding(partitionNames: readonly string[]): boolean {
   return partitionNames.some((name) =>
-    BOOTLOADER_CLASS_PARTITIONS.has(ougaPartitionBaseName(name).toLowerCase())
+    PRODUCT_BOUND_PARTITIONS.has(ougaPartitionBaseName(name).toLowerCase())
   );
 }
 

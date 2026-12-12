@@ -15,7 +15,7 @@ public sealed class EdlProductBindingTests
     private static readonly string[] Keymaster = ["keymaster"];
     private static readonly string[] Devcfg = ["devcfg"];
     private static readonly IReadOnlyList<string> BootChain = new[] { "abl", "xbl", "tz", "hyp", "devcfg", "keymaster" };
-    private static readonly IReadOnlyList<string> DataOnly = new[] { "super", "userdata", "cache" };
+    private static readonly IReadOnlyList<string> DataOnly = new[] { "userdata", "metadata", "cache" };
 
     private static void Verify(
         IReadOnlyList<string> partitions,
@@ -152,5 +152,19 @@ public sealed class EdlProductBindingTests
     {
         var partitions = new List<string> { "xbl_a", "abl_b" };
         Assert.True(WebUIWindow.EdlPackageRequiresProductBinding(partitions));
+    }
+
+    [Theory]
+    [InlineData("boot")]
+    [InlineData("init_boot")]
+    [InlineData("vendor_boot")]
+    [InlineData("dtbo")]
+    [InlineData("vbmeta")]
+    [InlineData("super")]
+    public void SystemAndBootImagesRequireEdlProductBinding(string partition)
+    {
+        Assert.True(WebUIWindow.EdlPackageRequiresProductBinding(new[] { partition }));
+        Assert.Throws<InvalidOperationException>(() =>
+            Verify(new[] { partition }, System.Array.Empty<string>(), false, null, null, out _));
     }
 }

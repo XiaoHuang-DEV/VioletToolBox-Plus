@@ -14,6 +14,16 @@ import {
   isValidExpectedProduct,
 } from "../src/lib/ougaProductBinding.ts";
 import { buildXiaomiFlashConfirmToken } from "../src/lib/xiaomiFlash.ts";
+import {
+  oppositeSlot,
+  formatWirelessEndpoint,
+  formatBytes,
+  noticeNextIndex,
+} from "../src/lib/homeTools.ts";
+import {
+  isNoticeDismissed,
+  noticeSignature,
+} from "../src/lib/noticeDismissal.ts";
 
 test("clampPercent falls back to 0 for non-finite and non-numeric input", () => {
   assert.equal(clampPercent(NaN), 0);
@@ -88,7 +98,10 @@ test("ougaPartitionBaseName strips the trailing slot suffix", () => {
 test("ougaRequiresProductBinding flags boot-chain partitions and waives data-only packages", () => {
   assert.equal(ougaRequiresProductBinding(["abl_a", "tz_b", "super"]), true);
   assert.equal(ougaRequiresProductBinding(["BOOTLOADER", "aop"]), true);
-  assert.equal(ougaRequiresProductBinding(["super", "userdata", "boot", "init_boot", "vendor_boot"]), false);
+  assert.equal(ougaRequiresProductBinding(["super"]), true);
+  assert.equal(ougaRequiresProductBinding(["boot", "init_boot", "vendor_boot"]), true);
+  assert.equal(ougaRequiresProductBinding(["vbmeta", "dtbo", "vbmeta_system"]), true);
+  assert.equal(ougaRequiresProductBinding(["userdata", "metadata", "cache"]), false);
   assert.equal(ougaRequiresProductBinding([]), false);
 });
 
@@ -108,12 +121,66 @@ test("edl whole-ROM flash blocks boot-chain packages without a product code and 
     ougaRequiresProductBinding(parts) && code.trim() === "";
   assert.equal(blocksWithoutProduct(["abl_a", "xbl_config_b", "tz"], ""), true);
   assert.equal(blocksWithoutProduct(["abl_a", "hyp_b"], "casablanca"), false);
-  assert.equal(blocksWithoutProduct(["super", "userdata", "boot", "init_boot"], ""), false);
+  assert.equal(blocksWithoutProduct(["super"], ""), true);
+  assert.equal(blocksWithoutProduct(["boot", "vbmeta"], ""), true);
+  assert.equal(blocksWithoutProduct(["userdata", "metadata"], ""), false);
 });
 
 test("buildXiaomiFlashConfirmToken joins phrases in backend order", () => {
-  assert.equal(buildXiaomiFlashConfirmToken(false, false), "XIAOMI-FLASH");
-  assert.equal(buildXiaomiFlashConfirmToken(true, false), "XIAOMI-FLASH+BL-LOCK");
-  assert.equal(buildXiaomiFlashConfirmToken(false, true), "XIAOMI-FLASH+SKIP-ARB-CHECK");
-  assert.equal(buildXiaomiFlashConfirmToken(true, true), "XIAOMI-FLASH+BL-LOCK+SKIP-ARB-CHECK");
+  assert.equal(buildXiaomiFlashConfirmToken(false, false, false), "XIAOMI-FLASH");
+  assert.equal(buildXiaomiFlashConfirmToken(true, true, false), "XIAOMI-FLASH+WIPE-DATA+BL-LOCK");
+  assert.equal(buildXiaomiFlashConfirmToken(false, false, true), "XIAOMI-FLASH+SKIP-ARB-CHECK");
+  assert.equal(buildXiaomiFlashConfirmToken(true, true, true), "XIAOMI-FLASH+WIPE-DATA+BL-LOCK+SKIP-ARB-CHECK");
+});
+
+test("oppositeSlot mirrors backend a/b rules and rejects anything else", () => {
+  assert.equal(oppositeSlot("a"), "b");
+  assert.equal(oppositeSlot("b"), "a");
+  assert.equal(oppositeSlot("A"), "b");
+  assert.equal(oppositeSlot(" b "), "a");
+  assert.equal(oppositeSlot("c"), null);
+  assert.equal(oppositeSlot(""), null);
+  assert.equal(oppositeSlot(undefined), null);
+});
+
+test("formatWirelessEndpoint joins trimmed ip and port and rejects empty input", () => {
+  assert.equal(formatWirelessEndpoint("192.168.1.10", "5555"), "192.168.1.10:5555");
+  assert.equal(formatWirelessEndpoint(" 10.0.0.2 ", " 5555 "), "10.0.0.2:5555");
+  assert.equal(formatWirelessEndpoint("", "5555"), null);
+  assert.equal(formatWirelessEndpoint("192.168.1.10", ""), null);
+});
+
+test("formatBytes renders human sizes and falls back to dash for invalid input", () => {
+  assert.equal(formatBytes(0), "0 B");
+  assert.equal(formatBytes(1536), "1.5 KB");
+  assert.equal(formatBytes(1048576), "1.0 MB");
+  assert.equal(formatBytes(NaN), "-");
+  assert.equal(formatBytes(-5), "-");
+  assert.equal(formatBytes(undefined), "-");
+});
+
+test("noticeNextIndex wraps around the list and keeps a single item at 0", () => {
+  assert.equal(noticeNextIndex(0, 3), 1);
+  assert.equal(noticeNextIndex(2, 3), 0);
+  assert.equal(noticeNextIndex(0, 1), 0);
+  assert.equal(noticeNextIndex(4, 0), 0);
+});
+
+test("noticeSignature changes when notice text or link changes", () => {
+  const base = noticeSignature([{ text: "开源公告", url: "https://example.com/star" }]);
+  assert.equal(
+    base,
+    noticeSignature([{ text: " 开源公告 ", url: " https://example.com/star " }])
+  );
+  const renamed = noticeSignature([{ text: "版本公告", url: "https://example.com/star" }]);
+  const relinked = noticeSignature([{ text: "开源公告", url: "https://example.com/new" }]);
+  assert.equal(base === renamed, false);
+  assert.equal(base === relinked, false);
+});
+
+test("isNoticeDismissed only accepts the exact current signature", () => {
+  assert.equal(isNoticeDismissed(null, "abc"), false);
+  assert.equal(isNoticeDismissed("", "abc"), false);
+  assert.equal(isNoticeDismissed("abc", "abc"), true);
+  assert.equal(isNoticeDismissed("old", "abc"), false);
 });

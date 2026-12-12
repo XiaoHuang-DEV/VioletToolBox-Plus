@@ -7,7 +7,7 @@ powershell -ExecutionPolicy Bypass -File installer\build-installer.ps1
 脚本只从 `dist\publish` 读取运行时文件，生成：
 
 ```text
-dist\installer\VioletToolBox-3.2.321-x64-Setup.exe
+dist\installer\VioletToolBox-3.3.1-x64-Setup.exe
 dist\installer\SHA256SUMS.txt
 ```
 

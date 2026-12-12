@@ -244,90 +244,17 @@ namespace WpfApp1
             _ = LongTaskCancelHelper.RunDetachedBodyAsync(async token =>
             {
                 var gateAcquired = false;
-                var serial = "";
-                var prefix = "";
-                var files = new List<string>();
                 try
                 {
                     await DeviceOperationGate.WaitAsync(token);
                     gateAcquired = true;
-                    serial = ValidateAdbSerial(await RequireSingleAdbSerialAsync());
+                    var serial = ValidateAdbSerial(await RequireSingleAdbSerialAsync());
                     EnsureVisualSerial(serial, expectedSerial);
-                    prefix = await AdbRootPrefixAsync(serial);
+                    var prefix = await AdbRootPrefixAsync(serial);
                     var disks = await VfReadDeviceGptDisksAsync(serial, prefix, token);
                     var selected = ValidateRequestsAgainstGpt(requests, disks);
-                    var totalBytes = selected.Sum(item => (decimal)item.Partition.SizeBytes);
-                    var root = Path.GetPathRoot(destDir);
-                    if (!string.IsNullOrEmpty(root))
-                    {
-                        try
-                        {
-                            var drive = new DriveInfo(root);
-                            if (drive.AvailableFreeSpace < totalBytes)
-                                throw new InvalidOperationException("目标磁盘剩余空间不足，已拒绝回读");
-                        }
-                        catch (ArgumentException) { /* UNC or virtual path: skip the free-space probe */ }
-                    }
-
-                    for (var index = 0; index < selected.Count; index++)
-                    {
-                        token.ThrowIfCancellationRequested();
-                        var item = selected[index];
-                        var safeName = SafePartitionFileToken(item.Partition.Name);
-                        var remote = $"/sdcard/violet_vf_{safeName}_{Guid.NewGuid():N}.{extension}";
-                        var output = SafePath.ValidateNewOutputFile(
-                            Path.Combine(destDir, $"LUN{item.Partition.Lun}_{safeName}.{extension}"), "output");
-                        var dev = await ResolveVfBlockDeviceAsync(serial, prefix, item.Partition.Name, token);
-                        var deviceSize = await VfBlockDeviceSizeAsync(serial, prefix, dev, token);
-                        if (deviceSize != item.Partition.SizeBytes)
-                            throw new InvalidOperationException(
-                                $"分区 {item.Partition.Name} 的块设备容量与 GPT 不一致，已拒绝回读");
-
-                        try
-                        {
-                            LogEvent("vf", "info", $"回读 {item.Partition.Name}（{FormatBytes(item.Partition.SizeBytes)}）...");
-                            var (dc, dout, de) = await RunProcessAsync(
-                                _adbExe,
-                                $"-s {serial} {prefix} \"dd if={dev} of={remote} bs=4M\"",
-                                cancellationToken: token, timeoutSeconds: 0);
-                            if (dc != 0) throw new InvalidOperationException("dd 回读失败: " + (dout + de).Trim());
-                            var remoteSize = await VfRemoteFileSizeAsync(serial, prefix, remote, token);
-                            if (remoteSize != item.Partition.SizeBytes)
-                                throw new InvalidOperationException("设备临时镜像大小与 GPT 不一致");
-                            var (pc, pout, pe) = await RunProcessWithArgsAsync(
-                                _adbExe,
-                                new[] { "-s", serial, "pull", remote, output },
-                                cancellationToken: token, timeoutSeconds: 0);
-                            if (pc != 0) throw new InvalidOperationException("pull 失败: " + (pout + pe).Trim());
-                            var localSize = (ulong)new FileInfo(output).Length;
-                            if (localSize != item.Partition.SizeBytes)
-                                throw new InvalidOperationException(
-                                    $"回读文件大小异常（期望 {item.Partition.SizeBytes}，实际 {localSize}）");
-                            files.Add(output);
-                        }
-                        catch
-                        {
-                            if (File.Exists(output))
-                            {
-                                try { File.Delete(output); } catch { }
-                            }
-                            throw;
-                        }
-                        finally
-                        {
-                            await VfRemoveRemoteAsync(serial, prefix, remote);
-                        }
-
-                        PushEventSafe("progress", new
-                        {
-                            percent = Math.Clamp((index + 1) * 100d / selected.Count, 0, 100),
-                            operationId,
-                        });
-                    }
-
-                    var xmlFiles = exportXml
-                        ? await VfWriteGptBinsAndXmlAsync(destDir, disks, selected, token, generatedImages: files)
-                        : new List<string>();
+                    var (files, xmlFiles) = await VfRunPartitionReadbackAsync(
+                        serial, prefix, disks, selected, destDir, extension, exportXml, operationId, token);
 
                     LogEvent("vf", "success", $"回读完成：{files.Count} 个分区，{xmlFiles.Count} 个 XML");
                     PushEventSafe(VisualFlashCompletion.Channel,
@@ -1365,6 +1292,569 @@ namespace WpfApp1
             if (bytes >= 1024UL * 1024) return $"{bytes / (1024.0 * 1024):F2} MB";
             if (bytes >= 1024) return $"{bytes / 1024.0:F2} KB";
             return $"{bytes} B";
+        }
+
+        // ════════════════════════ Xiaomi flash-all script replay (EDL-52/53/55) ════════════════════════
+
+        /// <summary>
+        /// Read-only parse of a Xiaomi flash-all batch script. Every step is classified against
+        /// the shared partition gates before the UI offers it for replay; nothing executes here.
+        /// </summary>
+        private static object VfParseScript(JsonElement args)
+        {
+            var file = BridgePathPolicy.EnsureRegularFile(Str(args, "file"), "script");
+            var ext = Path.GetExtension(file).TrimStart('.').ToLowerInvariant();
+            if (ext is not ("bat" or "cmd"))
+                throw new InvalidOperationException("脚本只接受 .bat / .cmd 文件");
+            var slotA = Bool(args, "slotA");
+
+            var imagesDir = VfResolveScriptImagesDir(file);
+            var lines = File.ReadAllLines(file);
+            var parsed = XiaomiFlashScriptParser.Parse(lines, slotA,
+                rel => BridgePathPolicy.IsRegularFile(VfResolveScriptImagePath(imagesDir, rel)));
+
+            var rows = new List<object>();
+            foreach (var step in parsed.Steps)
+            {
+                var blocked = false;
+                var reason = "";
+                string? imageAbs = null;
+                switch (step.Action)
+                {
+                    case XiaomiScriptAction.Flash:
+                        if (!step.ValidPartitionName)
+                        {
+                            blocked = true;
+                            reason = "分区名非法";
+                        }
+                        else if (step.ImageRelativePath is null)
+                        {
+                            blocked = true;
+                            reason = "fastboot flash 缺少镜像参数";
+                        }
+                        else if (step.ImageMissing)
+                        {
+                            blocked = true;
+                            reason = $"镜像缺失: {step.ImageRelativePath}";
+                        }
+                        else
+                        {
+                            imageAbs = VfResolveScriptImagePath(imagesDir, step.ImageRelativePath);
+                            try { GuardPartitionWrite(step.Partition); }
+                            catch (Exception ex) { blocked = true; reason = ex.Message; }
+                        }
+                        break;
+                    case XiaomiScriptAction.Erase:
+                        if (!step.ValidPartitionName)
+                        {
+                            blocked = true;
+                            reason = "分区名非法";
+                        }
+                        else
+                        {
+                            try { GuardPartitionErase(step.Partition); }
+                            catch (Exception ex) { blocked = true; reason = ex.Message; }
+                        }
+                        break;
+                    case XiaomiScriptAction.SetActive:
+                        if (step.Partition is not ("a" or "b"))
+                        {
+                            blocked = true;
+                            reason = "set_active 只允许切换到槽位 a 或 b";
+                        }
+                        break;
+                    default:
+                        blocked = true;
+                        reason = "未登记的 fastboot 命令，受控回放不执行";
+                        break;
+                }
+
+                rows.Add(new
+                {
+                    index = step.Index,
+                    line = step.LineNumber,
+                    action = step.Action.ToString().ToLowerInvariant(),
+                    partition = step.Partition,
+                    image = imageAbs,
+                    imageMissing = step.ImageMissing,
+                    validName = step.ValidPartitionName,
+                    blocked,
+                    reason,
+                    crcList = step.IsCrcList,
+                    raw = step.RawLine,
+                });
+            }
+
+            return new
+            {
+                ok = true,
+                steps = rows,
+                hasSetActiveA = parsed.HasSetActiveA,
+                hasOemLock = parsed.HasOemLock,
+                imagesDir,
+            };
+        }
+
+        /// <summary>
+        /// Controlled replay of selected parsed script steps in script order. Every command is
+        /// re-checked against <see cref="GuardFastbootArguments"/> and the partition gates both
+        /// before launch and again inside the worker; post-flash options follow the upstream
+        /// priority (wipe data -&gt; switch slot A -&gt; lock BL -&gt; reboot) and failures are logged
+        /// instead of being swallowed.
+        /// </summary>
+        private object VfReplayScript(JsonElement args)
+        {
+            var file = BridgePathPolicy.EnsureRegularFile(Str(args, "file"), "script");
+            var ext = Path.GetExtension(file).TrimStart('.').ToLowerInvariant();
+            if (ext is not ("bat" or "cmd"))
+                throw new InvalidOperationException("脚本只接受 .bat / .cmd 文件");
+            var slotA = Bool(args, "slotA");
+            var expectedSerial = ParseExpectedVisualSerial(args);
+            var skipCrc = BoolArgOrOptions(args, "skipCrc");
+            var wipeData = BoolArgOrOptions(args, "wipeData");
+            var lockBl = BoolArgOrOptions(args, "lockBl");
+            var switchSlotA = BoolArgOrOptions(args, "switchSlotA");
+            var autoReboot = BoolArgOrOptions(args, "autoReboot");
+            var selected = ParseSelectedStepIndexes(args);
+            if (selected.Count == 0) throw new InvalidOperationException("请先勾选要回放的脚本步骤");
+
+            var imagesDir = VfResolveScriptImagesDir(file);
+            var lines = File.ReadAllLines(file);
+            var parsed = XiaomiFlashScriptParser.Parse(lines, slotA,
+                rel => BridgePathPolicy.IsRegularFile(VfResolveScriptImagePath(imagesDir, rel)));
+
+            var required = new HashSet<string>(StringComparer.Ordinal);
+            var chosen = new List<XiaomiScriptStep>();
+            foreach (var idx in selected)
+            {
+                if (idx < 0 || idx >= parsed.Steps.Count)
+                    throw new InvalidOperationException($"步骤 {idx} 不存在于脚本中");
+                var step = parsed.Steps[idx];
+                if (skipCrc && step.IsCrcList)
+                    throw new InvalidOperationException(
+                        $"步骤 {step.Index + 1}（第 {step.LineNumber} 行）是 CRC 列表镜像，已开启跳过 CRC，请勿勾选");
+                VfValidateScriptStepForReplay(step, imagesDir, required);
+                chosen.Add(step);
+            }
+
+            if (wipeData) required.Add("WIPE-DATA");
+            if (lockBl) required.Add("BL-LOCK");
+            if (switchSlotA) required.Add("SWITCH-SLOT");
+            VfConfirmGrammar.ValidateReplay(Str(args, "confirm"), required);
+
+            var operationId = NextLongOperationId();
+            var cts = new CancellationTokenSource();
+            _vfCts.Replace(cts);
+            if (!_vfCts.TryGetToken(out var ct))
+                throw new InvalidOperationException("任务槽已关闭，请重试");
+
+            _ = LongTaskCancelHelper.RunDetachedBodyAsync(async token =>
+            {
+                var gateAcquired = false;
+                var optionalFailures = 0;
+                var executed = 0;
+                var total = chosen.Count + (wipeData ? 1 : 0) + (switchSlotA ? 1 : 0) + (lockBl ? 1 : 0) + (autoReboot ? 1 : 0);
+                try
+                {
+                    await DeviceOperationGate.WaitAsync(token);
+                    gateAcquired = true;
+                    var serial = ValidateAdbSerial(await RequireSingleFastbootSerialAsync());
+                    EnsureVisualSerial(serial, expectedSerial);
+
+                    foreach (var step in chosen)
+                    {
+                        token.ThrowIfCancellationRequested();
+                        VfValidateScriptStepForReplay(step, imagesDir, required);
+                        executed++;
+                        switch (step.Action)
+                        {
+                            case XiaomiScriptAction.Flash:
+                            {
+                                var image = VfResolveScriptImagePath(imagesDir, step.ImageRelativePath!);
+                                LogEvent("vf", "info", $"[{executed}/{chosen.Count}] fastboot flash {step.Partition} <- {Path.GetFileName(image)}");
+                                var (fc, fout, ferr) = await RunProcessWithArgsAsync(
+                                    FastbootExe, new[] { "-s", serial, "flash", step.Partition, image },
+                                    cancellationToken: CancellationToken.None, timeoutSeconds: 0);
+                                var text = (fout + "\n" + ferr).Trim();
+                                if (fc != 0 || Regex.IsMatch(text, @"(?i)\b(failed|failure|error|unknown partition|cannot)\b"))
+                                    throw new InvalidOperationException($"步骤 {step.Index + 1} 刷写 {step.Partition} 失败: {text}");
+                                break;
+                            }
+                            case XiaomiScriptAction.Erase:
+                            {
+                                LogEvent("vf", "warn", $"[{executed}/{chosen.Count}] fastboot erase {step.Partition}");
+                                var (ec, eout, eerr) = await RunProcessWithArgsAsync(
+                                    FastbootExe, new[] { "-s", serial, "erase", step.Partition },
+                                    cancellationToken: CancellationToken.None, timeoutSeconds: 0);
+                                var text = (eout + "\n" + eerr).Trim();
+                                if (ec != 0 || Regex.IsMatch(text, @"(?i)\b(failed|failure|error|unknown partition|cannot)\b"))
+                                    throw new InvalidOperationException($"步骤 {step.Index + 1} 擦除 {step.Partition} 失败: {text}");
+                                break;
+                            }
+                            case XiaomiScriptAction.SetActive:
+                            {
+                                LogEvent("vf", "info", $"[{executed}/{chosen.Count}] fastboot set_active {step.Partition}");
+                                var (sc, sout, serr) = await RunProcessWithArgsAsync(
+                                    FastbootExe, new[] { "-s", serial, "set_active", step.Partition },
+                                    cancellationToken: CancellationToken.None, timeoutSeconds: 0);
+                                var text = (sout + "\n" + serr).Trim();
+                                if (sc != 0 || Regex.IsMatch(text, @"(?i)\b(failed|failure|error|unknown partition|cannot)\b"))
+                                    throw new InvalidOperationException($"步骤 {step.Index + 1} 切换槽位失败: {text}");
+                                break;
+                            }
+                            default:
+                                throw new InvalidOperationException($"步骤 {step.Index + 1} 命令未登记，已拒绝回放");
+                        }
+                        PushEventSafe("progress", new { percent = Math.Clamp(executed * 100d / total, 0, 100), operationId });
+                    }
+
+                    // Post-flash options, upstream priority: wipe data -> switch slot A -> lock BL -> reboot.
+                    if (wipeData)
+                    {
+                        token.ThrowIfCancellationRequested();
+                        LogEvent("vf", "warn", "后置：清除数据（fastboot -w）...");
+                        var (wc, wout, werr) = await RunProcessWithArgsAsync(
+                            FastbootExe, new[] { "-s", serial, "-w" },
+                            cancellationToken: CancellationToken.None, timeoutSeconds: 0);
+                        if (wc != 0 || Regex.IsMatch(wout + werr, @"(?i)\b(failed|failure|error)\b"))
+                        {
+                            optionalFailures++;
+                            LogEvent("vf", "error", "清除数据失败: " + (wout + werr).Trim());
+                        }
+                        executed++;
+                        PushEventSafe("progress", new { percent = Math.Clamp(executed * 100d / total, 0, 100), operationId });
+                    }
+                    if (switchSlotA)
+                    {
+                        token.ThrowIfCancellationRequested();
+                        LogEvent("vf", "info", "后置：切换到 A 槽（set_active a）...");
+                        var (ac, aout, aerr) = await RunProcessWithArgsAsync(
+                            FastbootExe, new[] { "-s", serial, "set_active", "a" },
+                            cancellationToken: CancellationToken.None, timeoutSeconds: 0);
+                        if (ac != 0 || Regex.IsMatch(aout + aerr, @"(?i)\b(failed|failure|error|unknown partition|cannot)\b"))
+                        {
+                            optionalFailures++;
+                            LogEvent("vf", "error", "切换 A 槽失败: " + (aout + aerr).Trim());
+                        }
+                        executed++;
+                        PushEventSafe("progress", new { percent = Math.Clamp(executed * 100d / total, 0, 100), operationId });
+                    }
+                    if (lockBl)
+                    {
+                        token.ThrowIfCancellationRequested();
+                        LogEvent("vf", "warn", "后置：回锁 Bootloader（oem lock）...");
+                        var (lc, lout, lerr) = await RunProcessWithArgsAsync(
+                            FastbootExe, new[] { "-s", serial, "oem", "lock" },
+                            cancellationToken: CancellationToken.None, timeoutSeconds: 0);
+                        if (lc != 0 || Regex.IsMatch(lout + lerr, @"(?i)\b(failed|failure|error|unknown command)\b"))
+                        {
+                            optionalFailures++;
+                            LogEvent("vf", "error", "回锁失败: " + (lout + lerr).Trim());
+                        }
+                        executed++;
+                        PushEventSafe("progress", new { percent = Math.Clamp(executed * 100d / total, 0, 100), operationId });
+                    }
+                    if (autoReboot)
+                    {
+                        token.ThrowIfCancellationRequested();
+                        LogEvent("vf", "info", "后置：重启设备...");
+                        var (rc, rout, rerr) = await RunProcessAsync(
+                            FastbootExe, $"-s {serial} reboot",
+                            cancellationToken: CancellationToken.None, timeoutSeconds: 30);
+                        if (rc != 0)
+                        {
+                            optionalFailures++;
+                            LogEvent("vf", "warn", "重启命令失败: " + (rout + rerr).Trim());
+                        }
+                        executed++;
+                        PushEventSafe("progress", new { percent = 100d, operationId });
+                    }
+
+                    if (optionalFailures == 0)
+                    {
+                        LogEvent("vf", "success", $"脚本回放完成（{chosen.Count} 个步骤）");
+                        PushEventSafe(VisualFlashCompletion.Channel,
+                            VisualFlashCompletion.Succeeded(operationId, VisualFlashCompletion.OperationScriptReplay));
+                    }
+                    else
+                    {
+                        var summary = $"脚本回放存在失败：附加步骤失败 {optionalFailures}";
+                        LogEvent("vf", "error", summary);
+                        PushEventSafe(VisualFlashCompletion.Channel,
+                            VisualFlashCompletion.Failed(operationId, VisualFlashCompletion.OperationScriptReplay, summary));
+                    }
+                }
+                catch (OperationCanceledException)
+                {
+                    LogEvent("vf", "warn", "脚本回放已取消；已开始的设备写入会完整落盘后再停止");
+                    PushEventSafe(VisualFlashCompletion.Channel, VisualFlashCompletion.Cancelled(operationId, VisualFlashCompletion.OperationScriptReplay));
+                }
+                catch (Exception ex)
+                {
+                    LogEvent("vf", "error", "脚本回放失败: " + BridgeErrorText.Sanitize(ex.Message));
+                    PushEventSafe(VisualFlashCompletion.Channel,
+                        VisualFlashCompletion.Failed(operationId, VisualFlashCompletion.OperationScriptReplay, BridgeErrorText.Sanitize(ex.Message)));
+                }
+                finally
+                {
+                    if (gateAcquired) DeviceOperationGate.Release();
+                    _vfCts.Clear(cts);
+                }
+            }, ct);
+
+            return new { ok = true, operationId };
+        }
+
+        /// <summary>
+        /// Read-only ADB batch backup (EDL-54): every visible GPT partition (userdata skipped) or
+        /// an explicit selection, plus optional modem fingerprint partitions, through the same
+        /// dd + pull read-back channel and output-path validation as <c>vf.readPartitions</c>.
+        /// </summary>
+        private async Task<object> VfBackupBatchAsync(JsonElement args)
+        {
+            var destDir = SafePath.ValidateUserOutputDirectory(Str(args, "destDir"), "destDir");
+            Directory.CreateDirectory(destDir);
+            var extension = Str(args, "extension", "img").Trim().TrimStart('.').ToLowerInvariant();
+            if (extension is not ("img" or "bin"))
+                throw new InvalidOperationException("回读格式只允许 img 或 bin");
+            var exportXml = Bool(args, "exportXml");
+            var includeFingerprint = Bool(args, "includeFingerprint", true);
+            var expectedSerial = ParseExpectedVisualSerial(args);
+            var requests = ParseVisualRequests(args, requireFile: false);
+
+            var operationId = NextLongOperationId();
+            var cts = new CancellationTokenSource();
+            _vfCts.Replace(cts);
+            if (!_vfCts.TryGetToken(out var ct))
+                throw new InvalidOperationException("任务槽已关闭，请重试");
+
+            _ = LongTaskCancelHelper.RunDetachedBodyAsync(async token =>
+            {
+                var gateAcquired = false;
+                try
+                {
+                    await DeviceOperationGate.WaitAsync(token);
+                    gateAcquired = true;
+                    var serial = ValidateAdbSerial(await RequireSingleAdbSerialAsync());
+                    EnsureVisualSerial(serial, expectedSerial);
+                    var prefix = await AdbRootPrefixAsync(serial);
+                    var disks = await VfReadDeviceGptDisksAsync(serial, prefix, token);
+
+                    List<VisualSelection> selected;
+                    if (requests.Count > 0)
+                    {
+                        EnsureUniqueVisualRequests(requests);
+                        foreach (var request in requests)
+                            ValidateVisualPartitionName(request.Name);
+                        selected = ValidateRequestsAgainstGpt(requests, disks);
+                    }
+                    else
+                    {
+                        selected = VfBuildFullTableRequests(disks, includeFingerprint);
+                    }
+
+                    var (files, xmlFiles) = await VfRunPartitionReadbackAsync(
+                        serial, prefix, disks, selected, destDir, extension, exportXml, operationId, token);
+
+                    LogEvent("vf", "success", $"批量备份完成：{files.Count} 个分区，{xmlFiles.Count} 个 XML");
+                    PushEventSafe(VisualFlashCompletion.Channel,
+                        VisualFlashCompletion.Succeeded(operationId, VisualFlashCompletion.OperationBackupBatch, destDir, files, xmlFiles));
+                }
+                catch (OperationCanceledException)
+                {
+                    LogEvent("vf", "warn", "批量备份已取消");
+                    PushEventSafe(VisualFlashCompletion.Channel, VisualFlashCompletion.Cancelled(operationId, VisualFlashCompletion.OperationBackupBatch));
+                }
+                catch (Exception ex)
+                {
+                    LogEvent("vf", "error", "批量备份失败: " + BridgeErrorText.Sanitize(ex.Message));
+                    PushEventSafe(VisualFlashCompletion.Channel,
+                        VisualFlashCompletion.Failed(operationId, VisualFlashCompletion.OperationBackupBatch, BridgeErrorText.Sanitize(ex.Message)));
+                }
+                finally
+                {
+                    if (gateAcquired) DeviceOperationGate.Release();
+                    _vfCts.Clear(cts);
+                }
+            }, ct);
+
+            return new { ok = true, operationId };
+        }
+
+        // ── script replay helpers ────────────────────────────────────────────────
+
+        private static string VfResolveScriptImagesDir(string scriptFile)
+        {
+            var scriptDir = Path.GetFullPath(Path.GetDirectoryName(scriptFile) ?? string.Empty);
+            var imagesDir = Path.Combine(scriptDir, "images");
+            return Directory.Exists(imagesDir) ? Path.GetFullPath(imagesDir) : scriptDir;
+        }
+
+        private static string VfResolveScriptImagePath(string imagesDir, string? relative)
+        {
+            if (string.IsNullOrWhiteSpace(relative))
+                throw new InvalidOperationException("脚本镜像路径为空，已拒绝");
+            var full = Path.GetFullPath(Path.Combine(imagesDir, relative));
+            var root = Path.TrimEndingDirectorySeparator(imagesDir) + Path.DirectorySeparatorChar;
+            if (!full.StartsWith(root, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException($"镜像路径越出脚本 images 目录，已拒绝: {relative}");
+            return full;
+        }
+
+        private static List<int> ParseSelectedStepIndexes(JsonElement args)
+        {
+            var result = new List<int>();
+            if (!args.TryGetProperty("selected", out var arr) || arr.ValueKind != JsonValueKind.Array)
+                return result;
+            foreach (var item in arr.EnumerateArray())
+            {
+                if (item.ValueKind == JsonValueKind.Number && item.TryGetInt32(out var idx))
+                    result.Add(idx);
+            }
+            return result;
+        }
+
+        /// <summary>
+        /// Pre-launch gate for one selected step: partition name, image existence / path policy,
+        /// and the shared fastboot argument gate with the matching confirm token.
+        /// </summary>
+        private static void VfValidateScriptStepForReplay(XiaomiScriptStep step, string imagesDir, HashSet<string> required)
+        {
+            switch (step.Action)
+            {
+                case XiaomiScriptAction.Flash:
+                    ValidateVisualPartitionName(step.Partition);
+                    if (step.ImageRelativePath is null)
+                        throw new InvalidOperationException($"步骤 {step.Index + 1}（第 {step.LineNumber} 行）fastboot flash 缺少镜像参数");
+                    var image = VfResolveScriptImagePath(imagesDir, step.ImageRelativePath);
+                    if (!BridgePathPolicy.IsRegularFile(image))
+                        throw new InvalidOperationException($"步骤 {step.Index + 1}（第 {step.LineNumber} 行）镜像缺失: {step.ImageRelativePath}");
+                    GuardFastbootArguments(new[] { "flash", step.Partition, image }, VfConfirmRequest("FLASH-BOOT"));
+                    required.Add("FLASH-BOOT");
+                    break;
+                case XiaomiScriptAction.Erase:
+                    ValidateVisualPartitionName(step.Partition);
+                    GuardFastbootArguments(new[] { "erase", step.Partition }, VfConfirmRequest("ERASE"));
+                    required.Add("ERASE");
+                    break;
+                case XiaomiScriptAction.SetActive:
+                    GuardFastbootArguments(new[] { "set_active", step.Partition }, VfConfirmRequest("SWITCH-SLOT"));
+                    required.Add("SWITCH-SLOT");
+                    break;
+                default:
+                    throw new InvalidOperationException($"步骤 {step.Index + 1}（第 {step.LineNumber} 行）命令未登记，受控回放不执行");
+            }
+        }
+
+        private static JsonElement VfConfirmRequest(string token)
+        {
+            using var doc = JsonDocument.Parse($"{{\"confirm\":\"{token}\"}}");
+            return doc.RootElement.Clone();
+        }
+
+        // ── shared ADB read-back loop (vf.readPartitions / vf.backupBatch) ────────
+
+        private async Task<(List<string> Files, List<string> XmlFiles)> VfRunPartitionReadbackAsync(
+            string serial, string prefix, IReadOnlyList<VisualGptDisk> disks, List<VisualSelection> selected,
+            string destDir, string extension, bool exportXml, long operationId, CancellationToken token)
+        {
+            var files = new List<string>();
+            var totalBytes = selected.Sum(item => (decimal)item.Partition.SizeBytes);
+            var root = Path.GetPathRoot(destDir);
+            if (!string.IsNullOrEmpty(root))
+            {
+                try
+                {
+                    var drive = new DriveInfo(root);
+                    if (drive.AvailableFreeSpace < totalBytes)
+                        throw new InvalidOperationException("目标磁盘剩余空间不足，已拒绝回读");
+                }
+                catch (ArgumentException) { /* UNC or virtual path: skip the free-space probe */ }
+            }
+
+            for (var index = 0; index < selected.Count; index++)
+            {
+                token.ThrowIfCancellationRequested();
+                var item = selected[index];
+                var safeName = SafePartitionFileToken(item.Partition.Name);
+                var remote = $"/sdcard/violet_vf_{safeName}_{Guid.NewGuid():N}.{extension}";
+                var output = SafePath.ValidateNewOutputFile(
+                    Path.Combine(destDir, $"LUN{item.Partition.Lun}_{safeName}.{extension}"), "output");
+                var dev = await ResolveVfBlockDeviceAsync(serial, prefix, item.Partition.Name, token);
+                var deviceSize = await VfBlockDeviceSizeAsync(serial, prefix, dev, token);
+                if (deviceSize != item.Partition.SizeBytes)
+                    throw new InvalidOperationException(
+                        $"分区 {item.Partition.Name} 的块设备容量与 GPT 不一致，已拒绝回读");
+
+                try
+                {
+                    LogEvent("vf", "info", $"回读 {item.Partition.Name}（{FormatBytes(item.Partition.SizeBytes)}）...");
+                    var (dc, dout, de) = await RunProcessAsync(
+                        _adbExe,
+                        $"-s {serial} {prefix} \"dd if={dev} of={remote} bs=4M\"",
+                        cancellationToken: token, timeoutSeconds: 0);
+                    if (dc != 0) throw new InvalidOperationException("dd 回读失败: " + (dout + de).Trim());
+                    var remoteSize = await VfRemoteFileSizeAsync(serial, prefix, remote, token);
+                    if (remoteSize != item.Partition.SizeBytes)
+                        throw new InvalidOperationException("设备临时镜像大小与 GPT 不一致");
+                    var (pc, pout, pe) = await RunProcessWithArgsAsync(
+                        _adbExe,
+                        new[] { "-s", serial, "pull", remote, output },
+                        cancellationToken: token, timeoutSeconds: 0);
+                    if (pc != 0) throw new InvalidOperationException("pull 失败: " + (pout + pe).Trim());
+                    var localSize = (ulong)new FileInfo(output).Length;
+                    if (localSize != item.Partition.SizeBytes)
+                        throw new InvalidOperationException(
+                            $"回读文件大小异常（期望 {item.Partition.SizeBytes}，实际 {localSize}）");
+                    files.Add(output);
+                }
+                catch
+                {
+                    if (File.Exists(output))
+                    {
+                        try { File.Delete(output); } catch { }
+                    }
+                    throw;
+                }
+                finally
+                {
+                    await VfRemoveRemoteAsync(serial, prefix, remote);
+                }
+
+                PushEventSafe("progress", new
+                {
+                    percent = Math.Clamp((index + 1) * 100d / selected.Count, 0, 100),
+                    operationId,
+                });
+            }
+
+            var xmlFiles = exportXml
+                ? await VfWriteGptBinsAndXmlAsync(destDir, disks, selected, token, generatedImages: files)
+                : new List<string>();
+            return (files, xmlFiles);
+        }
+
+        private static List<VisualSelection> VfBuildFullTableRequests(
+            IReadOnlyList<VisualGptDisk> disks, bool includeFingerprint)
+        {
+            var selected = new List<VisualSelection>();
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var disk in disks)
+            {
+                foreach (var part in disk.Partitions)
+                {
+                    if (part.Name.Equals("userdata", StringComparison.OrdinalIgnoreCase))
+                        continue;
+                    if (!includeFingerprint &&
+                        Regex.IsMatch(part.Name, @"^(modemst1|modemst2|modem)$", RegexOptions.IgnoreCase))
+                        continue;
+                    if (!seen.Add(part.Name)) continue;
+                    selected.Add(new VisualSelection(part, disk));
+                }
+            }
+            if (selected.Count == 0)
+                throw new InvalidOperationException("设备 GPT 中没有可备份的分区");
+            return selected;
         }
     }
 }

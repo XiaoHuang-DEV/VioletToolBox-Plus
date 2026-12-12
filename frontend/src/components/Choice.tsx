@@ -58,15 +58,17 @@ export function SwitchOption({
   label,
   labelClassName,
   className,
+  fullWidth = true,
   ...props
 }: Omit<React.ComponentProps<typeof Switch>, "children" | "className"> & {
   className?: string;
   label: React.ReactNode;
   labelClassName?: string;
+  fullWidth?: boolean;
 }) {
   return (
-    <Switch {...props} className={["w-full", className].filter(Boolean).join(" ")}>
-      <Switch.Content className="w-full justify-between">
+    <Switch {...props} className={[fullWidth ? "w-full" : "w-auto", className].filter(Boolean).join(" ")}>
+      <Switch.Content className={fullWidth ? "w-full justify-between" : "w-auto gap-2"}>
         <span className={labelClassName}>{label}</span>
         <Switch.Control>
           <Switch.Thumb />

@@ -15,6 +15,45 @@ public sealed class McpArgumentTests
     private static Dictionary<string, JsonElement> Properties(JsonElement element) =>
         element.EnumerateObject().ToDictionary(p => p.Name, p => p.Value.Clone());
 
+    [Fact]
+    public void RegisteredToolSchemasDeclareEveryRequiredProperty()
+    {
+        foreach (var tool in ToolRegistry.Tools)
+        {
+            using var doc = JsonDocument.Parse(tool.InputSchema);
+            var root = doc.RootElement;
+            if (!root.TryGetProperty("required", out var required) ||
+                required.ValueKind != JsonValueKind.Array)
+                continue;
+            var declared = root.TryGetProperty("properties", out var properties) &&
+                           properties.ValueKind == JsonValueKind.Object
+                ? properties.EnumerateObject().Select(p => p.Name).ToHashSet(StringComparer.OrdinalIgnoreCase)
+                : new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var name in required.EnumerateArray())
+            {
+                Assert.Equal(JsonValueKind.String, name.ValueKind);
+                Assert.Contains(name.GetString()!, declared);
+            }
+        }
+    }
+
+    [Fact]
+    public void RegisteredToolSchemasRejectEmptyArgumentsWhenRequired()
+    {
+        foreach (var tool in ToolRegistry.Tools)
+        {
+            using var doc = JsonDocument.Parse(tool.InputSchema);
+            var root = doc.RootElement;
+            if (!root.TryGetProperty("required", out var required) ||
+                required.ValueKind != JsonValueKind.Array ||
+                !required.EnumerateArray().Any())
+                continue;
+
+            Assert.Throws<InvalidOperationException>(
+                () => McpArgumentFilter.Filter(Parse("{}"), tool.InputSchema));
+        }
+    }
+
     // ── Argument filter: C-R2-16 ──────────────────────────────────────────
 
     [Fact]
@@ -116,6 +155,60 @@ public sealed class McpArgumentTests
     }
 
     [Fact]
+    public void MissingTopLevelRequired_Rejected()
+    {
+        const string requiredSchema =
+            @"{""type"":""object"",""properties"":{""cmd"":{""type"":""string""},""mode"":{""type"":""string""}},""required"":[""cmd""],""additionalProperties"":false}";
+
+        Assert.Throws<InvalidOperationException>(
+            () => McpArgumentFilter.Filter(Parse(@"{""mode"":""system""}"), requiredSchema));
+    }
+
+    [Fact]
+    public void CaseVariantTopLevelRequired_Accepted()
+    {
+        const string requiredSchema =
+            @"{""type"":""object"",""properties"":{""cmd"":{""type"":""string""}},""required"":[""cmd""],""additionalProperties"":false}";
+
+        var result = McpArgumentFilter.Filter(Parse(@"{""CMD"":""adb""}"), requiredSchema);
+        Assert.Equal("adb", Properties(result.Arguments)["cmd"].GetString());
+    }
+
+    [Fact]
+    public void CaseVariantNestedRequired_Accepted()
+    {
+        const string nestedSchema =
+            @"{""type"":""object"",""properties"":{""options"":{""type"":""object"",""properties"":{""force"":{""type"":""boolean""}},""required"":[""force""]}},""additionalProperties"":false}";
+
+        var result = McpArgumentFilter.Filter(Parse(@"{""options"":{""FORCE"":true}}"), nestedSchema);
+        Assert.True(Properties(result.Arguments)["options"].GetProperty("FORCE").GetBoolean());
+    }
+
+    [Fact]
+    public void NumericRangeOutOfBounds_Rejected()
+    {
+        const string rangeSchema =
+            @"{""type"":""object"",""properties"":{""count"":{""type"":""integer"",""minimum"":1,""maximum"":10}},""additionalProperties"":false}";
+
+        Assert.Throws<InvalidOperationException>(
+            () => McpArgumentFilter.Filter(Parse(@"{""count"":0}"), rangeSchema));
+        Assert.Throws<InvalidOperationException>(
+            () => McpArgumentFilter.Filter(Parse(@"{""count"":11}"), rangeSchema));
+    }
+
+    [Fact]
+    public void ArrayItemCountOutOfBounds_Rejected()
+    {
+        const string itemsSchema =
+            @"{""type"":""object"",""properties"":{""names"":{""type"":""array"",""minItems"":1,""maxItems"":2,""items"":{""type"":""string""}}},""additionalProperties"":false}";
+
+        Assert.Throws<InvalidOperationException>(
+            () => McpArgumentFilter.Filter(Parse(@"{""names"":[]}"), itemsSchema));
+        Assert.Throws<InvalidOperationException>(
+            () => McpArgumentFilter.Filter(Parse(@"{""names"":[""a"",""b"",""c""]}"), itemsSchema));
+    }
+
+    [Fact]
     public void ValidArguments_PassFilter()
     {
         var result = McpArgumentFilter.Filter(Parse(@"{""cmd"":""adb"",""mode"":""system""}"), ClosedSchema);
@@ -125,6 +218,47 @@ public sealed class McpArgumentTests
         Assert.Equal("adb", kept["cmd"].GetString());
         Assert.Equal("system", kept["mode"].GetString());
         Assert.Empty(result.DroppedKeys);
+    }
+
+    [Fact]
+    public void AnyOf_MissingEveryBranch_Rejected()
+    {
+        const string anyOfSchema =
+            @"{""type"":""object"",""properties"":{""file"":{""type"":""string""},""paths"":{""type"":""array"",""items"":{""type"":""string""}}},""anyOf"":[{""required"":[""file""]},{""required"":[""paths""]}],""additionalProperties"":false}";
+
+        Assert.Throws<InvalidOperationException>(
+            () => McpArgumentFilter.Filter(Parse("{}"), anyOfSchema));
+    }
+
+    [Fact]
+    public void AnyOf_OneBranchPresent_Accepted()
+    {
+        const string anyOfSchema =
+            @"{""type"":""object"",""properties"":{""file"":{""type"":""string""},""paths"":{""type"":""array"",""items"":{""type"":""string""}}},""anyOf"":[{""required"":[""file""]},{""required"":[""paths""]}],""additionalProperties"":false}";
+
+        var result = McpArgumentFilter.Filter(Parse(@"{""file"":""rawprogram0.xml""}"), anyOfSchema);
+
+        Assert.Equal("rawprogram0.xml", Properties(result.Arguments)["file"].GetString());
+    }
+
+    [Fact]
+    public void EdlParseXmlSchema_RejectsEmptyArguments()
+    {
+        var tool = ToolRegistry.Tools.Single(t => t.Name == "edl_parse_xml");
+
+        Assert.Throws<InvalidOperationException>(
+            () => McpArgumentFilter.Filter(Parse("{}"), tool.InputSchema));
+    }
+
+    [Fact]
+    public void EdlParseXmlSchema_AcceptsLegacyPathAlias()
+    {
+        var tool = ToolRegistry.Tools.Single(t => t.Name == "edl_parse_xml");
+
+        var result = McpArgumentFilter.Filter(
+            Parse(@"{""path"":""rawprogram0.xml""}"), tool.InputSchema);
+
+        Assert.Equal("rawprogram0.xml", Properties(result.Arguments)["path"].GetString());
     }
 
     // ── Tool catalog: C-R2-12 backend contract ───────────────────────────

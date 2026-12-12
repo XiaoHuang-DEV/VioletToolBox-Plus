@@ -100,6 +100,45 @@ namespace WpfApp1
             // Boot/recovery-class partitions are allowed only through the caller's explicit FLASH-BOOT confirmation.
         }
 
+        /// <summary>
+        /// Controlled exception for the built-in misc reboot patch only: <c>misc</c> stays
+        /// rejected by <see cref="GuardPartitionWrite"/> (so generic edl.flashSelected /
+        /// TWRP user images cannot write it), and this gate opens solely when the payload is
+        /// one of the two fixed <see cref="MiscImageBuilder"/> images. User-supplied files,
+        /// arbitrary bytes, and any other partition are rejected here as well.
+        /// </summary>
+        internal static void GuardBuiltinMiscWrite(string partition, byte[] image)
+        {
+            var p = PartitionBaseName(partition);
+            if (!p.Equals("misc", StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException(
+                    $"内置 misc 镜像仅允许写入 misc 分区，已拒绝写入 {p}。");
+            if (!MiscImageBuilder.IsBuiltinMiscImage(image))
+                throw new InvalidOperationException(
+                    "拒绝写入非本工具生成的内置 misc 镜像：仅允许 boot-recovery / boot-fastboot 固定 2048 字节镜像，不接受用户文件或自定义字节。");
+        }
+
+        /// Local offline AVB re-sign allow-list: only vbmeta / vbmeta_system / boot /
+        /// init_boot image files may be rewritten, and only as local working copies.
+        /// boot / init_boot additionally pass the shared <see cref="GuardPartitionWrite"/>
+        /// device-write gate; vbmeta / vbmeta_system stay blocked for device writes by
+        /// <see cref="CriticalPartitionsBlock"/> and are never flashed here. This gate
+        /// does not relax <see cref="GuardPartitionWrite"/> for any other partition.
+        /// </summary>
+        private static readonly HashSet<string> AvbLocalRewritePartitions = new(StringComparer.OrdinalIgnoreCase)
+        {
+            "vbmeta", "vbmeta_system", "boot", "init_boot",
+        };
+
+        internal static void GuardAvbLocalRewrite(string partition)
+        {
+            var p = PartitionBaseName(partition);
+            if (!AvbLocalRewritePartitions.Contains(p))
+                throw new InvalidOperationException($"已阻止：AVB 重签仅允许 vbmeta / vbmeta_system / boot / init_boot，分区 {p} 不在允许清单内。");
+            if (p is "boot" or "init_boot")
+                GuardPartitionWrite(p);
+        }
+
         /// <summary>Partition erase gate: critical and erase-blocked partitions rejected; erasable partitions return whether confirm is still required.</summary>
         internal static void GuardPartitionErase(string partition)
         {
@@ -148,6 +187,44 @@ namespace WpfApp1
                 throw new InvalidOperationException($"非法 Android 包名: {packageName}");
             }
             return packageName;
+        }
+
+        // ── Dedicated app-management operations ──
+        // These device writes intentionally bypass GuardAdbShellCommand: each owns a
+        // dedicated bridge method that re-validates the package name and enforces
+        // its own confirm word. The generic shell surface must never gain
+        // `pm disable-user`, `pm enable`, `pm clear`, multi-user/keep-data
+        // `pm uninstall -k --user 0`, or `cmd package install-existing`; the
+        // whitelist above rejects every one of those. Plain `pm uninstall` is
+        // the deliberate exception, gated by the ADB-UNINSTALL confirm word.
+        internal static readonly IReadOnlyDictionary<string, string[]> DedicatedAppOperations =
+            new Dictionary<string, string[]>
+            {
+                ["app.freeze"] = new[] { "pm", "disable-user" },
+                ["app.unfreeze"] = new[] { "pm", "enable" },
+                ["app.clearData"] = new[] { "pm", "clear" },
+                ["app.freezeMiuiUpdater"] = new[] { "pm", "uninstall", "-k", "--user", "0" },
+                ["app.restoreMiuiUpdater"] = new[] { "cmd", "package", "install-existing" },
+            };
+
+        /// <summary>
+        /// Double-checks that a dedicated app-management method runs exactly the
+        /// command prefix registered for it. The package-name / fixed-argument
+        /// tail is supplied by the method itself; an unexpected prefix means the
+        /// method drifted off its registered surface and is rejected before
+        /// execution.
+        /// </summary>
+        internal static void GuardDedicatedAppOperation(string operation, IReadOnlyList<string> tokens)
+        {
+            if (!DedicatedAppOperations.TryGetValue(operation, out var expected))
+                throw new InvalidOperationException($"未登记的专用应用操作: {operation}");
+            if (tokens.Count < expected.Length)
+                throw new InvalidOperationException($"专用应用操作 {operation} 命令不完整，已拒绝。");
+            for (var i = 0; i < expected.Length; i++)
+            {
+                if (!tokens[i].Equals(expected[i], StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidOperationException($"专用应用操作 {operation} 命令前缀不符，已拒绝。");
+            }
         }
 
         /// <summary>Allow a working directory inside the program directory, including its root.</summary>
@@ -707,16 +784,32 @@ namespace WpfApp1
             return slot.Success ? p[..slot.Index] : p;
         }
 
-        // ── Ouga whole-ROM product binding gate ──────────────────────────────
-        // Boot-chain partitions carry model-specific firmware (BL/TZ/ABL etc.). A package
-        // carrying any of them must be bound to the declared device product before flash.
-        // Pure data packages (super/userdata/...) only touch user-space images and are waived
-        // from product binding by design; the waiver is logged at the call site.
-        private static readonly HashSet<string> OugaBootloaderClassPartitions = new(StringComparer.OrdinalIgnoreCase)
+        // ── Xiaomi anti-rollback gate ───────────────────────────────────────
+        // Anti-rollback versions are declared by and compared against the bootloader
+        // chain. A boot/system image alone has no anti-rollback index, so it must not
+        // be forced through this gate; cross-model boot/system images are still covered
+        // by OugaProductBoundPartitions.
+        private static readonly HashSet<string> XiaomiAntiRollbackPartitions = new(StringComparer.OrdinalIgnoreCase)
         {
             "bootloader", "abl", "xbl", "xbl_config", "aop", "tz", "hyp", "keymaster",
             "sbl1", "sbl2", "sbl3", "pmic", "rpm", "uefi", "cmnlib", "cmnlib64",
             "tzdrm", "storsec", "devcfg", "qupfw", "logfs", "mdtp", "cpu", "dsp",
+        };
+
+        // ── Ouga whole-ROM product binding gate ──────────────────────────────
+        // Any partition that carries model-specific boot firmware or the system image must
+        // be bound to the declared device product before flash. This includes the low-level
+        // bootloader chain and the boot/vbmeta/super chain: a cross-model vbmeta or boot
+        // image breaks AVB, and a cross-model super image produces an unbootable system.
+        // Only pure user-data partitions are waived from product binding.
+        private static readonly HashSet<string> OugaProductBoundPartitions = new(StringComparer.OrdinalIgnoreCase)
+        {
+            "bootloader", "abl", "xbl", "xbl_config", "aop", "tz", "hyp", "keymaster",
+            "sbl1", "sbl2", "sbl3", "pmic", "rpm", "uefi", "cmnlib", "cmnlib64",
+            "tzdrm", "storsec", "devcfg", "qupfw", "logfs", "mdtp", "cpu", "dsp",
+            "lk", "preloader", "modem",
+            "boot", "init_boot", "vendor_boot", "dtbo", "vbmeta", "vbmeta_system",
+            "vbmeta_vendor", "recovery", "super",
         };
 
         private static readonly Regex ExpectedProductPattern = new(@"^[A-Za-z0-9_\-]{1,64}$", RegexOptions.Compiled);
@@ -724,19 +817,19 @@ namespace WpfApp1
         private static string OugaPartitionBaseName(string partition) => PartitionBaseName(partition);
 
         /// <summary>
-        /// Names of any boot-chain partitions in the package (slot suffix stripped).
+        /// Names of any product-bound partitions in the package (slot suffix stripped).
         /// </summary>
-        internal static IReadOnlyList<string> OugaBootloaderClassTargets(IEnumerable<string> partitionNames) =>
+        internal static IReadOnlyList<string> OugaProductBoundTargets(IEnumerable<string> partitionNames) =>
             partitionNames
-                .Where(name => OugaBootloaderClassPartitions.Contains(OugaPartitionBaseName(name)))
+                .Where(name => OugaProductBoundPartitions.Contains(OugaPartitionBaseName(name)))
                 .ToList();
 
         /// <summary>
-        /// True when the package carries any boot-chain partition that requires explicit
-        /// device product binding; false for pure data-only packages.
+        /// True when the package carries any boot-chain or system image that requires
+        /// explicit device product binding; false only for pure user-data packages.
         /// </summary>
         internal static bool OugaPackageRequiresProductBinding(IEnumerable<string> partitionNames) =>
-            OugaBootloaderClassTargets(partitionNames).Count > 0;
+            OugaProductBoundTargets(partitionNames).Count > 0;
 
         /// <summary>
         /// Fail-closed gate for an empty device capacity table. When the device reports no
@@ -747,10 +840,10 @@ namespace WpfApp1
         internal static void ValidateOugaCapacityTable(IReadOnlyList<string> targetNames, IReadOnlyDictionary<string, ulong> capacities)
         {
             if (capacities.Count > 0) return;
-            var boot = OugaBootloaderClassTargets(targetNames);
+            var boot = OugaProductBoundTargets(targetNames);
             if (boot.Count > 0)
                 throw new InvalidOperationException(
-                    $"设备未报告分区容量，无法校验镜像大小；含引导类分区 {string.Join(", ", boot)}，已拒绝刷写");
+                    $"设备未报告分区容量，无法校验镜像大小；含引导/系统分区 {string.Join(", ", boot)}，已拒绝刷写");
             var leakedProtected = targetNames.Where(WholeRomPolicy.IsNeverWrite).ToList();
             if (leakedProtected.Count > 0)
                 throw new InvalidOperationException(
@@ -766,7 +859,7 @@ namespace WpfApp1
             if (!OugaPackageRequiresProductBinding(partitionNames)) return;
             var expected = expectedProduct?.Trim() ?? "";
             if (string.IsNullOrWhiteSpace(expected))
-                throw new InvalidOperationException("含引导类分区的欧加整包必须提供 expectedProduct 机型代号，已拒绝刷写");
+                throw new InvalidOperationException("含引导/系统分区的欧加整包必须提供 expectedProduct 机型代号，已拒绝刷写");
             if (!ExpectedProductPattern.IsMatch(expected))
                 throw new InvalidOperationException($"expectedProduct 机型代号非法: {expected}");
         }
@@ -786,7 +879,7 @@ namespace WpfApp1
 
             var expected = expectedProduct?.Trim() ?? "";
             if (string.IsNullOrWhiteSpace(expected) || !ExpectedProductPattern.IsMatch(expected))
-                throw new InvalidOperationException("含引导类分区的欧加整包必须提供合法的 expectedProduct 机型代号，已拒绝刷写");
+                throw new InvalidOperationException("含引导/系统分区的欧加整包必须提供合法的 expectedProduct 机型代号，已拒绝刷写");
 
             if (!getvarSucceeded)
                 throw new InvalidOperationException("fastboot getvar product 执行失败，无法核对机型，已拒绝刷写");
@@ -807,7 +900,7 @@ namespace WpfApp1
 
         /// <summary>Boot-chain partition names present in the EDL package (slot suffix stripped).</summary>
         internal static IReadOnlyList<string> EdlBootChainTargets(IEnumerable<string> partitionNames) =>
-            OugaBootloaderClassTargets(partitionNames);
+            OugaProductBoundTargets(partitionNames);
 
         /// <summary>True when the EDL package carries any boot-chain partition requiring device binding.</summary>
         internal static bool EdlPackageRequiresProductBinding(IEnumerable<string> partitionNames) =>
@@ -859,7 +952,7 @@ namespace WpfApp1
             // A generic package without Projectconfig carries no package-side anchor: an
             // explicit declaration is mandatory even when the device project code is readable.
             if (!hasPackage && !hasExpected)
-                throw new InvalidOperationException("通用包缺少可核对项目号，必须显式指定机型代号（expectedProduct），已拒绝写入引导分区。");
+                throw new InvalidOperationException("通用包缺少可核对项目号，必须显式指定机型代号（expectedProduct），已拒绝写入引导/系统分区。");
 
             // The explicit declaration must agree with every anchor that is available.
             if (hasExpected)
@@ -876,7 +969,7 @@ namespace WpfApp1
             if (!hasDevice)
             {
                 if (!hasExpected)
-                    throw new InvalidOperationException("无法确认机型，请显式指定机型代号（expectedProduct），已拒绝写入引导分区。");
+                    throw new InvalidOperationException("无法确认机型，请显式指定机型代号（expectedProduct），已拒绝写入引导/系统分区。");
                 // Rescue path: device super/build.prop could not be read (bricked/blank super);
                 // the explicit declaration is the only anchor and the caller owns that decision.
                 humanResponsible = true;
@@ -931,21 +1024,27 @@ namespace WpfApp1
 
         /// <summary>
         /// Parses and validates the combined Xiaomi flash confirm word. The grammar is
-        /// <c>XIAOMI-FLASH</c> plus the optional tokens <c>BL-LOCK</c> and
-        /// <c>SKIP-ARB-CHECK</c>. The base token is mandatory; <c>BL-LOCK</c> must match the
-        /// relock flag; an unrecognized token rejects the request. The detected ARB override is
-        /// returned via <paramref name="skipArbCheck"/> for audit logging.
+        /// <c>XIAOMI-FLASH</c> plus the optional tokens <c>WIPE-DATA</c>, <c>BL-LOCK</c>
+        /// and <c>SKIP-ARB-CHECK</c>. The base token is mandatory; <c>WIPE-DATA</c> must
+        /// match the clear-data flag, <c>BL-LOCK</c> must match the relock flag; an
+        /// unrecognized token rejects the request. The detected ARB override is returned
+        /// via <paramref name="skipArbCheck"/> for audit logging.
         /// </summary>
-        internal static void ValidateXiaomiFlashConfirm(string? confirmWord, bool lockBl, out bool skipArbCheck)
+        internal static void ValidateXiaomiFlashConfirm(string? confirmWord, bool clearData, bool lockBl, out bool skipArbCheck)
         {
             skipArbCheck = false;
             var tokens = (confirmWord ?? "").Trim()
                 .Split('+', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-            var allowedTokens = new HashSet<string> { "XIAOMI-FLASH", "BL-LOCK", "SKIP-ARB-CHECK" };
+            var allowedTokens = new HashSet<string> { "XIAOMI-FLASH", "WIPE-DATA", "BL-LOCK", "SKIP-ARB-CHECK" };
             if (tokens.Any(t => !allowedTokens.Contains(t, StringComparer.Ordinal)))
                 throw new InvalidOperationException($"确认词含无法识别的令牌: {string.Join("+", tokens)}");
             if (!tokens.Contains("XIAOMI-FLASH", StringComparer.Ordinal))
                 throw new InvalidOperationException("未通过破坏性操作确认：需要输入确认词「XIAOMI-FLASH」才能执行（已阻止）。");
+            var hasWipe = tokens.Any(t => t.Equals("WIPE-DATA", StringComparison.Ordinal));
+            if (clearData != hasWipe)
+                throw new InvalidOperationException(clearData
+                    ? "清除数据刷机确认词必须包含「WIPE-DATA」，已阻止。"
+                    : "确认词包含「WIPE-DATA」但未申请清除数据，已阻止。");
             var hasBlLock = tokens.Any(t => t.Equals("BL-LOCK", StringComparison.Ordinal));
             var hasArbOverride = tokens.Any(t => t.Equals("SKIP-ARB-CHECK", StringComparison.Ordinal));
             if (lockBl != hasBlLock)
@@ -991,7 +1090,8 @@ namespace WpfApp1
             out bool arbOverrideApplied)
         {
             arbOverrideApplied = false;
-            var hasBoot = OugaPackageRequiresProductBinding(partitionNames);
+            var hasBoot = partitionNames.Any(name =>
+                XiaomiAntiRollbackPartitions.Contains(OugaPartitionBaseName(name)));
 
             if (packageAntiIndex.HasValue)
             {
@@ -1007,11 +1107,11 @@ namespace WpfApp1
                 return;
             }
 
-            if (!hasBoot) return; // Data-only package: no boot image can be downgraded.
+            if (!hasBoot) return; // No bootloader target: anti-rollback does not apply.
 
             if (!skipArbCheck)
                 throw new InvalidOperationException(
-                    "引导类分区包缺少 anti 版本元数据，默认拒绝；如需放行须显式提供 SKIP-ARB-CHECK 强确认");
+                    "引导链分区包缺少 anti 版本元数据，默认拒绝；如需放行须显式提供 SKIP-ARB-CHECK 强确认");
             arbOverrideApplied = true;
         }
     }

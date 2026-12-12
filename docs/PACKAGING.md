@@ -13,7 +13,7 @@ powershell -ExecutionPolicy Bypass -File installer\build-installer.ps1
 脚本先执行 `dotnet publish`，输出到 `dist\publish`，再由 Inno Setup 读取该目录生成安装程序：
 
 ```text
-dist\installer\VioletToolBox-3.2.321-x64-Setup.exe
+dist\installer\VioletToolBox-3.3.1-x64-Setup.exe
 dist\installer\SHA256SUMS.txt
 ```
 
@@ -26,6 +26,7 @@ dist\installer\SHA256SUMS.txt
 - `VioletToolBox.exe`、`VioletToolBox.dll`、运行时配置与依赖清单
 - `WebUIDist` 前端产物与字体
 - `platform-tools`、`Tools`、`exe` 中应用实际调用的随包工具
+- `KernelPatch/`（kptools.exe、akpimg/fkpimg、msys 运行时）与 `LKM_Patch/`（ksud.exe 及按 KMI 分档的三系 .ko），由 csproj Content 随 publish 带出，供脱机修补 / LKM 方案使用
 - `Version.json`
 - `LICENSE` 与 `THIRD_PARTY_NOTICES.md`
 

@@ -25,6 +25,7 @@ import {
 import { PageEmpty } from "../components/PageEmpty";
 import ConfirmDialog, { ConfirmSpec } from "../components/ConfirmDialog";
 import { api, onHostEvent } from "../lib/api";
+import { useI18n, type I18nKey } from "../i18n";
 import { clampPercent } from "../lib/percent";
 import { startDoneWatchdog, moduleDoneMatchesTag } from "../lib/awaitDone";
 import { LongTaskSession } from "../lib/longTaskSession";
@@ -42,27 +43,41 @@ interface ModuleFile {
 }
 
 // Hide scheme (labels carried over from the legacy HiddenEnvironmentView)
-const SCHEMES = [
-  { id: "alpha28", label: "Magisk Alpha方案", desc: "28101~28104" },
-  { id: "alpha29", label: "Magisk Alpha方案", desc: "29000~最新" },
-  { id: "suki-lkm", label: "SUkiSU LKM方案", desc: "≥4.0（KernelSU适用≥3.0）" },
-  { id: "suki-gki", label: "SUkiSU GKI/Built-in方案", desc: "≥3.18" },
+const SCHEMES: { id: string; labelKey: I18nKey; descKey: I18nKey }[] = [
+  { id: "alpha28", labelKey: "module.scheme.alpha28Label", descKey: "module.scheme.alpha28Desc" },
+  { id: "alpha29", labelKey: "module.scheme.alpha29Label", descKey: "module.scheme.alpha29Desc" },
+  { id: "suki-lkm", labelKey: "module.scheme.sukiLkmLabel", descKey: "module.scheme.sukiLkmDesc" },
+  { id: "suki-gki", labelKey: "module.scheme.sukiGkiLabel", descKey: "module.scheme.sukiGkiDesc" },
 ];
 
-// Detection apps (labels from the legacy HiddenEnvironmentView quick-install area; selected by default)
+// Detection apps (labels from the legacy HiddenEnvironmentView quick-install area; selected by default).
+// The array values are protocol identifiers sent to the backend; only display labels map to keys.
 const DETECT_APPS = [
   "Momo",
-  "密钥认证",
+  "密钥认证", // i18n-ignore: backend protocol identifier
   "Hunter",
-  "春秋检测",
-  "MT管理器",
+  "春秋检测", // i18n-ignore: backend protocol identifier
+  "MT管理器", // i18n-ignore: backend protocol identifier
   "RURU",
-  "紫色放大镜",
+  "紫色放大镜", // i18n-ignore: backend protocol identifier
   "Luna",
-  "应用检测",
+  "应用检测", // i18n-ignore: backend protocol identifier
 ];
 
+const DETECT_APP_LABELS: Record<string, I18nKey | null> = {
+  密钥认证: "module.detect.keyauth", // i18n-ignore: backend protocol identifier key
+  春秋检测: "module.detect.chunqiu", // i18n-ignore: backend protocol identifier key
+  MT管理器: "module.detect.mt", // i18n-ignore: backend protocol identifier key
+  紫色放大镜: "module.detect.magnifier", // i18n-ignore: backend protocol identifier key
+  应用检测: "module.detect.app", // i18n-ignore: backend protocol identifier key
+};
+
 export default function Module() {
+  const { t } = useI18n();
+  const detectLabel = (app: string) => {
+    const labelKey = DETECT_APP_LABELS[app];
+    return labelKey ? t(labelKey) : app;
+  };
   const [zipPath, setZipPath] = useState("");
   const [schemes, setSchemes] = useState<Record<string, boolean>>({});
   const [extraLsp, setExtraLsp] = useState(false);
@@ -92,15 +107,15 @@ export default function Module() {
     session.release();
     busyOperationRef.current = null;
     setBusy(false);
-    pushLog("warn", "取消未获确认，后台状态未知");
-  }, [pushLog, setBusy, session]);
+    pushLog("warn", t("module.log.cancelUnconfirmed"));
+  }, [pushLog, setBusy, session, t]);
 
   const requestModuleCancel = useCallback(async (): Promise<boolean> => {
     try {
       const r = await api.moduleCancel();
       if (r?.ok) {
         session.acceptCancel();
-        pushLog("warn", "已请求取消，等待完成回执");
+        pushLog("warn", t("module.log.cancelRequested"));
         session.armCancelFallback(60_000, releaseAfterUnconfirmedCancel);
         return true;
       }
@@ -112,9 +127,9 @@ export default function Module() {
     session.rejectCancel();
     busyOperationRef.current = null;
     setBusy(false);
-    pushLog("warn", "取消未获确认，后台状态未知");
+    pushLog("warn", t("module.log.cancelUnconfirmed"));
     return false;
-  }, [pushLog, releaseAfterUnconfirmedCancel, setBusy, session]);
+  }, [pushLog, releaseAfterUnconfirmedCancel, setBusy, session, t]);
 
   const onWatchdogTimeout = useCallback(async () => {
     await requestModuleCancel();
@@ -162,60 +177,67 @@ export default function Module() {
         busyOperationRef.current = null;
         setBusy(false);
         if (d?.ok === false) {
-          pushLog("error", `模块流程结束：${d?.error || `安装失败 ${d?.failed ?? 0}，缺失 ${d?.missing ?? 0}`}`);
+          pushLog(
+            "error",
+            t("module.log.flowEndError", {
+              error:
+                d?.error ||
+                t("module.log.installFailedMissing", {
+                  failed: d?.failed ?? 0,
+                  missing: d?.missing ?? 0,
+                }),
+            })
+          );
         } else {
           setHiddenProgress((prev) => (prev > 0 ? 100 : prev));
-          pushLog("success", "模块流程结束");
+          pushLog("success", t("module.log.flowEnd"));
         }
       }
     });
-  }, [pushLog, bumpModuleWatchdog, session]);
+  }, [pushLog, bumpModuleWatchdog, session, t]);
 
   // Select the hidden-environment resource package 7z (maps to the legacy SelectHiddenRootZipButton)
   const pickZip = async () => {
     const r = await api.filePick(
-      "选择隐藏环境资源包",
-      "7z 压缩包 (*.7z)|*.7z|所有文件 (*.*)|*.*"
+      t("module.pick.zipTitle"),
+      t("module.filter.zip")
     );
     if (r?.path) {
       setZipPath(r.path);
-      pushLog("success", `隐藏环境资源包：${r.path}`);
+      pushLog("success", t("module.log.pickedZip", { path: r.path }));
     }
   };
 
   // Manually select module files (maps to the legacy SelectModuleButton; multiple files can be added in sequence)
   const pickModule = async () => {
     const r = await api.filePick(
-      "选择模块文件",
-      "模块包 (*.zip;*.magisk)|*.zip;*.magisk|所有文件 (*.*)|*.*"
+      t("module.pick.moduleTitle"),
+      t("module.filter.module")
     );
     if (r?.path) {
       const name = r.path.split(/[\\/]/).pop() || r.path;
       setModules((ms) => [...ms, { path: r.path, name, selected: true }]);
-      pushLog("info", `已添加模块：${name}`);
+      pushLog("info", t("module.log.addedModule", { name }));
     }
   };
 
   // Start hiding (primary action: 7z unpack -> su prefix mapping -> push -> install 1/2/3/5(+6/9).zip -> reboot)
   const startHiddenRoot = async () => {
     if (!zipPath) {
-      pushLog("warn", "请先选择隐藏环境资源包 7z 文件");
+      pushLog("warn", t("module.log.pickZipFirst"));
       return;
     }
     const schemeIds = Object.keys(schemes).filter((k) => schemes[k]);
     setConfirmState({
-      title: "执行隐藏 ROOT 流程",
-      description:
-        `将解压资源包、向设备推送并安装隐藏环境模块，完成后重启设备。\n\n` +
-        `⚠️ 该操作会修改设备系统模块并触发重启，可能导致无法开机；\n` +
-        `请确认机型与资源包匹配、已备份数据且电量充足。`,
+      title: t("module.dialog.hiddenRootTitle"),
+      description: t("module.dialog.hiddenRootDesc"),
       confirmText: "HIDDEN-ROOT",
-      confirmLabel: "开始隐藏",
+      confirmLabel: t("module.dialog.hiddenRootConfirm"),
       action: async () => {
         busyOperationRef.current = "hidden-root";
         setBusy(true);
         setHiddenProgress(0);
-        pushLog("info", "提交隐藏 ROOT 流程…");
+        pushLog("info", t("module.log.submitHiddenRoot"));
         try {
           const r = await api.moduleHiddenRoot({
             zipPath,
@@ -224,37 +246,37 @@ export default function Module() {
             rescueModule,
             confirm: "HIDDEN-ROOT",
           });
-          if (!r.ok) throw new Error(r.error || "隐藏 ROOT 受理失败");
+          if (!r.ok) throw new Error(r.error || t("module.log.hiddenRootAcceptFailed"));
           if (typeof r.operationId === "number") session.start(r.operationId);
           armModuleWatchdog();
-          pushLog("info", "隐藏 ROOT 任务已受理，等待后台流程完成");
+          pushLog("info", t("module.log.hiddenRootAccepted"));
         } catch (e) {
           session.release();
           busyOperationRef.current = null;
-          pushLog("error", `隐藏 ROOT 失败：${(e as Error).message}`);
+          pushLog("error", t("module.log.hiddenRootFailed", { error: (e as Error).message }));
           setBusy(false);
         }
       },
     });
   };
 
-  // Download the hidden-environment resource package V6.0 (returns the real Lanzou URL; the page collapses it to small text + an open button)
+  // Download the hidden-environment resource package V7.0 (returns the real Lanzou URL; the page collapses it to small text + an open button)
   const downloadPackage = async () => {
     setBusy(true);
-    pushLog("info", "请求隐藏环境资源包 V6.0 地址…");
+    pushLog("info", t("module.log.requestPkgUrl"));
     try {
       const r = await api.moduleDownloadPackage();
       if (r.ok) {
         if (r.url) {
           setPkgUrl(r.url);
-          pushLog("success", `资源包地址：${r.url}`);
+          pushLog("success", t("module.log.pkgUrl", { url: r.url }));
         }
         if (r.note) setPkgNote(r.note);
       } else {
-        pushLog("error", `获取资源包地址失败：${r.error || "未知错误"}`);
+        pushLog("error", t("module.log.pkgUrlFailed", { error: r.error || t("module.log.unknownError") }));
       }
     } catch (e) {
-      pushLog("error", `获取资源包地址失败：${(e as Error).message}`);
+      pushLog("error", t("module.log.pkgUrlFailed", { error: (e as Error).message }));
     }
     setBusy(false);
   };
@@ -264,7 +286,7 @@ export default function Module() {
     try {
       await api.shellOpenExternal(pkgUrl);
     } catch (e) {
-      pushLog("error", `打开资源包地址失败：${(e as Error).message}`);
+      pushLog("error", t("module.log.pkgUrlOpenFailed", { error: (e as Error).message }));
     }
   };
 
@@ -272,22 +294,22 @@ export default function Module() {
   const installDetectApps = async () => {
     const apps = Object.keys(detectApps).filter((k) => detectApps[k]);
     if (apps.length === 0) {
-      pushLog("warn", "请至少勾选一个检测应用");
+      pushLog("warn", t("module.log.pickDetectAppFirst"));
       return;
     }
     setBusy(true);
     busyOperationRef.current = "detect-apps";
-    pushLog("info", `准备安装 ${apps.length} 个检测应用…`);
+    pushLog("info", t("module.log.preparingInstall", { count: apps.length }));
     try {
       const r = await api.moduleInstallDetectApps(apps);
-      if (!r.ok) throw new Error(r.error || "检测应用安装受理失败");
+      if (!r.ok) throw new Error(r.error || t("module.log.detectInstallAcceptFailed"));
       if (typeof r.operationId === "number") session.start(r.operationId);
       armModuleWatchdog();
-      pushLog("info", "检测应用安装任务已受理，等待后台完成");
+      pushLog("info", t("module.log.detectInstallAccepted"));
     } catch (e) {
       session.release();
       busyOperationRef.current = null;
-      pushLog("error", `检测应用安装失败：${(e as Error).message}`);
+      pushLog("error", t("module.log.detectInstallFailed", { error: (e as Error).message }));
       setBusy(false);
     }
   };
@@ -296,34 +318,31 @@ export default function Module() {
   const startModuleInstall = () => {
     const selected = modules.filter((m) => m.selected);
     if (selected.length === 0) {
-      pushLog("warn", "模块列表为空，请先添加模块文件");
+      pushLog("warn", t("module.log.moduleListEmpty"));
       return;
     }
     setConfirmState({
-      title: "安装 Magisk 模块",
-      description:
-        `将向设备推送并安装 ${selected.length} 个模块，安装过程会调用 su 与 Magisk。\n\n` +
-        `⚠️ 模块与当前系统/Magisk 版本不兼容可能导致无法开机；\n` +
-        `请确认已备份数据、模块来源可信且电量充足。`,
+      title: t("module.dialog.installTitle"),
+      description: t("module.dialog.installDesc", { count: selected.length }),
       confirmText: "MODULE-INSTALL",
-      confirmLabel: "开始安装",
+      confirmLabel: t("module.dialog.installConfirm"),
       action: async () => {
         setBusy(true);
         busyOperationRef.current = "install";
-        pushLog("info", `开始安装 ${selected.length} 个模块，自动识别 ROOT 管理器…`);
+        pushLog("info", t("module.log.startInstall", { count: selected.length }));
         try {
           const r = await api.moduleInstall(
             selected.map((m) => m.path),
             "MODULE-INSTALL"
           );
-          if (!r.ok) throw new Error(r.error || "模块安装受理失败");
+          if (!r.ok) throw new Error(r.error || t("module.log.installAcceptFailed"));
           if (typeof r.operationId === "number") session.start(r.operationId);
           armModuleWatchdog();
-          pushLog("info", "模块安装任务已受理，等待后台完成");
+          pushLog("info", t("module.log.installAccepted"));
         } catch (e) {
           session.release();
           busyOperationRef.current = null;
-          pushLog("error", `模块安装失败：${(e as Error).message}`);
+          pushLog("error", t("module.log.installFailed", { error: (e as Error).message }));
           setBusy(false);
         }
       },
@@ -333,14 +352,14 @@ export default function Module() {
   return (
     <div className="mx-auto max-w-[1400px] px-6 py-6">
       {/* Header: left title + right status chip group */}
-      <div className="mb-6 flex items-start justify-between">
+      <div className="mb-4 flex items-start justify-between">
         <div>
-          <h1 className="page-title">模块专区</h1>
-          <p className="page-subtitle">Magisk 与隐藏环境</p>
+          <h1 className="page-title">{t("module.title")}</h1>
+          <p className="page-subtitle">{t("module.subtitle")}</p>
         </div>
         <div className="flex items-center gap-3">
           <Chip color={zipPath ? "success" : "default"} variant="soft" size="md">
-            {zipPath ? "资源包已选择" : "资源包未选择"}
+            {zipPath ? t("module.chip.zipSelected") : t("module.chip.zipUnselected")}
           </Chip>
           <Button
             variant="danger"
@@ -349,39 +368,39 @@ export default function Module() {
             isDisabled={!busy}
           >
             <StopCircle size={15} />
-            取消任务
+            {t("module.button.cancel")}
           </Button>
         </div>
       </div>
 
-      <div className="flex flex-col gap-4">
+      <div className="flex flex-col gap-3">
         {/* Primary card: hide ROOT (core task) */}
         <Card>
           <Card.Header className="flex items-center justify-between gap-2">
             <h2 className="card__title flex items-center gap-2 text-[15px]">
-              <Shield size={16} className="text-accent" /> 隐藏ROOT
+              <Shield size={16} className="text-accent" /> {t("module.card.hideRoot")}
             </h2>
             <Button variant="primary" size="md" onPress={startHiddenRoot} isDisabled={busy || !zipPath}>
               <Upload size={15} />
-              开始隐藏
+              {t("module.button.startHide")}
             </Button>
           </Card.Header>
           <Card.Content className="flex flex-col gap-4">
             {/* Resource directory: browse button and input on the right of the same row */}
             <div className="flex items-center gap-2">
               <TextField value={zipPath} onChange={setZipPath} isReadOnly className="flex-1">
-                <Label>资料目录</Label>
-                <Input placeholder="请选择隐藏环境资源包7z文件" />
+                <Label>{t("module.field.zipLabel")}</Label>
+                <Input placeholder={t("module.field.zipPlaceholder")} />
               </TextField>
               <Button variant="ghost" size="sm" onPress={pickZip}>
                 <FolderOpen size={14} />
-                浏览
+                {t("module.button.browse")}
               </Button>
             </div>
 
             {/* Hide scheme: compact 2 columns */}
             <div>
-              <div className="mb-2 text-[13px] font-semibold">隐藏方案</div>
+              <div className="mb-2 text-[13px] font-semibold">{t("module.schemes.title")}</div>
               <div className="grid grid-cols-2 gap-x-4 gap-y-1.5">
                 {SCHEMES.map((s) => (
                   <Checkbox
@@ -395,8 +414,8 @@ export default function Module() {
                         <Checkbox.Indicator />
                       </Checkbox.Control>
                       <span>
-                        {s.label}
-                        <span className="ml-1.5 text-[11.5px] text-foreground/45">{s.desc}</span>
+                        {t(s.labelKey)}
+                        <span className="ml-1.5 text-[11.5px] text-foreground/45">{t(s.descKey)}</span>
                       </span>
                     </Checkbox.Content>
                   </Checkbox>
@@ -410,7 +429,7 @@ export default function Module() {
                   <Checkbox.Control>
                     <Checkbox.Indicator />
                   </Checkbox.Control>
-                  额外安装LSP
+                  {t("module.option.extraLsp")}
                 </Checkbox.Content>
               </Checkbox>
             </div>
@@ -419,19 +438,19 @@ export default function Module() {
             <div className="flex items-center gap-3">
               <ProgressBar value={hiddenProgress} color="accent" size="sm" className="flex-1" />
               <span className="text-[11.5px] text-foreground/45">
-                {hiddenProgress > 0 ? `${hiddenProgress}%` : "等待开始"}
+                {hiddenProgress > 0 ? `${hiddenProgress}%` : t("module.progress.waiting")}
               </span>
             </div>
 
             <p className="text-[12px] text-foreground/50">
-              本功能建议线刷后搭配KernelSU使用，本界面特别鸣谢@王听 @月饼 开发
+              {t("module.note.kernelSu")}
             </p>
 
             {/* Download resource package: collapsed to a small-text row */}
             <div className="flex flex-wrap items-center gap-2">
               <Button variant="secondary" size="sm" onPress={downloadPackage} isDisabled={busy}>
                 <Download size={14} />
-                获取资源包下载地址
+                {t("module.button.getPkg")}
               </Button>
             </div>
             {pkgUrl && (
@@ -444,7 +463,7 @@ export default function Module() {
                   {pkgUrl}
                 </span>
                 <Button variant="outline" size="sm" onPress={openPkgUrl}>
-                  打开
+                  {t("module.button.open")}
                 </Button>
               </div>
             )}
@@ -457,7 +476,7 @@ export default function Module() {
                   <Checkbox.Control>
                     <Checkbox.Indicator />
                   </Checkbox.Control>
-                  添加救砖模块（危险：将写入救砖分区，谨慎勾选）
+                  {t("module.option.rescue")}
                 </Checkbox.Content>
               </Checkbox>
             </div>
@@ -468,7 +487,7 @@ export default function Module() {
         <Card>
           <Card.Header>
             <h2 className="card__title flex items-center gap-2 text-[15px]">
-              <AppWindow size={16} className="text-accent" /> 快捷安装（检测应用）
+              <AppWindow size={16} className="text-accent" /> {t("module.card.detect")}
             </h2>
           </Card.Header>
           <Card.Content className="flex flex-col gap-3">
@@ -484,7 +503,7 @@ export default function Module() {
                     <Checkbox.Control>
                       <Checkbox.Indicator />
                     </Checkbox.Control>
-                    {a}
+                    {detectLabel(a)}
                   </Checkbox.Content>
                 </Checkbox>
               ))}
@@ -492,7 +511,7 @@ export default function Module() {
             <div className="flex justify-end">
               <Button variant="primary" size="md" onPress={installDetectApps} isDisabled={busy}>
                 <AppWindow size={15} />
-                开始安装
+                {t("module.button.install")}
               </Button>
             </div>
           </Card.Content>
@@ -502,14 +521,14 @@ export default function Module() {
         <Card>
           <Card.Header>
             <h2 className="card__title flex items-center gap-2 text-[15px]">
-              <PackageOpen size={16} className="text-accent" /> 模块安装
+              <PackageOpen size={16} className="text-accent" /> {t("module.card.install")}
             </h2>
           </Card.Header>
           <Card.Content className="flex flex-col gap-3">
             <div className="flex items-center gap-2">
               <Button variant="secondary" size="sm" onPress={pickModule}>
                 <FolderOpen size={14} />
-                选择模块
+                {t("module.button.pickModule")}
               </Button>
               <Button
                 variant="secondary"
@@ -517,10 +536,10 @@ export default function Module() {
                 onPress={() => setModules([])}
                 isDisabled={modules.length === 0}
               >
-                清空列表
+                {t("module.button.clearList")}
               </Button>
               <span className="ml-auto text-[11.5px] text-foreground/40">
-                点击"选择模块"添加 zip（可依次多选）
+                {t("module.hint.pickModule")}
               </span>
             </div>
 
@@ -528,7 +547,7 @@ export default function Module() {
               <div className="flex min-h-32 flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-foreground/15 text-center">
                 <PackageOpen size={22} className="text-foreground/25" />
                 <p className="text-[12.5px] text-foreground/45">
-                  尚未添加模块 · 点击"选择模块"添加 zip（可依次多选）
+                  {t("module.empty.noModules")}
                 </p>
               </div>
             ) : (
@@ -544,7 +563,7 @@ export default function Module() {
                       onChange={(v) =>
                         setModules((ms) => ms.map((x, j) => (j === i ? { ...x, selected: v } : x)))
                       }
-                      aria-label="选择模块"
+                      aria-label={t("module.row.selectAria")}
                     >
                       <Checkbox.Content>
                         <Checkbox.Control>
@@ -560,7 +579,7 @@ export default function Module() {
                       variant="ghost"
                       size="sm"
                       isIconOnly
-                      aria-label="移除"
+                      aria-label={t("module.row.removeAria")}
                       onPress={() => setModules((ms) => ms.filter((_, j) => j !== i))}
                     >
                       <Trash2 size={13} />
@@ -578,7 +597,7 @@ export default function Module() {
               isDisabled={busy || modules.length === 0}
             >
               <Upload size={15} />
-              开始安装模块
+              {t("module.button.installModules")}
             </Button>
           </Card.Content>
         </Card>
@@ -587,24 +606,24 @@ export default function Module() {
         <div className="shrink-0 rounded-2xl border border-foreground/10 bg-surface">
           <div className="flex items-center justify-between border-b border-foreground/10 px-4 py-2.5">
             <span className="flex items-center gap-2 text-[13px] font-medium">
-              <FileText size={15} className="text-accent" /> 执行日志
+              <FileText size={15} className="text-accent" /> {t("module.log.title")}
             </span>
             <Tooltip delay={0}><Button
               variant="ghost"
               size="sm"
               isIconOnly
-              aria-label="清空日志"
+              aria-label={t("module.log.clearAria")}
               onPress={() => setLogs([])}
             >
               <Trash2 size={14} />
-            </Button><Tooltip.Content><p>清空日志</p></Tooltip.Content></Tooltip>
+            </Button><Tooltip.Content><p>{t("module.log.clearTooltip")}</p></Tooltip.Content></Tooltip>
           </div>
           <div
             ref={logRef}
-            className="mono-log h-48 overflow-y-auto bg-foreground/[0.03] px-4 py-3 text-[11.5px] leading-relaxed"
+            className="mono-log min-h-24 max-h-48 overflow-y-auto bg-foreground/[0.03] px-4 py-3 text-[11.5px] leading-relaxed"
           >
             {logs.length === 0 ? (
-              <PageEmpty title="暂无日志" hint="操作日志将在此显示" />
+              <PageEmpty title={t("module.log.emptyTitle")} hint={t("module.log.emptyHint")} />
             ) : (
               logs.map((l, i) => (
                 <p

@@ -46,7 +46,10 @@ $forbiddenFilePatterns = @(
     "*.ilk",
     "*.user",
     "*.suo",
-    "*.md"
+    "*.md",
+    "*.pem",
+    "*.pk8",
+    "*.key"
 )
 
 function Assert-CleanPublishPayload {
@@ -64,6 +67,19 @@ function Assert-CleanPublishPayload {
         Get-ChildItem -LiteralPath $Path -Recurse -File -Filter $pattern -ErrorAction SilentlyContinue |
             ForEach-Object { $violations.Add("forbidden file: $($_.FullName.Substring($Path.Length + 1))") }
     }
+
+    # Private key material must never reach the payload: the AVB test keys live in the
+    # test fixtures, not in the shipped runtime. The content scan covers renamed keys and
+    # stays limited to small text-like files so the check does not walk every binary.
+    $keyMarker = "PRIVATE KEY-----"
+    $textLikeExtensions = @(".pem", ".key", ".pk8", ".p8", ".txt", ".json", ".config", ".ini", ".xml", ".bat", ".cmd", ".ps1", "")
+    Get-ChildItem -LiteralPath $Path -Recurse -File -ErrorAction SilentlyContinue |
+        Where-Object { $_.Length -lt 512KB -and $textLikeExtensions -contains $_.Extension.ToLowerInvariant() } |
+        ForEach-Object {
+            if (Select-String -LiteralPath $_.FullName -SimpleMatch $keyMarker -Quiet -ErrorAction SilentlyContinue) {
+                $violations.Add("private key material: $($_.FullName.Substring($Path.Length + 1))")
+            }
+        }
 
     $requiredRuntimeFiles = @(
         "VioletToolBox.exe",

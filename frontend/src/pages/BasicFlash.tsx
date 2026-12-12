@@ -10,7 +10,6 @@ import {
   Input,
   Label,
   Tooltip,
-  Checkbox,
   RadioGroup,
   SearchField,
   Accordion,
@@ -39,6 +38,7 @@ import {
 } from "lucide-react";
 import { PageEmpty } from "../components/PageEmpty";
 import { CheckboxOption, RadioOption } from "../components/Choice";
+import { SelectionCheckbox } from "../components/SelectionCheckbox";
 import { api, onHostEvent } from "../lib/api";
 import { clampPercent } from "../lib/percent";
 import { startDoneWatchdog, DONE_TIMEOUT_MESSAGE, type DoneWatchdog } from "../lib/awaitDone";
@@ -170,7 +170,8 @@ export default function BasicFlash() {
         if (t?.fastboot) {
           setTools(t);
           setToolsReady(true);
-          pushLog("success", `工具路径已就绪：${t.fastboot}`);
+          const shortPath = t.fastboot.split(/[\\/]/).slice(-2).join("/");
+          pushLog("success", `工具路径已就绪：${shortPath}`);
         } else {
           setToolsReady(false);
           pushLog("warn", "tool.paths 返回为空：未找到 fastboot.exe");
@@ -626,7 +627,7 @@ export default function BasicFlash() {
     }
     const clearData = wipeFlash || wipeLockBl;
     const lockBl = wipeLockBl;
-    const confirmToken = buildXiaomiFlashConfirmToken(lockBl, skipArbCheck);
+    const confirmToken = buildXiaomiFlashConfirmToken(clearData, lockBl, skipArbCheck);
     // Destructive op: confirmation dialog (backend also gates confirm; relock and the ARB override use additional phrases).
     setConfirmState({
       title: "小米官方线刷",
@@ -758,12 +759,12 @@ export default function BasicFlash() {
   return (
     <div className="mx-auto max-w-[1400px] px-6 py-6">
       {/* Header */}
-      <div className="mb-6 flex items-start justify-between">
+      <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
         <div>
           <h1 className="page-title">基本刷入</h1>
           <p className="page-subtitle">分区镜像刷入与 Bootloader 操作</p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center justify-end gap-2">
           <Chip color={fbSerial ? "success" : "default"} variant="soft" size="md">
             Fastboot：{fbSerial ?? "未检测到"}
           </Chip>
@@ -777,9 +778,9 @@ export default function BasicFlash() {
         </div>
       </div>
 
-      <div className="grid grid-cols-[minmax(0,1fr)_320px] items-start gap-4">
+      <div className="grid grid-cols-[minmax(0,1fr)_320px] items-start gap-3">
         {/* Main column: core flash + partition table */}
-        <div className="flex min-w-0 flex-col gap-4">
+        <div className="flex min-w-0 flex-col gap-3">
           {/* Standard image flash (core card) */}
           <Card>
             <Card.Header>
@@ -833,7 +834,7 @@ export default function BasicFlash() {
           </Card>
 
           {/* Partition table */}
-          <Card className="flex min-w-0 flex-col">
+          <Card className="flex min-h-0 min-w-0 flex-1 flex-col">
             <Card.Header className="flex items-center justify-between gap-2">
               <h2 className="card__title flex items-center gap-2 text-[15px]">
                 <Database size={16} className="text-accent" /> 分区表
@@ -869,7 +870,7 @@ export default function BasicFlash() {
                     >
                       <Table.Header>
                         <Table.Column className="w-10 pe-0">
-                          <Checkbox aria-label="全选" slot="selection" />
+                          <SelectionCheckbox label="全选" />
                         </Table.Column>
                         <Table.Column isRowHeader>分区名称</Table.Column>
                         <Table.Column>类型</Table.Column>
@@ -881,7 +882,7 @@ export default function BasicFlash() {
                         {filtered.map((p) => (
                           <Table.Row key={p.name} id={p.name}>
                             <Table.Cell className="pe-0">
-                              <Checkbox aria-label={`选择 ${p.name}`} slot="selection" variant="secondary" />
+                              <SelectionCheckbox label={`选择 ${p.name}`} variant="secondary" />
                             </Table.Cell>
                             <Table.Cell className="font-medium">{p.name}</Table.Cell>
                             <Table.Cell className="text-foreground/60">{p.type}</Table.Cell>
@@ -901,15 +902,14 @@ export default function BasicFlash() {
                 </Table>
               )}
             </Card.Content>
-            <Card.Footer className="flex items-center gap-2 border-t border-foreground/10">
-              <Button variant="primary" size="sm" className="flex-1" onPress={writeSelected} isDisabled={busy}>
+            <Card.Footer className="flex flex-wrap items-center gap-2 border-t border-foreground/10">
+              <Button variant="primary" size="md" onPress={writeSelected} isDisabled={busy}>
                 <Upload size={13} />
                 写入选定
               </Button>
               <Button
                 variant="tertiary"
-                size="sm"
-                className="flex-1"
+                size="md"
                 onPress={readBackPartition}
                 isDisabled={busy}
               >
@@ -918,34 +918,33 @@ export default function BasicFlash() {
               </Button>
               <Button
                 variant="tertiary"
-                size="sm"
-                className="flex-1"
+                size="md"
                 onPress={backupGpt}
                 isDisabled={busy}
               >
                 <Database size={13} />
                 备份GPT
               </Button>
-              <div className="w-4 shrink-0 border-l border-foreground/15" />
-              <Button variant="danger" size="sm" className="flex-1" onPress={eraseSelected} isDisabled={busy}>
-                <Eraser size={13} />
-                擦除选定
-              </Button>
-              <Button
-                variant="tertiary"
-                size="sm"
-                className="flex-1"
-                onPress={stopBasicTask}
-              >
-                <Square size={13} />
-                停止
-              </Button>
+              <div className="ml-auto flex items-center gap-2">
+                <Button variant="danger" size="md" onPress={eraseSelected} isDisabled={busy}>
+                  <Eraser size={13} />
+                  擦除选定
+                </Button>
+                <Button
+                  variant="tertiary"
+                  size="md"
+                  onPress={stopBasicTask}
+                >
+                  <Square size={13} />
+                  停止
+                </Button>
+              </div>
             </Card.Footer>
           </Card>
         </div>
 
         {/* 320px side column: config */}
-        <div className="flex flex-col gap-4">
+        <div className="flex flex-col gap-3">
           {/* Bootloader actions (commands clickable one by one) */}
           <Card>
             <Card.Header>
@@ -1005,7 +1004,7 @@ export default function BasicFlash() {
                   onChange={setExpectedProduct}
                   className="mt-1.5"
                 >
-                  <Input placeholder="例如 fuxi / nuwa；必须与设备 getvar product 一致" />
+                  <Input placeholder="例如 fuxi / nuwa" />
                 </TextField>
               </div>
               <div className="flex flex-col gap-1.5 text-[12.5px] text-foreground/70">
@@ -1116,7 +1115,7 @@ export default function BasicFlash() {
       </div>
 
       {/* Bottom full-width log bar */}
-      <div className="mt-4 shrink-0 rounded-2xl border border-foreground/10 bg-foreground/[0.03]">
+      <div className="mt-3 shrink-0 rounded-2xl border border-foreground/10 bg-foreground/[0.03]">
         <div className="flex items-center gap-3 border-b border-foreground/10 px-4 py-2">
           <FileText size={15} className="text-accent" />
           <span className="text-[13px] font-medium">日志</span>
@@ -1132,7 +1131,7 @@ export default function BasicFlash() {
         </div>
         <div
           ref={logRef}
-          className="mono-log h-48 overflow-y-auto p-3 text-[11.5px] leading-relaxed"
+          className="mono-log min-h-24 max-h-48 overflow-y-auto p-3 text-[11.5px] leading-relaxed"
         >
           {logs.length === 0 ? (
             <PageEmpty title="暂无日志" hint="操作日志将在此显示" />
