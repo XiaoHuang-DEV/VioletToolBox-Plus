@@ -320,6 +320,7 @@ public class ErofsReader
         if (dec >= (int)fileSize) return output;
 
         var written = 0;
+        var blockFailure = false;
         for (var blk = 0; blk < compBlks && written < (int)fileSize; blk++)
         {
             var srcOff = checked(blk * _blockSize);
@@ -333,13 +334,14 @@ public class ErofsReader
             }
             else
             {
-                var toCopy = Math.Min(srcLen, decompSize);
-                Buffer.BlockCopy(compressedData, srcOff, output, written, toCopy);
-                written += toCopy;
+                // Copying the still-compressed bytes into the output produced plausible-looking
+                // but corrupt content; report the decompression failure instead.
+                blockFailure = true;
+                break;
             }
         }
 
-        if (written >= (int)fileSize) return output;
+        if (!blockFailure && written >= (int)fileSize) return output;
 
         var altData = _reader.ReadBytes(checked((pblk0 + 1) * _blockSize), compSize);
         if (altData != null)
@@ -354,6 +356,7 @@ public class ErofsReader
             if (dec >= (int)fileSize) return output;
         }
 
+        if (blockFailure) return null;
         return written > 0 ? output[..written] : null;
     }
 
