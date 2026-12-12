@@ -260,6 +260,20 @@ export default function Home() {
     const entry = listEntries.find((e) => e.id === key);
     if (!entry) return;
     setSelectedDeviceId(key);
+    // Only an ADB serial can be routed; fastboot entries stay copy-only until
+    // the fastboot paths get the same treatment.
+    if (key.startsWith("adb:")) {
+      try {
+        const r = await api.deviceSelect(entry.serial);
+        if (!r.ok) {
+          setListMessage({ kind: "error", text: userMessage(r.error) || t("home.inventory.selectFailed") });
+          return;
+        }
+      } catch (e) {
+        setListMessage({ kind: "error", text: t("home.inventory.selectFailed", { error: userMessage((e as Error).message) }) });
+        return;
+      }
+    }
     try {
       await navigator.clipboard.writeText(entry.serial);
       setListMessage({ kind: "success", text: t("home.inventory.copied", { serial: entry.serial }) });
