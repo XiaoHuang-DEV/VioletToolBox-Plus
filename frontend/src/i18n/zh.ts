@@ -47,7 +47,6 @@ export const zh = {
   "titlebar.minimize": "最小化",
   "titlebar.maximize": "最大化/还原",
   "titlebar.close": "关闭",
-  "titlebar.switchLang": "切换语言",
 
   "common.cancel": "取消",
   "common.confirm": "确认执行",

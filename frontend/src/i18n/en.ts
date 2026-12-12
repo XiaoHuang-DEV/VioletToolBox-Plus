@@ -47,7 +47,6 @@ const en = {
   "titlebar.minimize": "Minimize",
   "titlebar.maximize": "Maximize / Restore",
   "titlebar.close": "Close",
-  "titlebar.switchLang": "Switch language",
 
   "common.cancel": "Cancel",
   "common.confirm": "Confirm",
