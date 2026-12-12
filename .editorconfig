@@ -327,6 +327,10 @@ dotnet_diagnostic.CA1707.severity = none
 # CA1707 : test names use the Method_Scenario_Expectation convention
 dotnet_diagnostic.CA1707.severity = none
 
+[tests/VioletToolBox.Tests/AdbRoutingTests.cs]
+# CA1707 : test names use the Method_Scenario_Expectation convention
+dotnet_diagnostic.CA1707.severity = none
+
 [tests/VioletToolBox.Tests/CloudEntryIntegrityTests.cs]
 # CA1861 : small constant array fixture argument
 dotnet_diagnostic.CA1861.severity = none
