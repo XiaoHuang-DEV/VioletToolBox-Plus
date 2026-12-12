@@ -82,7 +82,14 @@ namespace OplusEdlTool.Services
                 if (!seenIds.Add(imageId))
                     throw new InvalidDataException($"sahara_config.xml 中 image_id={imageId} 重复。");
 
-                images.Add(new SaharaProgrammerImage(imageId, pathAttr.Value.Trim()));
+                var imagePath = pathAttr.Value.Trim();
+                if (imagePath.Contains('"', StringComparison.Ordinal) || imagePath.IndexOfAny(['\r', '\n']) >= 0)
+                {
+                    throw new InvalidDataException(
+                        $"sahara_config.xml 中 image_id={imageId} 的 image_path 含非法字符，无法安全拼进命令行。");
+                }
+
+                images.Add(new SaharaProgrammerImage(imageId, imagePath));
             }
 
             if (images.Count == 0)
@@ -96,7 +103,19 @@ namespace OplusEdlTool.Services
         {
             if (images == null || images.Count == 0)
                 throw new ArgumentException("manifest 镜像列表为空。", nameof(images));
-            return string.Join(" ", images.Select(img => $"-s {img.ImageId}:\"{img.FilePath}\""));
+
+            var parts = new List<string>(images.Count);
+            foreach (var image in images)
+            {
+                if (image.FilePath.Contains('"', StringComparison.Ordinal) || image.FilePath.IndexOfAny(['\r', '\n']) >= 0)
+                {
+                    throw new ArgumentException(
+                        $"镜像路径含非法字符，拒绝拼接命令行: image_id={image.ImageId}", nameof(images));
+                }
+                parts.Add($"-s {image.ImageId}:\"{image.FilePath}\"");
+            }
+
+            return string.Join(" ", parts);
         }
     }
 }
