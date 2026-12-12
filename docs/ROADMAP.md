@@ -17,12 +17,12 @@
 | 能力 | 状态 |
 | --- | --- |
 | GKI 制作入口 | 未提供。上游同样只有 SukiSU GKI 开关，缺 `magiskboot.exe` 时 Alpha 脱机修补无法完成 |
-| EDL 程序包内编程器定位 | 已具备：`EdlCore/EdlProgrammerLocator`。devprg 传目录或解压后的引导包时，按「包内 Sahara 清单（`qsahara_device_programmer.xml` 优先）→ 按多镜像镜像表生成清单 → firehose 兜底」定位，OPlus 包另配 digest/design 与 sign/sig；显式指定的文件仍最高优先。云端清单下载、授权直链与缓存未做 |
+| EDL 程序包内编程器定位 | 已具备：`EdlCore/EdlProgrammerLocator`。devprg 传目录或解压后的引导包时，按「包内 Sahara 清单（`qsahara_device_programmer.xml` 优先）→ 按多镜像镜像表生成清单 → firehose 兜底」定位，OPlus 包另配 digest/design 与 sign/sig；显式指定的文件仍最高优先。上游同样只在本地或已下载的包内定位，不负责清单下载与授权直链，此处口径一致 |
 | 多设备串口路由 | 已具备（adb）：`RunAdbAsync(serial, args)` 统一入口，`device.select` 记录列表选中项；多台 ADB 时按选中项路由，未选中则提示选择一台，单台行为不变。Fastboot 侧仍只允许单台连接 |
 | ROOT 根目录浏览 | 已具备：`fs.ts` 的 `root` 预设（`/`）配后端 `fs.rootProbe`，无需新增 |
 | DNS 提权改写 | 已具备：`rom.repairNetwork`，确认词 `NETWORK-REPAIR`，改 `223.5.5.5` / `1.1.1.1` 后 flushdns 并解析 `violettool.top` 验证；授权等待上限 3 分钟 |
 | 投屏截屏 | 已具备：`mirror.screenshot`，`screencap` → `pull` 到「图片/VioletToolBox」，设备侧临时文件清理 |
-| 全自动投屏 | 未提供，现为手动启动 + 断线自动重连 |
+| 全自动投屏 | 不做。上游没有连接即启动的入口，现有自动重连已覆盖退出重启场景 |
 
 ## 发布
 
