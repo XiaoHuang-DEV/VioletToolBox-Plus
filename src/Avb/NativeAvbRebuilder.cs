@@ -959,57 +959,93 @@ namespace WpfApp1.Avb
         {
             var footer = TryReadFooter(imagePath);
             if (footer == null) return;
-            using var fs = new FileStream(imagePath, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
-            fs.SetLength((long)footer.OriginalImageSize);
+            RunAtomically(imagePath, target =>
+            {
+                using var fs = new FileStream(target, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+                fs.SetLength((long)footer.OriginalImageSize);
+            });
             Log($"擦除AVB footer: {Path.GetFileName(imagePath)}");
         }
 
         internal static void AppendVbmetaAndFooter(string imagePath, long partitionSize, byte[] vbmetaBlob, long originalImageSize)
         {
-            using var fs = new FileStream(imagePath, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
-            if (fs.Length % BlockSize != 0)
+            RunAtomically(imagePath, target =>
             {
-                fs.SetLength(RoundToMultipleLong(fs.Length, BlockSize));
-            }
+                using var fs = new FileStream(target, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+                if (fs.Length % BlockSize != 0)
+                {
+                    fs.SetLength(RoundToMultipleLong(fs.Length, BlockSize));
+                }
 
-            var vbmetaOffset = fs.Length;
-            var paddedVbmeta = PadTo(vbmetaBlob, BlockSize);
-            fs.Position = fs.Length;
-            fs.Write(paddedVbmeta);
+                var vbmetaOffset = fs.Length;
+                var paddedVbmeta = PadTo(vbmetaBlob, BlockSize);
+                fs.Position = fs.Length;
+                fs.Write(paddedVbmeta);
 
-            var footerBlockOffset = partitionSize - BlockSize;
-            if (footerBlockOffset < fs.Length)
-            {
-                throw new InvalidOperationException("分区空间不足，无法写入 vbmeta/footer。");
-            }
+                var footerBlockOffset = partitionSize - BlockSize;
+                if (footerBlockOffset < fs.Length)
+                {
+                    throw new InvalidOperationException("分区空间不足，无法写入 vbmeta/footer。");
+                }
 
-            fs.SetLength(footerBlockOffset);
-            fs.Position = footerBlockOffset;
-            fs.Write(new byte[BlockSize - FooterSize]);
-            fs.Write(EncodeFooter(new AvbFooter
-            {
-                OriginalImageSize = (ulong)originalImageSize,
-                VbmetaOffset = (ulong)vbmetaOffset,
-                VbmetaSize = (ulong)vbmetaBlob.Length
-            }));
-            fs.SetLength(partitionSize);
+                fs.SetLength(footerBlockOffset);
+                fs.Position = footerBlockOffset;
+                fs.Write(new byte[BlockSize - FooterSize]);
+                fs.Write(EncodeFooter(new AvbFooter
+                {
+                    OriginalImageSize = (ulong)originalImageSize,
+                    VbmetaOffset = (ulong)vbmetaOffset,
+                    VbmetaSize = (ulong)vbmetaBlob.Length
+                }));
+                fs.SetLength(partitionSize);
+            });
         }
 
         internal static void WriteWithAvbtoolPadding(string path, byte[] data, long paddingSize)
         {
             if (paddingSize <= 0)
             {
-                File.WriteAllBytes(path, data);
+                RunAtomically(path, target => File.WriteAllBytes(target, data));
                 return;
             }
 
-            var alignment = checked((int)Math.Min(paddingSize, int.MaxValue));
-            var paddedSize = RoundToMultipleLong(data.Length, alignment);
-            using var fs = new FileStream(path, FileMode.Create, FileAccess.Write, FileShare.None);
-            fs.Write(data);
-            if (fs.Length < paddedSize)
+            RunAtomically(path, target =>
             {
-                fs.Write(new byte[checked((int)(paddedSize - fs.Length))]);
+                var alignment = checked((int)Math.Min(paddingSize, int.MaxValue));
+                var paddedSize = RoundToMultipleLong(data.Length, alignment);
+                using var fs = new FileStream(target, FileMode.Create, FileAccess.Write, FileShare.None);
+                fs.Write(data);
+                if (fs.Length < paddedSize)
+                {
+                    fs.Write(new byte[checked((int)(paddedSize - fs.Length))]);
+                }
+            });
+        }
+
+        /// <summary>
+        /// Applies <paramref name="write"/> to a same-directory working copy and promotes it
+        /// over the original only when the whole mutation succeeds, so an interrupted rebuild
+        /// cannot leave a half-written partition image behind.
+        /// </summary>
+        private static void RunAtomically(string imagePath, Action<string> write)
+        {
+            if (!File.Exists(imagePath))
+            {
+                // Nothing to protect yet; a fresh image is created in place.
+                write(imagePath);
+                return;
+            }
+
+            var workingCopy = AvbAtomicReplace.PrepareWorkingCopy(imagePath);
+            try
+            {
+                write(workingCopy);
+                AvbAtomicReplace.Promote(workingCopy, imagePath);
+            }
+            catch
+            {
+                AvbAtomicReplace.TryDelete(workingCopy);
+                throw;
             }
         }
 
