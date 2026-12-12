@@ -206,8 +206,8 @@
 ## 尚未覆盖
 
 - GKI 制作入口尚未提供，Alpha 脱机修补在缺少随包 magiskboot.exe 时无法完成
-- EDL 云端编程器目录尚未提供，仍使用本地文件或内置 loader
-- 多设备串口路由尚未提供，当前仍以单设备操作为主
+- EDL 编程器已支持从解压后的包内定位，仍不提供在线清单下载与授权直链
+- 多设备路由只在 adb 侧生效：按主页选中项下发串号；fastboot 侧仍要求单台连接
 - 全自动投屏未提供，现为手动启动加断线自动重连
 - ROOT 根目录浏览已具备（`root` 预设 + `fs.rootProbe`）
 - DNS 提权改写已具备（`rom.repairNetwork`，确认词 `NETWORK-REPAIR`，改公共解析后 flushdns 并验证解析）
