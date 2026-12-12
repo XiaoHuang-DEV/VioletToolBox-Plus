@@ -10,6 +10,7 @@ import {
   schemeFamily,
   type PatchPlanFacts,
 } from "../src/lib/patchPlan.ts";
+import { setLang } from "../src/i18n/translate.ts";
 
 function plan(overrides: Partial<PatchPlanFacts> = {}): PatchPlanFacts {
   return {
@@ -61,4 +62,16 @@ test("describePlan marks readiness", () => {
   assert.equal(describePlan(null), "尚未生成方案");
   assert.match(describePlan(plan()), /方案就绪.*init_boot/);
   assert.match(describePlan(plan({ resourceOk: false })), /方案不可执行/);
+});
+
+test("plan wording follows the active language", () => {
+  setLang("en");
+  try {
+    assert.match(String(planBlockReason(plan({ partition: "recovery" }))), /boot \/ init_boot only/);
+    assert.equal(describePlan(null), "No plan generated yet");
+    assert.match(describePlan(plan()), /Plan ready.*init_boot/);
+  } finally {
+    setLang("zh");
+  }
+  assert.equal(describePlan(null), "尚未生成方案");
 });

@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Button, Card, Chip, Input, Label, Select, ListBox, Alert } from "@heroui/react";
 import { ShieldCheck, FileSearch, FileSignature, FolderOpen, AlertTriangle } from "lucide-react";
 import { api, onHostEvent, type AvbAnalyzeResult } from "../lib/api";
-import { startDoneWatchdog, DONE_TIMEOUT_MESSAGE, type DoneWatchdog } from "../lib/awaitDone";
+import { startDoneWatchdog, doneTimeoutMessage, type DoneWatchdog } from "../lib/awaitDone";
 import { CheckboxOption } from "../components/Choice";
 import ConfirmDialog from "../components/ConfirmDialog";
 import { useI18n, type I18nKey } from "../i18n";
@@ -62,7 +62,7 @@ export default function AvbTools() {
     watchdogRef.current = null;
     pendingOpRef.current = null;
     setSigning(false);
-    pushLog("warn", DONE_TIMEOUT_MESSAGE);
+    pushLog("warn", doneTimeoutMessage());
   };
 
   // Clear the pending watchdog when the page unmounts.

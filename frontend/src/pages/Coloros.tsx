@@ -25,7 +25,7 @@ import {
 import { PageEmpty } from "../components/PageEmpty";
 import { api, onHostEvent } from "../lib/api";
 import { clampPercent } from "../lib/percent";
-import { startDoneWatchdog, startDoneWatchdogBudget, DONE_TIMEOUT_MESSAGE, type DoneWatchdog } from "../lib/awaitDone";
+import { startDoneWatchdog, startDoneWatchdogBudget, doneTimeoutMessage, type DoneWatchdog } from "../lib/awaitDone";
 import ConfirmDialog, { ConfirmSpec } from "../components/ConfirmDialog";
 import { useI18n } from "../i18n";
 
@@ -87,7 +87,7 @@ export default function Coloros() {
   const onWatchdogTimeout = useCallback(() => {
     watchdogRef.current = null;
     setRunning(false);
-    pushLog("warn", DONE_TIMEOUT_MESSAGE);
+    pushLog("warn", doneTimeoutMessage());
     void api.downgradeCancel().catch(() => undefined);
   }, [pushLog]);
 
