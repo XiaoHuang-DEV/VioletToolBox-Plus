@@ -791,7 +791,7 @@ namespace WpfApp1
             if (!File.Exists(_adbExe))
                 return new
                 {
-                    connected = false, connectionType = "未连接", serial = "", deviceName = "未找到 platform-tools\\adb.exe",
+                    connected = false, connectionType = "", serial = "", deviceName = "",
                     deviceCode = "", androidVersion = "", unlockStatus = "", versionInfo = "", kernelVersion = "",
                     buildDate = "", abPartition = "-", cpuVendor = "", cpuCode = "", cpuName = "", os = "", selinux = "",
                     batteryTemp = 0, storageUsedPercent = 0.0, storageUsed = "0.00GB", storageTotal = "0GB",
@@ -941,7 +941,7 @@ namespace WpfApp1
             if (d == null)
                 return new
                 {
-                    connected = false, connectionType = "未连接", serial = "", deviceName = "", deviceCode = "",
+                    connected = false, connectionType = "", serial = "", deviceName = "", deviceCode = "",
                     androidVersion = "", unlockStatus = "", versionInfo = "", kernelVersion = "", buildDate = "",
                     abPartition = "-", cpuVendor = "", cpuCode = "", cpuName = "", os = "", selinux = "",
                     batteryTemp = 0, storageUsedPercent = 0.0, storageUsed = "0.00GB", storageTotal = "0GB",
@@ -981,7 +981,7 @@ namespace WpfApp1
         }
 
         // ── Fastboot probe: when no ADB device answers, list fastboot devices and read the
-        // product / unlocked / current-slot variables. A failed probe keeps "未连接" instead
+        // product / unlocked / current-slot variables. A failed probe keeps the empty state instead
         // of popping an error dialog.
         private async Task<object> ProbeFastbootDeviceAsync()
         {
@@ -1467,7 +1467,7 @@ namespace WpfApp1
         {
             var bin = FindToolsDir();
             if (bin == null)
-                return new { port = (string?)null, error = _toolsDirHint ?? "未找到 Tools 目录（应含内置 lsusb.exe 与自备的 fh_loader.exe、QSaharaServer.exe）" };
+                return new { port = (string?)null, error = _toolsDirHint ?? "缺少刷写组件，请按提示放置后重试。" };
             var ports = await DetectEdlPortsAsync();
             if (ports.Count == 0)
                 return new { port = (string?)null, error = (string?)"未检测到 9008 端口，请确认设备处于 EDL 模式" };
@@ -1511,7 +1511,7 @@ namespace WpfApp1
             var missing = ProprietaryTools.Missing(folder, ProprietaryTools.Edl);
             if (missing.Length > 0)
             {
-                _toolsDirHint ??= ProprietaryTools.EdlMissingMessage(folder, missing);
+                _toolsDirHint ??= ProprietaryTools.EdlMissingMessage();
                 return null;
             }
             _toolsDir = folder;

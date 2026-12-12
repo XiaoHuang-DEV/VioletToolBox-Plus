@@ -480,7 +480,7 @@ namespace WpfApp1
             if (maxBytes <= 0 || maxBytes > MaxDownloadBytesAllowed)
                 throw new InvalidOperationException($"下载大小上限必须在 1 字节到 {MaxDownloadBytesAllowed} 字节之间");
             var aria2 = Aria2DownloadService.ResolveExecutablePath();
-            if (aria2 == null) return new { ok = false, error = "未找到 aria2c.exe" };
+            if (aria2 == null) return new { ok = false, error = "缺少下载组件，请按提示放置后重试。" };
 
             var headers = new List<string>();
             if (args.TryGetProperty("headers", out var ha) && ha.ValueKind == JsonValueKind.Array)
@@ -627,7 +627,7 @@ namespace WpfApp1
                 {
                     DownloadProcesses.TryRemove(downloadId, out _);
                     process.Dispose();
-                    return new { ok = false, error = "aria2c 进程启动失败" };
+                    return new { ok = false, error = "下载组件启动失败，请重试。" };
                 }
             }
             catch
@@ -723,7 +723,7 @@ namespace WpfApp1
 
         private object DownloadPause()
         {
-            var failures = new List<string>();
+            var failedStops = 0;
             foreach (var entry in DownloadProcesses)
             {
                 bool stopped = false;
@@ -741,18 +741,17 @@ namespace WpfApp1
                 }
                 catch (Exception ex)
                 {
-                    failures.Add($"PID {entry.Key}: {BridgeErrorText.Sanitize(ex.Message)}");
+                    // The detail stays local; the user only needs the outcome.
+                    Debug.WriteLine($"[download] stop failed: {ex.Message}");
                 }
 
-                if (stopped)
-                    DownloadProcesses.TryRemove(entry.Key, out _);
-                else
-                    failures.Add($"PID {entry.Key}: 进程在 3 秒内仍未退出");
+                if (stopped) DownloadProcesses.TryRemove(entry.Key, out _);
+                else failedStops++;
             }
 
-            return failures.Count == 0
+            return failedStops == 0
                 ? new { ok = true }
-                : new { ok = false, error = "部分下载进程未能停止: " + string.Join("; ", failures) };
+                : new { ok = false, error = "部分下载任务未能停止，请重新打开下载页后重试。" };
         }
 
         // ════════════════════════ Download zone ════════════════════════
@@ -773,7 +772,7 @@ namespace WpfApp1
         {
             var category = Str(args, "category");
             if (!DownloadZoneSources.TryGetValue(category, out var source))
-                return new { ok = false, items = Array.Empty<object>(), error = $"未知分类: {category}" };
+                return new { ok = false, items = Array.Empty<object>(), error = "未知的资源分类。" };
 
             // ROM-28: Gitee blob/raw dual-source fallback; HTML / human-verification pages
             // are skipped instead of being parsed as an empty list.
@@ -843,8 +842,7 @@ namespace WpfApp1
                 return new
                 {
                     ok = false,
-                    error = ProprietaryTools.DownloaderMissingMessage(
-                        name == "neko" ? "Neko.exe" : "NDM.exe", candidates)
+                    error = ProprietaryTools.DownloaderMissingMessage()
                 };
             Process.Start(new ProcessStartInfo { FileName = exe, UseShellExecute = false });
             return new { ok = true };
@@ -856,11 +854,11 @@ namespace WpfApp1
         {
             var scrcpy = ResolveScrcpy();
             if (scrcpy == null)
-                return new { ok = false, error = "未找到 scrcpy.exe" };
+                return new { ok = false, error = "缺少投屏组件，请按提示放置后重试。" };
 
             var serial = Str(args, "serial");
             if (!string.IsNullOrEmpty(serial) && !Regex.IsMatch(serial, @"^[A-Za-z0-9._:-]+$"))
-                return new { ok = false, error = "serial 包含非法字符，已拒绝" };
+                return new { ok = false, error = "设备序列号包含非法字符，已拒绝。" };
 
             var bitrate = Int(args, "bitrateMbps", 8);
             if (bitrate is < 1 or > 1000) return new { ok = false, error = "码率需在 1–1000 Mbps 之间" };
@@ -1004,7 +1002,7 @@ namespace WpfApp1
                 if (!process.Start())
                 {
                     ReleaseMirrorProcess(process, cts);
-                    return new { ok = false, error = "scrcpy 启动失败" };
+                    return new { ok = false, error = "投屏组件启动失败，请重试。" };
                 }
                 RunningProcesses.TryAdd(process.Id, process);
                 lock (_mirrorGate) { _mirrorProcess = process; }
