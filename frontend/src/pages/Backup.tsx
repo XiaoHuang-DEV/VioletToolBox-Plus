@@ -35,6 +35,7 @@ import { api, DeviceInfo, EMPTY_DEVICE } from "../lib/api";
 import { useI18n } from "../i18n";
 import { parseContactQueryLine } from "../lib/contacts";
 import { sanitizeDeviceFileName } from "../lib/devicePath";
+import { userMessage } from "../lib/userMessage";
 
 /* ===== Backup endpoint constants ===== */
 /** Photo source directory (PhonePhotoPath) */
@@ -208,7 +209,7 @@ export default function Backup() {
       pushLog("warn", t("backup.log.adbMissing"));
       return null;
     } catch (e) {
-      pushLog("error", t("backup.log.adbResolveFailed", { error: (e as Error).message }));
+      pushLog("error", t("backup.log.adbResolveFailed", { error: userMessage((e as Error).message) }));
       return null;
     } finally {
       setAdbPending(false);
@@ -256,7 +257,7 @@ export default function Backup() {
           : t("backup.log.noneFound")
       );
     } catch (e) {
-      pushLog("error", t("backup.log.listFailed", { error: (e as Error).message }));
+      pushLog("error", t("backup.log.listFailed", { error: userMessage((e as Error).message) }));
     }
     setLoadingList(false);
   };
@@ -300,7 +301,7 @@ export default function Backup() {
         }
       } catch (e) {
         fails.push(f.name);
-        pushLog("error", t("backup.log.itemFailed", { name: f.name, error: (e as Error).message }));
+        pushLog("error", t("backup.log.itemFailed", { name: f.name, error: userMessage((e as Error).message) }));
       }
       setDone((d) => d + 1);
     }
@@ -333,7 +334,7 @@ export default function Backup() {
       setContacts(rows);
       pushLog(rows.length ? "success" : "warn", t("backup.log.contactsRead", { count: rows.length }));
     } catch (e) {
-      pushLog("error", t("backup.log.contactsReadFailed", { error: (e as Error).message }));
+      pushLog("error", t("backup.log.contactsReadFailed", { error: userMessage((e as Error).message) }));
     }
     setRunning(false);
   };
@@ -370,7 +371,7 @@ export default function Backup() {
         pushLog("error", t("backup.log.uploadFailed", { error: (up.err || up.out || t("backup.log.unknownError")).trim() }));
       }
     } catch (e) {
-      pushLog("error", t("backup.log.uploadFailed", { error: (e as Error).message }));
+      pushLog("error", t("backup.log.uploadFailed", { error: userMessage((e as Error).message) }));
     }
     setRunning(false);
   };
@@ -388,12 +389,12 @@ export default function Backup() {
         pushLog("success", t("backup.log.exportDone", { count: res.count, path: savePath }));
         toastOk(t("backup.toast.exportDone", { count: res.count }), savePath);
       } else {
-        pushLog("error", t("backup.log.exportFailed", { error: res.error || t("backup.log.unknownError") }));
-        toastDanger(t("backup.toast.exportFailed"), res.error || t("backup.log.unknownError"));
+        pushLog("error", t("backup.log.exportFailed", { error: userMessage(res.error) || t("backup.log.unknownError") }));
+        toastDanger(t("backup.toast.exportFailed"), userMessage(res.error) || t("backup.log.unknownError"));
       }
     } catch (e) {
-      pushLog("error", t("backup.log.exportFailed", { error: (e as Error).message }));
-      toastDanger(t("backup.toast.exportFailed"), (e as Error).message);
+      pushLog("error", t("backup.log.exportFailed", { error: userMessage((e as Error).message) }));
+      toastDanger(t("backup.toast.exportFailed"), userMessage((e as Error).message));
     }
     setRunning(false);
   };

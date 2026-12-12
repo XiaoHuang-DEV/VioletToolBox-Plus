@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Button, Card, Chip, Input, Label, Select, ListBox, Alert } from "@heroui/react";
 import { ShieldCheck, FileSearch, FileSignature, FolderOpen, AlertTriangle } from "lucide-react";
 import { api, onHostEvent, type AvbAnalyzeResult } from "../lib/api";
+import { userMessage } from "../lib/userMessage";
 import { startDoneWatchdog, doneTimeoutMessage, type DoneWatchdog } from "../lib/awaitDone";
 import { CheckboxOption } from "../components/Choice";
 import ConfirmDialog from "../components/ConfirmDialog";
@@ -100,7 +101,7 @@ export default function AvbTools() {
         if (d.artifacts) setArtifacts(d.artifacts);
         if (d.note) pushLog("warn", d.note);
       } else {
-        pushLog("error", d.error || t("avb.log.signFailed"));
+        pushLog("error", userMessage(d.error) || t("avb.log.signFailed"));
       }
     });
   }, [t]);
@@ -125,7 +126,7 @@ export default function AvbTools() {
     try {
       const r = await api.avbAnalyze(vbmetaPath.trim());
       if (!r?.ok) {
-        pushLog("error", (r as unknown as { error?: string })?.error || t("avb.error.analyzeFailed"));
+        pushLog("error", userMessage((r as unknown as { error?: string })?.error) || t("avb.error.analyzeFailed"));
         return;
       }
       setAnalysis(r);
@@ -136,7 +137,7 @@ export default function AvbTools() {
       }
       pushLog(r.schemeHint === "unknown" ? "warn" : "success", t("avb.log.scheme", { message: r.schemeMessage }));
     } catch (e) {
-      pushLog("error", e instanceof Error ? e.message : t("avb.error.analyzeFailed"));
+      pushLog("error", e instanceof Error ? userMessage(e.message) : t("avb.error.analyzeFailed"));
     } finally {
       setAnalyzing(false);
     }
@@ -185,7 +186,7 @@ export default function AvbTools() {
             if (!r?.ok) {
               watchdogRef.current?.clear();
               watchdogRef.current = null;
-              pushLog("error", r?.error || t("avb.error.signNotStarted"));
+              pushLog("error", userMessage(r?.error) || t("avb.error.signNotStarted"));
               setSigning(false);
               return;
             }
@@ -203,7 +204,7 @@ export default function AvbTools() {
           .catch((e) => {
             watchdogRef.current?.clear();
             watchdogRef.current = null;
-            pushLog("error", e instanceof Error ? e.message : t("avb.error.signNotStarted"));
+            pushLog("error", e instanceof Error ? userMessage(e.message) : t("avb.error.signNotStarted"));
             setSigning(false);
           });
       },

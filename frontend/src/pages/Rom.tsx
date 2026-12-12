@@ -32,6 +32,7 @@ import {
 } from "lucide-react";
 import { PageEmpty } from "../components/PageEmpty";
 import { api, onHostEvent, type RomLinkOption } from "../lib/api";
+import { userMessage } from "../lib/userMessage";
 import { useI18n, type I18nKey } from "../i18n";
 import {
   startDoneWatchdogBudget,
@@ -182,7 +183,7 @@ export default function Rom() {
         toast.success(t("rom.toast.extractDone"));
       } else {
         setExtractResult(null);
-        pushLog("error", t("rom.log.extractFailed", { error: d.error || t("rom.log.unknownError") }));
+        pushLog("error", t("rom.log.extractFailed", { error: userMessage(d.error) || t("rom.log.unknownError") }));
         toast.danger(t("rom.toast.extractFailed"));
       }
     },
@@ -259,7 +260,7 @@ export default function Rom() {
       } catch (e) {
         if (seq !== seriesSeqRef.current) return;
         setSeriesList([]);
-        pushLog("warn", t("rom.log.seriesLoadFailed", { error: (e as Error).message }));
+        pushLog("warn", t("rom.log.seriesLoadFailed", { error: userMessage((e as Error).message) }));
       } finally {
         if (seq === seriesSeqRef.current) setLoadingSeries(false);
       }
@@ -280,7 +281,7 @@ export default function Rom() {
       } catch (e) {
         if (seq !== devicesSeqRef.current) return;
         setDeviceList([]);
-        pushLog("warn", t("rom.log.devicesLoadFailed", { error: (e as Error).message }));
+        pushLog("warn", t("rom.log.devicesLoadFailed", { error: userMessage((e as Error).message) }));
       } finally {
         if (seq === devicesSeqRef.current) setLoadingDevices(false);
       }
@@ -301,7 +302,7 @@ export default function Rom() {
       } catch (e) {
         if (seq !== versionsSeqRef.current) return;
         setVersionList([]);
-        pushLog("warn", t("rom.log.versionsLoadFailed", { error: (e as Error).message }));
+        pushLog("warn", t("rom.log.versionsLoadFailed", { error: userMessage((e as Error).message) }));
       } finally {
         if (seq === versionsSeqRef.current) setLoadingVersions(false);
       }
@@ -416,8 +417,8 @@ export default function Rom() {
     } catch (e) {
       if (seq !== resolveSeqRef.current) return;
       setResult(null);
-      pushLog("error", t("rom.log.resolveFailed", { error: (e as Error).message }));
-      toast.danger(t("rom.toast.resolveFailed", { error: (e as Error).message }));
+      pushLog("error", t("rom.log.resolveFailed", { error: userMessage((e as Error).message) }));
+      toast.danger(t("rom.toast.resolveFailed", { error: userMessage((e as Error).message) }));
     } finally {
       if (seq === resolveSeqRef.current) setResolving(false);
     }
@@ -468,10 +469,10 @@ export default function Rom() {
       if (r?.ok) {
         pushLog("success", t("rom.log.launched", { label }));
       } else {
-        pushLog("error", t("rom.log.launchFailed", { label, error: r?.error || t("rom.error.programNotFound") }));
+        pushLog("error", t("rom.log.launchFailed", { label, error: userMessage(r?.error) || t("rom.error.programNotFound") }));
       }
     } catch (e) {
-      pushLog("error", t("rom.log.launchFailed", { label, error: (e as Error).message }));
+      pushLog("error", t("rom.log.launchFailed", { label, error: userMessage((e as Error).message) }));
     }
   };
 
@@ -504,13 +505,13 @@ export default function Rom() {
         toast.success(t("rom.toast.lenovoFound", { count: (r.items || []).length }));
       } else {
         setLenovoResult(null);
-        pushLog("error", t("rom.log.lenovoFailed", { error: r?.error || t("rom.log.unknownError") }));
+        pushLog("error", t("rom.log.lenovoFailed", { error: userMessage(r?.error) || t("rom.log.unknownError") }));
         toast.danger(t("rom.toast.lenovoFailed"));
       }
     } catch (e) {
       if (seq !== lenovoSeqRef.current) return;
       setLenovoResult(null);
-      pushLog("error", t("rom.log.lenovoFailed", { error: (e as Error).message }));
+      pushLog("error", t("rom.log.lenovoFailed", { error: userMessage((e as Error).message) }));
       toast.danger(t("rom.toast.lenovoFailed"));
     } finally {
       if (seq === lenovoSeqRef.current) setLenovoLoading(false);
@@ -580,14 +581,14 @@ export default function Rom() {
         watchdogRef.current?.clear();
         watchdogRef.current = null;
         setExtracting(false);
-        pushLog("error", t("rom.log.extractStartFailed", { error: r?.error || t("rom.log.unknownError") }));
+        pushLog("error", t("rom.log.extractStartFailed", { error: userMessage(r?.error) || t("rom.log.unknownError") }));
         toast.danger(t("rom.toast.extractStartFailed"));
       }
     } catch (e) {
       watchdogRef.current?.clear();
       watchdogRef.current = null;
       setExtracting(false);
-      pushLog("error", t("rom.log.extractStartFailed", { error: (e as Error).message }));
+      pushLog("error", t("rom.log.extractStartFailed", { error: userMessage((e as Error).message) }));
       toast.danger(t("rom.toast.extractStartFailed"));
     }
   };

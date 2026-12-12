@@ -12,6 +12,7 @@ import {
 import { FolderOpen, FileText, FileArchive, Wrench, ShieldCheck, CloudDownload, Scissors, FileCode2, Terminal } from "lucide-react";
 import { api, onHostEvent } from "../lib/api";
 import { clampPercent } from "../lib/percent";
+import { userMessage } from "../lib/userMessage";
 import ConfirmDialog, { ConfirmSpec } from "../components/ConfirmDialog";
 import { RadioOption } from "../components/Choice";
 import { useI18n } from "../i18n";
@@ -125,7 +126,7 @@ export default function OugaTools() {
           clearBusyFallback();
           setBusy(false);
           if (d.ok) pushLog("success", t("ougaTools.log.done"));
-          else pushLog("error", d.error || t("ougaTools.error.failed"));
+          else pushLog("error", userMessage(d.error) || t("ougaTools.error.failed"));
         }
       }
     });
@@ -161,7 +162,7 @@ export default function OugaTools() {
           try {
             const r = await api.ougaFixFastbootD({ dir: fbdDir.trim(), confirm: "OUGA-FBD-FIX" });
             if (!r?.ok) {
-              pushLog("error", r?.error || t("ougaTools.error.fbdStartFailed"));
+              pushLog("error", userMessage(r?.error) || t("ougaTools.error.fbdStartFailed"));
               setBusy(false);
               return;
             }
@@ -173,7 +174,7 @@ export default function OugaTools() {
               setBusy(false);
             }
           } catch (e) {
-            pushLog("error", t("ougaTools.error.fbdFailed", { error: (e as Error).message }));
+            pushLog("error", t("ougaTools.error.fbdFailed", { error: userMessage((e as Error).message) }));
             setBusy(false);
           }
         })(),
@@ -187,13 +188,13 @@ export default function OugaTools() {
     try {
       const r = await api.ougaArbCheck({ mode: arbMode, image: arbMode === "image" ? arbImage : undefined });
       if (!r.ok) {
-        pushLog("error", r.reason || t("ougaTools.error.arbFailed"));
+        pushLog("error", userMessage(r.reason) || t("ougaTools.error.arbFailed"));
       } else {
         setArbLines(r.lines);
         r.lines.forEach((line) => pushLog(r.risk ? "warn" : "success", line));
       }
     } catch (e) {
-      pushLog("error", t("ougaTools.error.arbFailedDetail", { error: (e as Error).message }));
+      pushLog("error", t("ougaTools.error.arbFailedDetail", { error: userMessage((e as Error).message) }));
     } finally {
       setBusy(false);
     }
@@ -226,7 +227,7 @@ export default function OugaTools() {
               confirm: "OUGA-BRICK",
             });
             if (!r?.ok) {
-              pushLog("error", r?.error || t("ougaTools.error.brickStartFailed"));
+              pushLog("error", userMessage(r?.error) || t("ougaTools.error.brickStartFailed"));
               setBusy(false);
               return;
             }
@@ -238,7 +239,7 @@ export default function OugaTools() {
               setBusy(false);
             }
           } catch (e) {
-            pushLog("error", t("ougaTools.error.brickFailed", { error: (e as Error).message }));
+            pushLog("error", t("ougaTools.error.brickFailed", { error: userMessage((e as Error).message) }));
             setBusy(false);
           }
         })(),
@@ -258,10 +259,10 @@ export default function OugaTools() {
         imagesDir: packDir.trim(),
         superDef: packDef.trim() || undefined,
       });
-      if (!r.ok) pushLog("error", r.error || t("ougaTools.error.superMergeFailed"));
+      if (!r.ok) pushLog("error", userMessage(r.error) || t("ougaTools.error.superMergeFailed"));
       else pushLog("success", t("ougaTools.log.superDone", { path: r.output, count: r.partitions }));
     } catch (e) {
-      pushLog("error", t("ougaTools.error.superMergeFailedDetail", { error: (e as Error).message }));
+      pushLog("error", t("ougaTools.error.superMergeFailedDetail", { error: userMessage((e as Error).message) }));
     } finally {
       setBusy(false);
     }
@@ -277,7 +278,7 @@ export default function OugaTools() {
     setProgress(0);
     try {
       const r = await api.toolsOfpExtract({ file: ofpFile.trim(), outputDir: extractOut.trim() || undefined });
-      if (!r.ok) pushLog("error", r.error || t("ougaTools.error.ofpFailed"));
+      if (!r.ok) pushLog("error", userMessage(r.error) || t("ougaTools.error.ofpFailed"));
       else
         pushLog(
           "success",
@@ -288,7 +289,7 @@ export default function OugaTools() {
           })
         );
     } catch (e) {
-      pushLog("error", t("ougaTools.error.ofpFailedDetail", { error: (e as Error).message }));
+      pushLog("error", t("ougaTools.error.ofpFailedDetail", { error: userMessage((e as Error).message) }));
     } finally {
       setBusy(false);
     }
@@ -304,10 +305,10 @@ export default function OugaTools() {
     setProgress(0);
     try {
       const r = await api.toolsOpsExtract({ file: opsFile.trim(), outputDir: extractOut.trim() || undefined });
-      if (!r.ok) pushLog("error", r.error || t("ougaTools.error.opsFailed"));
+      if (!r.ok) pushLog("error", userMessage(r.error) || t("ougaTools.error.opsFailed"));
       else pushLog("success", t("ougaTools.log.opsDone", { dir: r.outputDir, count: r.count, mbox: r.mbox }));
     } catch (e) {
-      pushLog("error", t("ougaTools.error.opsFailedDetail", { error: (e as Error).message }));
+      pushLog("error", t("ougaTools.error.opsFailedDetail", { error: userMessage((e as Error).message) }));
     } finally {
       setBusy(false);
     }
@@ -323,7 +324,7 @@ export default function OugaTools() {
     setProgress(0);
     try {
       const r = await api.toolsOfpSuperMerge({ directory: segDir.trim() || undefined, output: segOut.trim() });
-      if (!r.ok) pushLog("error", r.error || t("ougaTools.error.segFailed"));
+      if (!r.ok) pushLog("error", userMessage(r.error) || t("ougaTools.error.segFailed"));
       else
         pushLog(
           "success",
@@ -334,7 +335,7 @@ export default function OugaTools() {
           })
         );
     } catch (e) {
-      pushLog("error", t("ougaTools.error.segFailedDetail", { error: (e as Error).message }));
+      pushLog("error", t("ougaTools.error.segFailedDetail", { error: userMessage((e as Error).message) }));
     } finally {
       setBusy(false);
     }
@@ -358,10 +359,10 @@ export default function OugaTools() {
         setActiveSlot: batSlot.trim() || undefined,
         partitions: rows.map((r) => ({ name: r.name.trim(), file: r.file.trim(), slot: r.slot.trim() || undefined })),
       });
-      if (!r.ok) pushLog("error", r.error || t("ougaTools.error.scriptFailed"));
+      if (!r.ok) pushLog("error", userMessage(r.error) || t("ougaTools.error.scriptFailed"));
       else pushLog("success", t("ougaTools.log.scriptDone", { path: r.scriptPath, count: r.partitions }));
     } catch (e) {
-      pushLog("error", t("ougaTools.error.scriptFailedDetail", { error: (e as Error).message }));
+      pushLog("error", t("ougaTools.error.scriptFailedDetail", { error: userMessage((e as Error).message) }));
     } finally {
       setBusy(false);
     }

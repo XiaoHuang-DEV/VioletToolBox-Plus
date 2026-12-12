@@ -25,6 +25,7 @@ import {
 import { PageEmpty } from "../components/PageEmpty";
 import { api, onHostEvent } from "../lib/api";
 import { clampPercent } from "../lib/percent";
+import { userMessage } from "../lib/userMessage";
 import { startDoneWatchdog, startDoneWatchdogBudget, doneTimeoutMessage, type DoneWatchdog } from "../lib/awaitDone";
 import ConfirmDialog, { ConfirmSpec } from "../components/ConfirmDialog";
 import { useI18n } from "../i18n";
@@ -136,13 +137,13 @@ export default function Coloros() {
           setMetaInfo(r.metadata);
         } else {
           setMetaInfo(null);
-          setMetaError(r.error || t("coloros.error.metaMissing"));
+          setMetaError(userMessage(r.error) || t("coloros.error.metaMissing"));
         }
       })
       .catch((e) => {
         if (cancelled) return;
         setMetaInfo(null);
-        setMetaError((e as Error).message);
+        setMetaError(userMessage((e as Error).message));
       })
       .finally(() => {
         if (!cancelled) setMetaBusy(false);
@@ -190,7 +191,7 @@ export default function Coloros() {
           pushLog("success", t("coloros.log.done"));
         } else {
           setProgressText(t("coloros.status.failed"));
-          pushLog("error", t("coloros.log.failed", { error: d?.error || t("coloros.error.unknown") }));
+          pushLog("error", t("coloros.log.failed", { error: userMessage(d?.error) || t("coloros.error.unknown") }));
         }
       }
     });
@@ -216,7 +217,7 @@ export default function Coloros() {
     try {
       await api.shellOpenExternal(APK_DOWNLOAD_URL);
     } catch (e) {
-      pushLog("error", t("coloros.error.openLinkFailed", { error: (e as Error).message }));
+      pushLog("error", t("coloros.error.openLinkFailed", { error: userMessage((e as Error).message) }));
     }
   };
 
@@ -269,7 +270,7 @@ export default function Coloros() {
       }
       pushLog("info", queryOnly ? t("coloros.log.queryAccepted") : t("coloros.log.downgradeAccepted"));
     } catch (e) {
-      pushLog("error", t("coloros.error.flowFailed", { error: (e as Error).message }));
+      pushLog("error", t("coloros.error.flowFailed", { error: userMessage((e as Error).message) }));
       setProgressText(t("coloros.status.failed"));
       setRunning(false);
     }
@@ -335,7 +336,7 @@ export default function Coloros() {
                     pushLog("warn", t("coloros.log.stopRequested"));
                     setProgressText(t("coloros.status.stopping"));
                   })
-                  .catch((e: Error) => pushLog("error", t("coloros.error.stopFailed", { error: e.message })));
+                  .catch((e: Error) => pushLog("error", t("coloros.error.stopFailed", { error: userMessage(e.message) })));
               }}
             >
               <StopCircle size={15} />
