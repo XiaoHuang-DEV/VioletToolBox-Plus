@@ -28,8 +28,18 @@ namespace WpfApp1
         private static readonly char[] WhitespaceSeparators = { ' ', '\t' };
 
         // ── Read-only: scheme catalog ──────────────────────────────────────────
-        private static object PatchSchemesImpl()
+        /// <summary>
+        /// Turns a missing-resource exception into a user-facing line. Which folder the
+        /// toolchain lives in, and what the file is called, are implementation detail;
+        /// the fact that a component is absent is what the user has to act on.
+        /// </summary>
+        private static string DescribeMissingResource(Exception ex)
         {
+            var text = ex is FileNotFoundException ? "缺少所需的修补组件" : ex.Message;
+            return BridgeErrorText.Sanitize(text);
+        }
+
+        private static object PatchSchemesImpl()        {
             var items = RootManagerCatalog.All()
                 .Select(m => new
                 {
@@ -70,7 +80,7 @@ namespace WpfApp1
                     }
                     catch (FileNotFoundException ex)
                     {
-                        missing.Add(ex.FileName ?? ex.Message);
+                        missing.Add(DescribeMissingResource(ex));
                     }
                 }
                 else if (PatchScheme.IsLkmPatchScheme(scheme))
@@ -86,7 +96,7 @@ namespace WpfApp1
                         }
                         catch (FileNotFoundException ex)
                         {
-                            missing.Add(ex.FileName ?? ex.Message);
+                            missing.Add(DescribeMissingResource(ex));
                         }
                     }
                 }
@@ -95,12 +105,12 @@ namespace WpfApp1
                     // Alpha family relies on magiskboot.exe, which this build does not bundle
                     // (GKI/Alpha toolchain gap recorded separately); report honestly.
                     resourceRoot = string.Empty;
-                    missing.Add("Alpha 脱机修补需要 magiskboot.exe，当前发布包未随附，需真机环境自备");
+                    missing.Add("Alpha 脱机修补所需组件未随本次发布提供，可从上游工具链自备后重试");
                 }
             }
             catch (DirectoryNotFoundException ex)
             {
-                missing.Add(ex.Message);
+                missing.Add(DescribeMissingResource(ex));
                 resourceRoot = string.Empty;
             }
 

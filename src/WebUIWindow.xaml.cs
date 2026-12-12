@@ -1159,7 +1159,7 @@ namespace WpfApp1
                 if (tcpipCode != 0)
                 {
                     var detail = string.IsNullOrWhiteSpace(tcpipErr) ? tcpipOut : tcpipErr;
-                    throw new InvalidOperationException($"开启无线调试失败：请确保工具已通过 USB 正确连接设备。{detail.Trim()}");
+                    throw new InvalidOperationException($"开启无线调试失败，请确认设备已通过 USB 连接并授权调试。{BridgeErrorText.Sanitize(detail)}");
                 }
 
                 await Task.Delay(1500);
@@ -1169,7 +1169,7 @@ namespace WpfApp1
                     connText.Contains("cannot connect", StringComparison.OrdinalIgnoreCase) ||
                     connText.Contains("failed", StringComparison.OrdinalIgnoreCase))
                 {
-                    throw new InvalidOperationException($"adb connect 失败: {connText}");
+                    throw new InvalidOperationException($"连接设备失败：{BridgeErrorText.Sanitize(connText)}");
                 }
 
                 return new { ok = true, endpoint = $"{ip}:{port}", detail = connText };
