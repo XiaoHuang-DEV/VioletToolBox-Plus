@@ -2,7 +2,7 @@
 ; Build with installer\build-installer.ps1, which runs dotnet publish first.
 
 #define AppName "紫罗兰工具箱"
-#define AppVersion "3.3.3"
+#define AppVersion "4.0.0"
 #define AppExe "VioletToolBox.exe"
 
 [Setup]
@@ -32,8 +32,8 @@ SetupLogging=yes
 CloseApplications=yes
 RestartApplications=no
 AppMutex=VioletToolBox.SingleInstance
-VersionInfoVersion=3.3.3.0
-VersionInfoProductVersion=3.3.3
+VersionInfoVersion=4.0.0.0
+VersionInfoProductVersion=4.0.0
 VersionInfoDescription={#AppName} 安装程序
 VersionInfoCompany={#AppName}
 
