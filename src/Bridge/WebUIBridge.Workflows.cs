@@ -1989,9 +1989,16 @@ namespace WpfApp1
 
                     foreach (var mod in installList)
                     {
+                        if (!IsSafeArchiveEntryName(mod, out var modReason))
+                            throw new InvalidOperationException(modReason);
+                    }
+
+                    foreach (var mod in installList)
+                    {
                         LogEvent("module", "info", $"安装模块 {mod} ...");
+                        var remoteModulePath = $"{deviceStaging}/{mod}";
                         var (ic, iout, ie) = await RunProcessAsync(_adbExe,
-                            $"-s {serial} {suCommand} \"{moduleInstallCommand} {deviceStaging}/{mod}\"");
+                            $"-s {serial} {suCommand} \"{moduleInstallCommand} {QuoteAndroidShellArg(remoteModulePath)}\"");
                         var combined = iout + ie;
                         var lower = combined.ToLowerInvariant();
                         var failed = ic != 0 ||
@@ -2163,12 +2170,15 @@ namespace WpfApp1
                         // permission). Push to /data/local/tmp and install through root pm;
                         // the log states explicitly that the fallback path was taken.
                         LogEvent("module", "warn", $"adb install 未成功（{TruncateBridge(combined, 150)}），走 root pm 静默安装兜底");
-                        var remoteApk = $"/data/local/tmp/{Path.GetFileName(apk)}";
+                        var apkName = Path.GetFileName(apk);
+                        if (!IsSafeArchiveEntryName(apkName, out var apkReason))
+                            throw new InvalidOperationException(apkReason);
+                        var remoteApk = $"/data/local/tmp/{apkName}";
                         var (pc, _, pe) = await RunAdbAsync(serial, $"push \"{apk}\" {remoteApk}", cancellationToken: ct);
                         if (pc == 0)
                         {
                             var (rc, rout, re) = await RunProcessAsync(_adbExe,
-                                $"-s {serial} shell \"su -c 'pm install -r {remoteApk}'\"", timeoutSeconds: 60, cancellationToken: ct);
+                                $"-s {serial} shell \"su -c {QuoteAndroidShellArg($"pm install -r {remoteApk}")}\"", timeoutSeconds: 60, cancellationToken: ct);
                             var rootCombined = rout + re;
                             try { await RunAdbAsync(serial, $"shell rm -f {remoteApk}", timeoutSeconds: 10); } catch { }
                             if (rootCombined.Contains("Success") || rc == 0 && rootCombined.Contains("Success", StringComparison.OrdinalIgnoreCase))
@@ -2700,7 +2710,8 @@ namespace WpfApp1
             if (!Path.GetExtension(apk).Equals(".apk", StringComparison.OrdinalIgnoreCase))
                 throw new InvalidOperationException("仅允许安装 .apk 文件");
             var gateAcquired = false;
-            await DeviceOperationGate.WaitAsync();
+            if (!await TryAcquireDeviceOperationGateAsync())
+                return new { ok = false, reason = "busy", message = "有其它设备操作在进行，请等待当前操作完成后再试。" };
             gateAcquired = true;
             try
             {
@@ -2764,7 +2775,8 @@ namespace WpfApp1
             if (files.Count == 0) throw new InvalidOperationException("未提供有效的 APK 文件");
 
             var gateAcquired = false;
-            await DeviceOperationGate.WaitAsync();
+            if (!await TryAcquireDeviceOperationGateAsync())
+                return new { ok = false, reason = "busy", message = "有其它设备操作在进行，请等待当前操作完成后再试。" };
             gateAcquired = true;
             try
             {
@@ -3002,6 +3014,28 @@ namespace WpfApp1
 
         private static string QuoteAndroidShellArg(string value) =>
             "'" + value.Replace("'", "'\"'\"'") + "'";
+
+        // Archive-supplied entry names reach device-side su -c strings. Accept only a
+        // conservative filename alphabet so spaces, quotes, and shell metacharacters can
+        // neither split the command nor inject into the elevated shell.
+        private static bool IsSafeArchiveEntryName(string? name, out string reason)
+        {
+            reason = "";
+            if (string.IsNullOrWhiteSpace(name))
+            {
+                reason = "资源包条目名为空";
+                return false;
+            }
+            foreach (var ch in name)
+            {
+                if (!(char.IsLetterOrDigit(ch) || ch is '.' or '-' or '_'))
+                {
+                    reason = $"资源包条目名包含非法字符，已拒绝: {name}";
+                    return false;
+                }
+            }
+            return true;
+        }
 
         private static string BuildShellCommand(bool root, string remoteCommand) =>
             root

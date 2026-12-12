@@ -426,6 +426,7 @@ namespace WpfApp1
 
             var outputDir = Str(args, "outputDir", imagesDir);
             outputDir = SafePath.ValidateUserOutputDirectory(outputDir, "outputDir");
+            Directory.CreateDirectory(outputDir);
 
             var svc = new SuperMergeService(
                 msg => LogEvent("tools", "info", msg),
@@ -433,11 +434,28 @@ namespace WpfApp1
             var config = svc.ParseSuperDefJson(superDef)
                 ?? throw new InvalidOperationException("super_def.json 解析失败");
 
-            await Task.Run(() => svc.MergeSuperAsync(imagesDir, config, Path.GetDirectoryName(superDef)), CancellationToken.None);
+            var merged = await Task.Run(
+                () => svc.MergeSuperAsync(imagesDir, config, Path.GetDirectoryName(superDef)),
+                CancellationToken.None);
+            if (!merged)
+                throw new InvalidOperationException("Super 合并失败（lpmake/工具链未成功），已拒绝返回产物");
 
-            var output = Path.Combine(imagesDir, "super.img");
-            if (!File.Exists(output) || new FileInfo(output).Length == 0)
+            var sourceOutput = Path.Combine(imagesDir, "super.img");
+            if (!File.Exists(sourceOutput) || new FileInfo(sourceOutput).Length == 0)
                 throw new InvalidOperationException("lpmake 未产出 super.img，合并失败");
+
+            // The merger always writes into the images dir; a caller-supplied outputDir
+            // different from imagesDir is honored by copying the verified artifact there
+            // instead of being discarded after validation.
+            var output = sourceOutput;
+            if (!string.Equals(Path.GetFullPath(outputDir), Path.GetFullPath(imagesDir), StringComparison.OrdinalIgnoreCase))
+            {
+                output = Path.Combine(outputDir, "super.img");
+                File.Copy(sourceOutput, output, true);
+                if (!File.Exists(output) || new FileInfo(output).Length == 0 ||
+                    new FileInfo(output).Length != new FileInfo(sourceOutput).Length)
+                    throw new InvalidOperationException("super.img 复制到输出目录失败或大小不一致，合并失败");
+            }
 
             return new
             {
