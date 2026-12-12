@@ -113,8 +113,6 @@ const BRAND_OPTIONS: Record<PackageType, string[]> = {
   afterSales: ["OPPO", "OnePlus", "Realme", "Xiaomi", "Redmi", "魅族"], // i18n-ignore: backend brand protocol values sent to the ROM API; kept verbatim
 };
 
-// Legacy ROM backend default address (overridable via env: VIOLET_ROM_API_BASE)
-const ROM_API_BASE = "https://violettool.top/rom-api";
 
 export default function Rom() {
   const { t } = useI18n();
@@ -666,7 +664,7 @@ export default function Rom() {
         </div>
         <div className="flex items-center gap-3">
           <Chip color="default" variant="soft" size="md">
-            {t("rom.card.dataSource", { base: ROM_API_BASE })}
+            {t("rom.card.dataSource")}
           </Chip>
           <Chip
             color={resolving ? "accent" : result ? "success" : "default"}
@@ -1071,7 +1069,7 @@ export default function Rom() {
         {/* Notice bar */}
         <div className="rounded-2xl border border-foreground/10 bg-surface p-3 text-[12px] leading-relaxed text-foreground/50">
           <span className="font-semibold text-foreground/70">{t("rom.notice.title")}</span>
-          {t("rom.notice.body", { base: ROM_API_BASE })}
+          {t("rom.notice.body")}
         </div>
 
         {/* ROM-16: network troubleshooting hint only; no privilege-escalation DNS script, no backend method */}
