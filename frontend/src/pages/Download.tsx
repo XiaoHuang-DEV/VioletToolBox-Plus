@@ -221,7 +221,7 @@ export default function Download() {
       setRunning(false);
       console.error(e);
       pushLog("error", t("download.log.startFailedDetail"));
-      toast.danger(t("download.log.startFailed"), { description: (e as Error).message });
+      toast.danger(t("download.log.startFailed"), { description: userMessage((e as Error).message) });
     }
   };
 
