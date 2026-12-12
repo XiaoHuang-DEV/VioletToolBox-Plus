@@ -47,55 +47,46 @@ interface ResourceItem {
 const CATEGORIES: {
   key: string;
   labelKey: I18nKey;
-  src: string;
   icon: typeof HardDrive;
 }[] = [
   {
     key: "driver",
     labelKey: "downloadZone.category.driver",
-    src: "https://gitee.com/smartpaocai/smart-tool/blob/master/download/qudong.json",
     icon: HardDrive,
   },
   {
     key: "root",
     labelKey: "downloadZone.category.root",
-    src: "https://gitee.com/smartpaocai/smart-tool/blob/master/download/rootmanager.json",
     icon: ShieldCheck,
   },
   {
     key: "kernel4",
     labelKey: "downloadZone.category.kernel4",
-    src: "https://gitee.com/smartpaocai/smart-tool/blob/master/download/kernel4.json",
     icon: Cpu,
   },
   {
     key: "oneplusak3",
     labelKey: "downloadZone.category.oneplusAk3",
-    src: "https://gitee.com/smartpaocai/smart-tool/blob/master/download/oneplusak3",
     icon: FolderArchive,
   },
   {
     key: "oujiaak3",
     labelKey: "downloadZone.category.oujiaAk3",
-    src: "https://gitee.com/smartpaocai/smart-tool/blob/master/download/oujia.json",
     icon: FolderArchive,
   },
   {
     key: "androidak3",
     labelKey: "downloadZone.category.androidAk3",
-    src: "https://gitee.com/smartpaocai/smart-tool/blob/master/download/android.json",
     icon: FolderArchive,
   },
   {
     key: "software",
     labelKey: "downloadZone.category.software",
-    src: "https://gitee.com/smartpaocai/smart-tool/blob/master/download/apk.json",
     icon: Wrench,
   },
   {
     key: "userupload",
     labelKey: "downloadZone.category.userUpload",
-    src: "https://violettool.top/public.json",
     icon: CloudUpload,
   },
 ];
@@ -249,9 +240,6 @@ export default function DownloadZone() {
                   </div>
                   <div className="w-full min-w-0">
                     <div className="truncate text-[13.5px] font-semibold">{t(c.labelKey)}</div>
-                    <div className="mt-0.5 truncate text-[11px] text-foreground/45" title={c.src}>
-                      {c.src}
-                    </div>
                   </div>
                 </Card.Content>
                 <Card.Footer className="pt-0">
@@ -323,9 +311,6 @@ export default function DownloadZone() {
                     <p className="text-[12.5px] font-medium text-foreground/70">{t("downloadZone.error.loadFailed")}</p>
                     <p className="max-w-md text-[12px] leading-relaxed text-foreground/45">
                       {loadError || t("downloadZone.error.retry")}
-                      {" · "}
-                      {t("downloadZone.error.source")}
-                      {active.src}
                     </p>
                   </>
                 ) : (
