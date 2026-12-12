@@ -195,7 +195,22 @@ namespace WpfApp1
         private object GetToolPaths()
         {
             var fastboot = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "platform-tools", "fastboot.exe");
-            return new { adb = _adbExe, fastboot, toolsDir = FindToolsDir() };
+            // scrcpy ships with platform-tools but is probed separately: the mirror page must
+            // not infer its presence from the EDL Tools folder, which is now user-supplied.
+            return new { adb = _adbExe, fastboot, scrcpy = ResolveScrcpy(), toolsDir = FindToolsDir() };
+        }
+
+        /// <summary>First existing scrcpy.exe among the supported layouts; null when absent.</summary>
+        private static string? ResolveScrcpy()
+        {
+            var baseDir = AppDomain.CurrentDomain.BaseDirectory;
+            return new[]
+                {
+                    Path.Combine(baseDir, "platform-tools", "scrcpy.exe"),
+                    Path.Combine(baseDir, "scrcpy", "scrcpy.exe"),
+                    Path.Combine(baseDir, "scrcpy.exe"),
+                    Path.Combine(baseDir, "exe", "scrcpy", "scrcpy.exe")
+                }.FirstOrDefault(File.Exists);
         }
 
         private object OpenExternal(JsonElement args)
@@ -825,7 +840,12 @@ namespace WpfApp1
                 : new[] { Path.Combine(baseDir, "NDM.exe"), Path.Combine(baseDir, "exe", "NDM.exe") };
             var exe = candidates.FirstOrDefault(File.Exists);
             if (exe == null)
-                return new { ok = false, error = $"未找到 {name.ToUpperInvariant()}.exe，已尝试: {string.Join("; ", candidates)}" };
+                return new
+                {
+                    ok = false,
+                    error = ProprietaryTools.DownloaderMissingMessage(
+                        name == "neko" ? "Neko.exe" : "NDM.exe", candidates)
+                };
             Process.Start(new ProcessStartInfo { FileName = exe, UseShellExecute = false });
             return new { ok = true };
         }
@@ -834,14 +854,7 @@ namespace WpfApp1
         // ════════════════════════ Screen mirroring (scrcpy) ════════════════════════
         private object MirrorStart(JsonElement args)
         {
-            var baseDir = AppDomain.CurrentDomain.BaseDirectory;
-            var scrcpy = new[]
-                {
-                    Path.Combine(baseDir, "platform-tools", "scrcpy.exe"),
-                    Path.Combine(baseDir, "scrcpy", "scrcpy.exe"),
-                    Path.Combine(baseDir, "scrcpy.exe"),
-                    Path.Combine(baseDir, "exe", "scrcpy", "scrcpy.exe")
-                }.FirstOrDefault(File.Exists);
+            var scrcpy = ResolveScrcpy();
             if (scrcpy == null)
                 return new { ok = false, error = "未找到 scrcpy.exe" };
 

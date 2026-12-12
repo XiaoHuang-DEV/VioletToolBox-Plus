@@ -189,7 +189,9 @@ namespace WpfApp1
                         "super 分段编号不连续或有重复，已拒绝合并：" + string.Join(", ", segmentIndexes));
                 }
 
-                var toolsDir = FindToolsDir();
+                // simg2img ships with the app; this path must not depend on the
+                // user-supplied EDL binaries.
+                var toolsDir = FindToolsFolder();
                 if (toolsDir == null)
                     throw new InvalidOperationException("未找到 Tools 目录，无法合并 super 分段镜像。");
                 var simg2imgPath = Path.Combine(toolsDir, "simg2img.exe");
