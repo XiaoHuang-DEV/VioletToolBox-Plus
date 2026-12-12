@@ -125,7 +125,14 @@ public static class LpMetadataParser
             var partExtents = new List<LpExtentMapping>();
             long totalSectors = 0;
             var extentCount = (long)firstExtentIndex + numExtents;
-            for (var e = (long)firstExtentIndex; e < extentCount && e < extents.Count; e++)
+            // Truncating here used to hide a corrupt extents table and report a partition with
+            // fewer extents (and a smaller size) than the metadata declares.
+            if (extentCount > extents.Count)
+            {
+                throw new InvalidDataException(
+                    $"分区 {name} 的 extent 索引越界: first={firstExtentIndex} count={numExtents} total={extents.Count}");
+            }
+            for (var e = (long)firstExtentIndex; e < extentCount; e++)
             {
                 var ext = extents[(int)e];
                 if (ext.TargetType == 0) // LINEAR
