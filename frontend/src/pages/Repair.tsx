@@ -136,8 +136,7 @@ export default function Repair() {
         const r = await api.toolPaths();
         const ok = !!r?.fastboot;
         setFastbootReady(ok);
-        const shortPath = r?.fastboot ? r.fastboot.split(/[\\/]/).slice(-2).join("/") : "";
-        pushLog(ok ? "success" : "warn", ok ? t("repair.log.fastbootTool", { path: shortPath }) : t("repair.log.fastbootMissing"));
+        pushLog(ok ? "success" : "warn", ok ? t("repair.log.fastbootTool") : t("repair.log.fastbootMissing"));
       } catch {
         setFastbootReady(false);
         pushLog("warn", t("repair.log.fastbootUnavailable"));

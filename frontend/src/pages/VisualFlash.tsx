@@ -125,7 +125,8 @@ export default function VisualFlash() {
     setBusy(false);
     if (!event.ok) {
       if (event.error === "已取消") pushLog("warn", t("visualFlash.log.canceled")); // i18n-ignore: backend protocol identifier
-      else pushLog("error", t("visualFlash.log.failed", { error: event.error || t("visualFlash.log.unknownError") }));
+      console.error(event.error);
+      pushLog("error", t("visualFlash.log.failed"));
       return;
     }
     if (event.subOperation === "read") {
@@ -149,7 +150,7 @@ export default function VisualFlash() {
     }
     if (event.outputDir) {
       setOutputDir(event.outputDir);
-      pushLog("info", t("visualFlash.log.outputDir", { dir: event.outputDir }));
+      pushLog("info", t("visualFlash.log.outputDir"));
     }
     if (event.xmlFiles?.length) {
       setXmlFiles(event.xmlFiles);
@@ -204,7 +205,8 @@ export default function VisualFlash() {
       stopWatchdog();
       setBusy(false);
       activeOperationRef.current = null;
-      pushLog("error", t("visualFlash.log.taskFailed", { label: successLabel, error: (error as Error).message }));
+      console.error(error);
+      pushLog("error", t("visualFlash.log.taskFailed", { label: successLabel }));
     } finally {
       watchdog?.clear();
       if (watchdogRef.current === watchdog) watchdogRef.current = null;
@@ -344,7 +346,7 @@ export default function VisualFlash() {
       keys.add(rowKey(part));
       return keys;
     });
-    pushLog("info", `${part.name} <- ${picked.path}`);
+    pushLog("info", t("visualFlash.log.imageBound", { name: part.name }));
   }, [partitions, pushLog, t]);
 
   const readSelected = useCallback(async () => {

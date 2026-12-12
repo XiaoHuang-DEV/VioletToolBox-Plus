@@ -259,7 +259,7 @@ export default function OugaTools() {
         superDef: packDef.trim() || undefined,
       });
       if (!r.ok) pushLog("error", r.error || t("ougaTools.error.superMergeFailed"));
-      else pushLog("success", t("ougaTools.log.superDone", { path: r.output, count: r.partitions }));
+      else pushLog("success", t("ougaTools.log.superDone", { count: r.partitions }));
     } catch (e) {
       pushLog("error", t("ougaTools.error.superMergeFailedDetail", { error: (e as Error).message }));
     } finally {
@@ -282,7 +282,6 @@ export default function OugaTools() {
         pushLog(
           "success",
           t("ougaTools.log.ofpDone", {
-            dir: r.outputDir,
             count: r.count,
             tier: r.keyTier ?? t("ougaTools.unknown"),
           })
@@ -305,7 +304,7 @@ export default function OugaTools() {
     try {
       const r = await api.toolsOpsExtract({ file: opsFile.trim(), outputDir: extractOut.trim() || undefined });
       if (!r.ok) pushLog("error", r.error || t("ougaTools.error.opsFailed"));
-      else pushLog("success", t("ougaTools.log.opsDone", { dir: r.outputDir, count: r.count, mbox: r.mbox }));
+      else pushLog("success", t("ougaTools.log.opsDone", { count: r.count, mbox: r.mbox }));
     } catch (e) {
       pushLog("error", t("ougaTools.error.opsFailedDetail", { error: (e as Error).message }));
     } finally {
@@ -328,7 +327,6 @@ export default function OugaTools() {
         pushLog(
           "success",
           t("ougaTools.log.segDone", {
-            path: r.output,
             count: r.segmentCount,
             format: r.sourceIsSparse ? "Sparse" : "Raw",
           })
@@ -359,7 +357,7 @@ export default function OugaTools() {
         partitions: rows.map((r) => ({ name: r.name.trim(), file: r.file.trim(), slot: r.slot.trim() || undefined })),
       });
       if (!r.ok) pushLog("error", r.error || t("ougaTools.error.scriptFailed"));
-      else pushLog("success", t("ougaTools.log.scriptDone", { path: r.scriptPath, count: r.partitions }));
+      else pushLog("success", t("ougaTools.log.scriptDone", { count: r.partitions }));
     } catch (e) {
       pushLog("error", t("ougaTools.error.scriptFailedDetail", { error: (e as Error).message }));
     } finally {
