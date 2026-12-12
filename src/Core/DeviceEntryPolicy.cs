@@ -26,15 +26,17 @@ public static class DeviceEntryPolicy
 
     private static readonly HashSet<string> ProtectedExact = new(StringComparer.OrdinalIgnoreCase)
     {
-        "/", "/system", "/data", "/data/adb", "/vendor", "/product", "/odm", "/dev",
-        "/proc", "/sys", "/sdcard", "/storage", "/storage/emulated", "/storage/emulated/0",
-        "/cache", "/firmware", "/recovery", "/mnt", "/root", "/sbin", "/etc", "/apex", "/boot"
+        "/", "/system", "/system_ext", "/data", "/data/adb", "/vendor", "/vendor_dlkm", "/product",
+        "/odm", "/odm_dlkm", "/dev", "/proc", "/sys", "/sdcard", "/storage", "/storage/emulated",
+        "/storage/emulated/0", "/cache", "/firmware", "/recovery", "/mnt", "/root", "/sbin", "/etc",
+        "/apex", "/boot", "/bootloader", "/vbmeta", "/vbmeta_system", "/dtbo"
     };
 
     private static readonly string[] ProtectedPrefixes =
     {
-        "/system/", "/data/adb/", "/vendor/", "/product/", "/odm/", "/dev/", "/proc/",
-        "/sys/", "/sbin/", "/etc/", "/apex/", "/firmware/", "/mnt/", "/boot"
+        "/system/", "/system_ext/", "/data/adb/", "/vendor/", "/vendor_dlkm/", "/product/", "/odm/",
+        "/odm_dlkm/", "/dev/", "/proc/", "/sys/", "/sbin/", "/etc/", "/apex/", "/firmware/", "/mnt/",
+        "/boot/", "/bootloader/", "/vbmeta/", "/vbmeta_system/", "/dtbo/"
     };
 
     // Read-only system partitions for the create guard. Unlike the delete table, writable
