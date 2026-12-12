@@ -1375,10 +1375,10 @@ export default function EdlFlashPage({
                   </Select.Trigger>
                   <Select.Popover>
                     <ListBox>
-                      <ListBox.Item id="standard">standard</ListBox.Item>
-                      <ListBox.Item id="fill02">fill02</ListBox.Item>
-                      <ListBox.Item id="geyixue_fill">geyixue_fill</ListBox.Item>
-                      <ListBox.Item id="mixed_projid">mixed_projid</ListBox.Item>
+                      <ListBox.Item id="standard">{t("edlFlash.variant.standard")}</ListBox.Item>
+                      <ListBox.Item id="fill02">{t("edlFlash.variant.fill02")}</ListBox.Item>
+                      <ListBox.Item id="geyixue_fill">{t("edlFlash.variant.geyixueFill")}</ListBox.Item>
+                      <ListBox.Item id="mixed_projid">{t("edlFlash.variant.mixedProjectId")}</ListBox.Item>
                     </ListBox>
                   </Select.Popover>
                 </Select>
