@@ -30,6 +30,7 @@ import { SelectionCheckbox } from "../components/SelectionCheckbox";
 import ConfirmDialog, { type ConfirmSpec } from "../components/ConfirmDialog";
 import { api, onHostEvent } from "../lib/api";
 import type { VfDoneEvent, VfMode, VfPartition, VfScriptStep } from "../lib/api";
+import { useI18n } from "../i18n";
 import {
   DoneBuffer,
   DONE_TIMEOUT_MESSAGE,
@@ -56,6 +57,7 @@ const rowKey = (part: VfPartition) => `${part.lun}:${part.name}`;
 const fileName = (path: string) => path.split(/[\\/]/).pop() || path;
 
 export default function VisualFlash() {
+  const { t } = useI18n();
   const [deviceMode, setDeviceMode] = useState<VfMode>("none");
   const [serial, setSerial] = useState("");
   const [product, setProduct] = useState("");
@@ -106,9 +108,14 @@ export default function VisualFlash() {
     logRef.current?.scrollTo({ top: logRef.current.scrollHeight });
   }, [logs]);
 
+  const tRef = useRef(t);
+  useEffect(() => {
+    tRef.current = t;
+  }, [t]);
+
   useEffect(() => () => {
     stopWatchdog();
-    waiterRef.current?.reject(new Error("页面已离开，任务状态未确认"));
+    waiterRef.current?.reject(new Error(tRef.current("visualFlash.error.unmounted")));
     waiterRef.current = null;
   }, [stopWatchdog]);
 
@@ -117,35 +124,39 @@ export default function VisualFlash() {
     activeOperationRef.current = null;
     setBusy(false);
     if (!event.ok) {
-      if (event.error === "已取消") pushLog("warn", "可视刷写任务已取消");
-      else pushLog("error", `可视刷写失败：${event.error || "未知错误"}`);
+      if (event.error === "已取消") pushLog("warn", t("visualFlash.log.canceled")); // i18n-ignore: backend protocol identifier
+      else pushLog("error", t("visualFlash.log.failed", { error: event.error || t("visualFlash.log.unknownError") }));
       return;
     }
     if (event.subOperation === "read") {
-      pushLog("success", `回读完成${event.files?.length ? `，共 ${event.files.length} 个文件` : ""}`);
+      pushLog("success", event.files?.length
+        ? t("visualFlash.log.readDoneFiles", { count: event.files.length })
+        : t("visualFlash.log.readDone"));
     } else if (event.subOperation === "backup-gpt") {
-      pushLog("success", "GPT 备份完成");
+      pushLog("success", t("visualFlash.log.gptBackupDone"));
     } else if (event.subOperation === "write") {
-      pushLog("success", "选定分区写入完成");
+      pushLog("success", t("visualFlash.log.writeDone"));
     } else if (event.subOperation === "erase") {
-      pushLog("success", "选定分区擦除完成");
+      pushLog("success", t("visualFlash.log.eraseDone"));
     } else if (event.subOperation === "script-replay") {
-      pushLog("success", "小米线刷脚本回放完成");
+      pushLog("success", t("visualFlash.log.scriptReplayDone"));
     } else if (event.subOperation === "backup-batch") {
-      pushLog("success", `批量备份完成${event.files?.length ? `，共 ${event.files.length} 个分区` : ""}`);
+      pushLog("success", event.files?.length
+        ? t("visualFlash.log.batchBackupDoneParts", { count: event.files.length })
+        : t("visualFlash.log.batchBackupDone"));
     } else {
-      pushLog("success", "操作完成");
+      pushLog("success", t("visualFlash.log.operationDone"));
     }
     if (event.outputDir) {
       setOutputDir(event.outputDir);
-      pushLog("info", `输出目录：${event.outputDir}`);
+      pushLog("info", t("visualFlash.log.outputDir", { dir: event.outputDir }));
     }
     if (event.xmlFiles?.length) {
       setXmlFiles(event.xmlFiles);
-      pushLog("info", `已生成 XML：${event.xmlFiles.map(fileName).join("、")}`);
+      pushLog("info", t("visualFlash.log.xmlGenerated", { files: event.xmlFiles.map(fileName).join(t("common.listSeparator")) }));
     }
     setProgress(100);
-  }, [pushLog, stopWatchdog]);
+  }, [pushLog, stopWatchdog, t]);
 
   const runVfTask = useCallback(async (
     action: () => Promise<{ ok: boolean; operationId?: number }>,
@@ -159,11 +170,11 @@ export default function VisualFlash() {
     let operationId: number | undefined;
     let watchdog: DoneWatchdog | undefined;
     try {
-      pushLog("info", `${successLabel}：提交任务...`);
+      pushLog("info", t("visualFlash.log.submitting", { label: successLabel }));
       const ack = await action();
       operationId = ack?.operationId;
       if (!ack?.ok || typeof operationId !== "number") {
-        throw new Error("后端未返回任务标识，无法确认完成状态");
+        throw new Error(t("visualFlash.error.noOpId"));
       }
 
       const identity = { operation: OPERATION.vf, operationId };
@@ -193,7 +204,7 @@ export default function VisualFlash() {
       stopWatchdog();
       setBusy(false);
       activeOperationRef.current = null;
-      pushLog("error", `${successLabel}失败：${(error as Error).message}`);
+      pushLog("error", t("visualFlash.log.taskFailed", { label: successLabel, error: (error as Error).message }));
     } finally {
       watchdog?.clear();
       if (watchdogRef.current === watchdog) watchdogRef.current = null;
@@ -203,7 +214,7 @@ export default function VisualFlash() {
       }
       setBusy(false);
     }
-  }, [busy, handleDone, pushLog, stopWatchdog]);
+  }, [busy, handleDone, pushLog, stopWatchdog, t]);
 
   useEffect(() => {
     return onHostEvent((event) => {
@@ -257,14 +268,18 @@ export default function VisualFlash() {
       setProduct(result.product || result.model || "");
       setSlot(result.slot || "");
       setUnlocked(result.unlocked || "");
-      if (nextMode === "none") pushLog("warn", result.message || "未检测到设备");
-      else pushLog("success", `${nextMode === "adb" ? "ADB" : "Fastboot"} 设备已连接：${result.serial}${result.product ? ` / ${result.product}` : ""}`);
+      if (nextMode === "none") pushLog("warn", result.message || t("visualFlash.warn.noDevice"));
+      else pushLog("success", t("visualFlash.log.deviceConnected", {
+        mode: nextMode === "adb" ? "ADB" : "Fastboot",
+        serial: result.serial,
+        product: result.product ? ` / ${result.product}` : "",
+      }));
     } catch (error) {
-      pushLog("error", `设备检测失败：${(error as Error).message}`);
+      pushLog("error", t("visualFlash.error.detectFailed", { error: (error as Error).message }));
     } finally {
       setDetecting(false);
     }
-  }, [deviceMode, pushLog, resetTable, serial]);
+  }, [deviceMode, pushLog, resetTable, serial, t]);
 
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect
@@ -293,30 +308,32 @@ export default function VisualFlash() {
   const readTable = useCallback(async () => {
     if (busy) return;
     if (deviceMode === "none") {
-      pushLog("warn", "请先连接 ADB 或 Fastboot 设备");
+      pushLog("warn", t("visualFlash.warn.connectAdbOrFastboot"));
       return;
     }
     setBusy(true);
     setProgress(0);
     try {
-      pushLog("info", deviceMode === "adb" ? "读取 ADB 物理 GPT..." : "读取 Fastboot 分区表...");
+      pushLog("info", deviceMode === "adb"
+        ? t("visualFlash.log.readingAdbGpt")
+        : t("visualFlash.log.readingFastbootTable"));
       const result = await api.vfReadTable(deviceMode);
       setPartitions(result.partitions || []);
       setSelectedKeys(new Set());
       setSerial(result.serial || serial);
       setProduct(result.product || product);
-      pushLog("success", `读取到 ${result.partitions?.length ?? 0} 个分区`);
+      pushLog("success", t("visualFlash.log.partitionsRead", { count: result.partitions?.length ?? 0 }));
     } catch (error) {
-      pushLog("error", `读分区表失败：${(error as Error).message}`);
+      pushLog("error", t("visualFlash.error.readTableFailed", { error: (error as Error).message }));
     } finally {
       setBusy(false);
     }
-  }, [busy, deviceMode, product, pushLog, serial]);
+  }, [busy, deviceMode, product, pushLog, serial, t]);
 
   const bindFile = useCallback(async (part: VfPartition) => {
     const picked = await api.filePick(
-      `选择 ${part.name} 分区镜像`,
-      "镜像文件 (*.img;*.bin)|*.img;*.bin|所有文件 (*.*)|*.*"
+      t("visualFlash.pick.partitionImage", { name: part.name }),
+      t("visualFlash.filter.image")
     );
     if (!picked?.path) return;
     setPartitions((current) => current.map((item) =>
@@ -328,19 +345,19 @@ export default function VisualFlash() {
       return keys;
     });
     pushLog("info", `${part.name} <- ${picked.path}`);
-  }, [partitions, pushLog]);
+  }, [partitions, pushLog, t]);
 
   const readSelected = useCallback(async () => {
     if (deviceMode !== "adb") {
-      pushLog("warn", "回读分区需要设备处于 ADB 模式，并已授予 root 权限");
+      pushLog("warn", t("visualFlash.warn.readNeedAdbRoot"));
       return;
     }
     const selected = selectedRows();
     if (selected.length === 0) {
-      pushLog("warn", "请先勾选要回读的分区");
+      pushLog("warn", t("visualFlash.warn.pickReadPartitions"));
       return;
     }
-    const folder = await api.folderPick("选择回读输出目录");
+    const folder = await api.folderPick(t("visualFlash.pick.readOutputDir"));
     if (!folder?.path) return;
     await runVfTask(
       () => api.vfReadPartitions({
@@ -350,22 +367,22 @@ export default function VisualFlash() {
         serial,
         partitions: selected,
       }),
-      `回读 ${selected.length} 个分区`
+      t("visualFlash.task.readCount", { count: selected.length })
     );
-  }, [deviceMode, exportXml, extension, pushLog, runVfTask, selectedRows, serial]);
+  }, [deviceMode, exportXml, extension, pushLog, runVfTask, selectedRows, serial, t]);
 
   const backupGpt = useCallback(async () => {
     if (deviceMode !== "adb") {
-      pushLog("warn", "GPT 备份需要 ADB + root");
+      pushLog("warn", t("visualFlash.warn.gptNeedAdbRoot"));
       return;
     }
-    const folder = await api.folderPick("选择 GPT 备份目录");
+    const folder = await api.folderPick(t("visualFlash.pick.gptDir"));
     if (!folder?.path) return;
     await runVfTask(
       () => api.vfBackupGpt({ destDir: folder.path, exportXml, serial }),
-      "备份 GPT"
+      t("visualFlash.task.backupGpt")
     );
-  }, [deviceMode, exportXml, pushLog, runVfTask, serial]);
+  }, [deviceMode, exportXml, pushLog, runVfTask, serial, t]);
 
   // ── Xiaomi flash-all script parse / controlled replay (EDL-52/53/55) ──
 
@@ -374,8 +391,8 @@ export default function VisualFlash() {
     let target = path || scriptPath;
     if (!target) {
       const picked = await api.filePick(
-        "选择 flash_all*.bat 线刷脚本",
-        "线刷脚本 (*.bat;*.cmd)|*.bat;*.cmd|所有文件 (*.*)|*.*"
+        t("visualFlash.pick.script"),
+        t("visualFlash.filter.script")
       );
       if (!picked?.path) return;
       target = picked.path;
@@ -390,13 +407,13 @@ export default function VisualFlash() {
         if (!step.blocked && !step.crcList) pre.add(step.index);
       }
       setScriptSelected(pre);
-      pushLog("success", `解析到 ${result.steps?.length ?? 0} 个步骤`);
+      pushLog("success", t("visualFlash.log.stepsParsed", { count: result.steps?.length ?? 0 }));
     } catch (error) {
-      pushLog("error", `脚本解析失败：${(error as Error).message}`);
+      pushLog("error", t("visualFlash.error.scriptParseFailed", { error: (error as Error).message }));
     } finally {
       setScriptLoading(false);
     }
-  }, [busy, pushLog, scriptPath, slotA]);
+  }, [busy, pushLog, scriptPath, slotA, t]);
 
   const toggleScriptStep = useCallback((index: number) => {
     setScriptSelected((current) => {
@@ -414,17 +431,19 @@ export default function VisualFlash() {
 
   const replayScript = useCallback(() => {
     if (deviceMode !== "fastboot") {
-      pushLog("warn", "脚本回放需要设备处于 Fastboot 模式");
+      pushLog("warn", t("visualFlash.warn.replayNeedFastboot"));
       return;
     }
     const chosen = scriptSteps.filter((step) => scriptSelected.has(step.index));
     if (chosen.length === 0) {
-      pushLog("warn", "请先勾选要回放的脚本步骤");
+      pushLog("warn", t("visualFlash.warn.pickScriptSteps"));
       return;
     }
     const blocked = chosen.filter((step) => step.blocked);
     if (blocked.length > 0) {
-      pushLog("error", `存在被门禁拒绝的步骤：${blocked.map((step) => `#${step.index + 1} ${step.reason}`).join("；")}`);
+      pushLog("error", t("visualFlash.error.blockedSteps", {
+        list: blocked.map((step) => `#${step.index + 1} ${step.reason}`).join(t("common.stepSeparator")), 
+      }));
       return;
     }
     const tokens = new Set<string>();
@@ -438,13 +457,17 @@ export default function VisualFlash() {
     if (optSwitchSlotA) tokens.add("SWITCH-SLOT");
     const confirm = [...tokens].join("+");
     const blockedCount = scriptSteps.filter((step) => step.blocked).length;
+    const stepLines = chosen.slice(0, 8)
+      .map((step) => `  · #${step.index + 1} ${step.action} ${step.partition}${step.image ? ` <- ${fileName(step.image)}` : ""}`)
+      .join("\n");
+    const stepsText = stepLines + (chosen.length > 8 ? t("visualFlash.dialog.replayOverflow", { count: chosen.length }) : "");
     setConfirmState({
-      title: `回放 ${chosen.length} 个脚本步骤`,
+      title: t("visualFlash.dialog.replayTitle", { count: chosen.length }),
       description:
-        `将按脚本顺序执行勾选步骤：\n${chosen.slice(0, 8).map((step) => `  · #${step.index + 1} ${step.action} ${step.partition}${step.image ? ` <- ${fileName(step.image)}` : ""}`).join("\n")}${chosen.length > 8 ? `\n  · ... 等共 ${chosen.length} 步` : ""}\n\n` +
-        (blockedCount > 0 ? `另有 ${blockedCount} 个步骤被门禁拒绝，未勾选也不会执行。\n` : "") +
-        `⚠️ 每步都会在后端重新过 fastboot 参数门禁与分区名校验；失败即停，不静默。\n` +
-        `本操作需要确认词：${confirm}`,
+        t("visualFlash.dialog.replaySteps", { steps: stepsText }) + "\n\n" +
+        (blockedCount > 0 ? t("visualFlash.dialog.replayBlockedNote", { count: blockedCount }) : "") +
+        t("visualFlash.dialog.replayWarning") +
+        t("visualFlash.dialog.replayConfirm", { confirm }),
       confirmText: confirm,
       action: () => void runVfTask(
         () => api.vfReplayScript({
@@ -461,19 +484,19 @@ export default function VisualFlash() {
           confirm,
           serial,
         }),
-        `回放 ${chosen.length} 个步骤`
+        t("visualFlash.task.replayCount", { count: chosen.length })
       ),
     });
-  }, [deviceMode, optAutoReboot, optLockBl, optSwitchSlotA, optSkipCrc, optWipeData, pushLog, runVfTask, scriptPath, scriptSelected, scriptSteps, serial, slotA]);
+  }, [deviceMode, optAutoReboot, optLockBl, optSwitchSlotA, optSkipCrc, optWipeData, pushLog, runVfTask, scriptPath, scriptSelected, scriptSteps, serial, slotA, t]);
 
   // ── ADB batch backup (EDL-54): explicit selection or full GPT table, read-only ──
 
   const backupBatch = useCallback(async () => {
     if (deviceMode !== "adb") {
-      pushLog("warn", "批量备份需要 ADB + root");
+      pushLog("warn", t("visualFlash.warn.batchNeedAdbRoot"));
       return;
     }
-    const folder = await api.folderPick("选择批量备份输出目录");
+    const folder = await api.folderPick(t("visualFlash.pick.batchDir"));
     if (!folder?.path) return;
     const explicit = selectedRows();
     await runVfTask(
@@ -485,37 +508,42 @@ export default function VisualFlash() {
         serial,
         partitions: explicit.length > 0 ? explicit : undefined,
       }),
-      explicit.length > 0 ? `批量备份 ${explicit.length} 个分区` : "全分区批量备份"
+      explicit.length > 0
+        ? t("visualFlash.task.batchBackupCount", { count: explicit.length })
+        : t("visualFlash.task.batchBackupAll")
     );
-  }, [deviceMode, extension, exportXml, includeFingerprint, pushLog, runVfTask, selectedRows, serial]);
+  }, [deviceMode, extension, exportXml, includeFingerprint, pushLog, runVfTask, selectedRows, serial, t]);
 
   const writeSelected = useCallback(() => {
     if (deviceMode === "none") {
-      pushLog("warn", "请先连接设备");
+      pushLog("warn", t("visualFlash.warn.connectDevice"));
       return;
     }
     const rows = selectedRows();
     const targets = rows.filter((part) => part.file);
     if (targets.length === 0) {
-      pushLog("warn", "请先勾选分区并绑定镜像文件");
+      pushLog("warn", t("visualFlash.warn.pickPartitionBindImage"));
       return;
     }
     if (targets.length !== rows.length) {
-      pushLog("warn", `已忽略 ${rows.length - targets.length} 个没有镜像文件的分区`);
+      pushLog("warn", t("visualFlash.warn.ignoredNoImage", { count: rows.length - targets.length }));
     }
     const blocked = targets.filter((part) => !part.writable);
     if (blocked.length > 0) {
-      pushLog("error", `关键/未知分区不能写入：${blocked.map((part) => part.name).join("、")}`);
+      pushLog("error", t("visualFlash.error.keyUnknownWriteBlocked", {
+        list: blocked.map((part) => part.name).join(t("common.listSeparator")), 
+      }));
       return;
     }
+    const names = targets.slice(0, 6).map((part) => part.name).join(t("common.listSeparator"));
     setConfirmState({
-      title: `写入 ${targets.length} 个选定分区`,
-      description:
-        `将依次用绑定镜像覆盖：${targets.slice(0, 6).map((part) => part.name).join("、")}${targets.length > 6 ? " 等" : ""}。\n\n` +
-        `⚠️ 镜像与分区不匹配可能导致设备无法开机；写入前会重新读取设备 GPT 并核对 LUN/LBA/容量。\n` +
-        `关键分区、未知分区和数据分区已被门禁拒绝。`,
+      title: t("visualFlash.dialog.writeTitle", { count: targets.length }),
+      description: t("visualFlash.dialog.writeDesc", {
+        names,
+        more: targets.length > 6 ? t("visualFlash.dialog.etcSuffix") : "",
+      }),
       confirmText: "FLASH-BOOT",
-      confirmLabel: "确认写入",
+      confirmLabel: t("visualFlash.confirmLabel.write"),
       action: () => void runVfTask(
         () => api.vfWriteSelected({
           mode: deviceMode === "adb" ? "adb" : "fastboot",
@@ -524,34 +552,37 @@ export default function VisualFlash() {
           confirm: "FLASH-BOOT",
           serial,
         }),
-        `写入 ${targets.length} 个分区`
+        t("visualFlash.task.writeCount", { count: targets.length })
       ),
     });
-  }, [autoReboot, deviceMode, pushLog, runVfTask, selectedRows, serial]);
+  }, [autoReboot, deviceMode, pushLog, runVfTask, selectedRows, serial, t]);
 
   const eraseSelected = useCallback(() => {
     if (deviceMode === "none") {
-      pushLog("warn", "请先连接设备");
+      pushLog("warn", t("visualFlash.warn.connectDevice"));
       return;
     }
     const targets = selectedRows();
     if (targets.length === 0) {
-      pushLog("warn", "请先勾选要擦除的分区");
+      pushLog("warn", t("visualFlash.warn.pickErasePartitions"));
       return;
     }
     const blocked = targets.filter((part) => !part.erasable);
     if (blocked.length > 0) {
-      pushLog("error", `关键/引导/未知分区不能擦除：${blocked.map((part) => part.name).join("、")}`);
+      pushLog("error", t("visualFlash.error.keyBootUnknownEraseBlocked", {
+        list: blocked.map((part) => part.name).join(t("common.listSeparator")), 
+      }));
       return;
     }
+    const names = targets.slice(0, 6).map((part) => part.name).join(t("common.listSeparator"));
     setConfirmState({
-      title: `擦除 ${targets.length} 个选定分区`,
-      description:
-        `将清空以下分区：${targets.slice(0, 6).map((part) => part.name).join("、")}${targets.length > 6 ? " 等" : ""}。\n\n` +
-        `⚠️ 擦除不可恢复，部分分区被擦除后设备将无法开机。\n` +
-        `关键、引导和未知分区会被后端直接拒绝；请确认选择无误。`,
+      title: t("visualFlash.dialog.eraseTitle", { count: targets.length }),
+      description: t("visualFlash.dialog.eraseDesc", {
+        names,
+        more: targets.length > 6 ? t("visualFlash.dialog.etcSuffix") : "",
+      }),
       confirmText: "ERASE",
-      confirmLabel: "确认擦除",
+      confirmLabel: t("visualFlash.confirmLabel.erase"),
       action: () => void runVfTask(
         () => api.vfEraseSelected({
           mode: deviceMode === "adb" ? "adb" : "fastboot",
@@ -559,21 +590,21 @@ export default function VisualFlash() {
           confirm: "ERASE",
           serial,
         }),
-        `擦除 ${targets.length} 个分区`
+        t("visualFlash.task.eraseCount", { count: targets.length })
       ),
     });
-  }, [deviceMode, pushLog, runVfTask, selectedRows, serial]);
+  }, [deviceMode, pushLog, runVfTask, selectedRows, serial, t]);
 
   const stopTask = useCallback(async () => {
     try {
       await api.vfStop();
-      pushLog("warn", "已发送停止信号；当前设备写入会完整落盘后再停止");
+      pushLog("warn", t("visualFlash.log.stopSignalSent"));
     } catch (error) {
-      pushLog("error", `停止失败：${(error as Error).message}`);
+      pushLog("error", t("visualFlash.error.stopFailed", { error: (error as Error).message }));
     }
-  }, [pushLog]);
+  }, [pushLog, t]);
 
-  const modeLabel = deviceMode === "adb" ? "ADB" : deviceMode === "fastboot" ? "Fastboot" : "未连接";
+  const modeLabel = deviceMode === "adb" ? "ADB" : deviceMode === "fastboot" ? "Fastboot" : t("visualFlash.mode.disconnected");
   const modeColor = deviceMode === "none" ? "default" : "success";
   const allReadOnly = partitions.length > 0 && partitions.every((part) => !part.writable);
 
@@ -581,8 +612,8 @@ export default function VisualFlash() {
     <div className="mx-auto max-w-[1400px] px-6 py-6">
       <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h1 className="page-title">可视刷写</h1>
-          <p className="page-subtitle">ADB / Fastboot 分区表 · 回读 / 写入 / 擦除 · GPT 与 XML 备份</p>
+          <h1 className="page-title">{t("visualFlash.title")}</h1>
+          <p className="page-subtitle">{t("visualFlash.subtitle")}</p>
         </div>
         <div className="flex flex-wrap items-center justify-end gap-2">
           <Chip color={modeColor} variant="soft" size="md">
@@ -591,7 +622,7 @@ export default function VisualFlash() {
           </Chip>
           <Button variant="primary" size="md" onPress={() => void refreshDevice()} isDisabled={detecting || busy}>
             <RefreshCw size={15} className={detecting ? "animate-spin" : ""} />
-            检测设备
+            {t("visualFlash.button.detect")}
           </Button>
         </div>
       </div>
@@ -599,31 +630,31 @@ export default function VisualFlash() {
       <div className="mb-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
         <Card>
           <Card.Content className="p-0">
-            <div className="text-[11px] uppercase tracking-[0.14em] text-foreground/45">连接模式</div>
+            <div className="text-[11px] uppercase tracking-[0.14em] text-foreground/45">{t("visualFlash.card.connectionMode")}</div>
             <div className="mt-1 text-[14px] font-semibold">{modeLabel}</div>
-            <div className="mt-0.5 truncate text-[11.5px] text-foreground/50">{serial || "未检测到设备"}</div>
+            <div className="mt-0.5 truncate text-[11.5px] text-foreground/50">{serial || t("visualFlash.status.noDevice")}</div>
           </Card.Content>
         </Card>
         <Card>
           <Card.Content className="p-0">
-            <div className="text-[11px] uppercase tracking-[0.14em] text-foreground/45">机型 / 项目</div>
+            <div className="text-[11px] uppercase tracking-[0.14em] text-foreground/45">{t("visualFlash.card.product")}</div>
             <div className="mt-1 truncate text-[14px] font-semibold">{product || "-"}</div>
-            <div className="mt-0.5 text-[11.5px] text-foreground/50">{slot ? `槽位 ${slot}` : "槽位未知"}</div>
+            <div className="mt-0.5 text-[11.5px] text-foreground/50">{slot ? t("visualFlash.card.slot", { slot }) : t("visualFlash.card.slotUnknown")}</div>
           </Card.Content>
         </Card>
         <Card>
           <Card.Content className="p-0">
             <div className="text-[11px] uppercase tracking-[0.14em] text-foreground/45">Bootloader</div>
             <div className="mt-1 text-[14px] font-semibold">{unlocked || "-"}</div>
-            <div className="mt-0.5 text-[11.5px] text-foreground/50">写入前会复核安全门禁</div>
+            <div className="mt-0.5 text-[11.5px] text-foreground/50">{t("visualFlash.card.bootloaderHint")}</div>
           </Card.Content>
         </Card>
         <Card>
           <Card.Content className="p-0">
-            <div className="text-[11px] uppercase tracking-[0.14em] text-foreground/45">分区表</div>
-            <div className="mt-1 text-[14px] font-semibold">{partitions.length ? `${partitions.length} 个分区` : "尚未读取"}</div>
+            <div className="text-[11px] uppercase tracking-[0.14em] text-foreground/45">{t("visualFlash.card.partitionTable")}</div>
+            <div className="mt-1 text-[14px] font-semibold">{partitions.length ? t("visualFlash.card.partitionCount", { count: partitions.length }) : t("visualFlash.card.notRead")}</div>
             <div className="mt-0.5 text-[11.5px] text-foreground/50">
-              {deviceMode === "adb" ? "物理 GPT + CRC 校验" : deviceMode === "fastboot" ? "getvar all" : "连接后可读取"}
+              {deviceMode === "adb" ? t("visualFlash.card.adbGpt") : deviceMode === "fastboot" ? "getvar all" : t("visualFlash.card.connectToRead")}
             </div>
           </Card.Content>
         </Card>
@@ -633,20 +664,20 @@ export default function VisualFlash() {
         <Card className="flex min-w-0 flex-col">
           <Card.Header className="flex flex-wrap items-center justify-between gap-2">
             <h2 className="card__title flex items-center gap-2 text-[15px]">
-              <Database size={16} className="text-accent" /> 分区表
+              <Database size={16} className="text-accent" /> {t("visualFlash.card.partitionTable")}
             </h2>
             <div className="flex items-center gap-2">
               <div className="w-44">
                 <SearchField value={search} onChange={setSearch} className="w-full">
                   <SearchField.Group>
-                    <SearchField.Input placeholder="搜索分区 / LUN / 大小" />
+                    <SearchField.Input placeholder={t("visualFlash.table.searchPlaceholder")} />
                     <SearchField.ClearButton />
                   </SearchField.Group>
                 </SearchField>
               </div>
               <Button variant="secondary" size="sm" onPress={() => void readTable()} isDisabled={busy || deviceMode === "none"}>
                 <HardDrive size={13} />
-                {deviceMode === "fastboot" ? "读分区表[FB]" : "读分区表[ADB]"}
+                {deviceMode === "fastboot" ? t("visualFlash.table.readFb") : t("visualFlash.table.readAdb")}
               </Button>
             </div>
           </Card.Header>
@@ -654,22 +685,22 @@ export default function VisualFlash() {
             {filtered.length === 0 ? (
               <PageEmpty
                 icon={<Database size={22} />}
-                title={partitions.length === 0 ? "尚未读取分区表" : "无匹配分区"}
+                title={partitions.length === 0 ? t("visualFlash.empty.noTable") : t("visualFlash.empty.noMatch")}
                 hint={
                   partitions.length === 0
                     ? deviceMode === "adb"
-                      ? "ADB + root 下点击「读分区表[ADB]」，读取物理 GPT"
+                      ? t("visualFlash.empty.adbHint")
                       : deviceMode === "fastboot"
-                        ? "点击「读分区表[FB]」读取 getvar all"
-                        : "先连接 ADB 或 Fastboot 设备"
-                    : "换个关键词试试"
+                        ? t("visualFlash.empty.fbHint")
+                        : t("visualFlash.empty.connectHint")
+                    : t("visualFlash.empty.retryKeyword")
                 }
               />
             ) : (
               <Table>
                 <Table.ScrollContainer>
                   <Table.Content
-                    aria-label="可视刷写分区表"
+                    aria-label={t("visualFlash.table.aria")}
                     className="text-[12.5px]"
                     selectionMode="multiple"
                     selectedKeys={selectedKeys}
@@ -677,21 +708,21 @@ export default function VisualFlash() {
                   >
                     <Table.Header>
                       <Table.Column className="w-10 pe-0">
-                        <SelectionCheckbox label="全选" />
+                        <SelectionCheckbox label={t("visualFlash.table.selectAll")} />
                       </Table.Column>
-                      <Table.Column isRowHeader>分区</Table.Column>
+                      <Table.Column isRowHeader>{t("visualFlash.table.partition")}</Table.Column>
                       <Table.Column>LUN</Table.Column>
-                      <Table.Column>起始 / 结束</Table.Column>
-                      <Table.Column>容量</Table.Column>
-                      <Table.Column>状态</Table.Column>
-                      <Table.Column>镜像文件</Table.Column>
-                      <Table.Column>操作</Table.Column>
+                      <Table.Column>{t("visualFlash.table.range")}</Table.Column>
+                      <Table.Column>{t("visualFlash.table.size")}</Table.Column>
+                      <Table.Column>{t("visualFlash.table.status")}</Table.Column>
+                      <Table.Column>{t("visualFlash.table.image")}</Table.Column>
+                      <Table.Column>{t("visualFlash.table.action")}</Table.Column>
                     </Table.Header>
                     <Table.Body>
                       {filtered.map((part) => (
                         <Table.Row key={rowKey(part)} id={rowKey(part)}>
                           <Table.Cell className="pe-0">
-                            <SelectionCheckbox label={`选择 ${part.name}`} />
+                            <SelectionCheckbox label={t("visualFlash.table.selectPartition", { name: part.name })} />
                           </Table.Cell>
                           <Table.Cell>
                             <div className="font-medium">{part.name}</div>
@@ -704,13 +735,13 @@ export default function VisualFlash() {
                           <Table.Cell className="whitespace-nowrap text-foreground/60">{part.size}</Table.Cell>
                           <Table.Cell>
                             <div className="flex flex-wrap gap-1">
-                              {part.writable ? <Chip color="success" variant="soft" size="sm">可写</Chip> : null}
-                              {part.erasable ? <Chip color="warning" variant="soft" size="sm">可擦</Chip> : null}
-                              {!part.writable && !part.erasable ? <Chip color="default" variant="soft" size="sm">只读</Chip> : null}
+                              {part.writable ? <Chip color="success" variant="soft" size="sm">{t("visualFlash.chip.writable")}</Chip> : null}
+                              {part.erasable ? <Chip color="warning" variant="soft" size="sm">{t("visualFlash.chip.erasable")}</Chip> : null}
+                              {!part.writable && !part.erasable ? <Chip color="default" variant="soft" size="sm">{t("visualFlash.chip.readonly")}</Chip> : null}
                             </div>
                           </Table.Cell>
                           <Table.Cell>
-                            <div className="max-w-44 truncate text-foreground/60" title={part.file || "未绑定镜像"}>
+                            <div className="max-w-44 truncate text-foreground/60" title={part.file || t("visualFlash.table.noImageBound")}>
                               {part.file ? fileName(part.file) : "-"}
                             </div>
                           </Table.Cell>
@@ -722,7 +753,7 @@ export default function VisualFlash() {
                               isDisabled={busy || !part.writable}
                             >
                               <FolderOpen size={13} />
-                              绑定
+                              {t("visualFlash.button.bind")}
                             </Button>
                           </Table.Cell>
                         </Table.Row>
@@ -741,7 +772,7 @@ export default function VisualFlash() {
               isDisabled={busy || deviceMode === "none" || allReadOnly}
             >
               <Upload size={13} />
-              写入选定
+              {t("visualFlash.button.writeSelected")}
             </Button>
             <Button
               variant="tertiary"
@@ -750,7 +781,7 @@ export default function VisualFlash() {
               isDisabled={busy || deviceMode !== "adb"}
             >
               <Download size={13} />
-              回读选定
+              {t("visualFlash.button.readSelected")}
             </Button>
             <Button
               variant="tertiary"
@@ -759,7 +790,7 @@ export default function VisualFlash() {
               isDisabled={busy || deviceMode !== "adb"}
             >
               <ShieldCheck size={13} />
-              备份 GPT
+              {t("visualFlash.button.backupGpt")}
             </Button>
             <Button
               variant="tertiary"
@@ -768,16 +799,16 @@ export default function VisualFlash() {
               isDisabled={busy || deviceMode !== "adb"}
             >
               <Download size={13} />
-              批量备份
+              {t("visualFlash.button.backupBatch")}
             </Button>
             <div className="ml-auto flex items-center gap-2">
               <Button variant="danger" size="md" onPress={eraseSelected} isDisabled={busy || deviceMode === "none"}>
                 <Eraser size={13} />
-                擦除选定
+                {t("visualFlash.button.eraseSelected")}
               </Button>
               <Button variant="tertiary" size="md" onPress={() => void stopTask()} isDisabled={!busy}>
                 <Square size={13} />
-                停止
+                {t("visualFlash.button.stop")}
               </Button>
             </div>
           </Card.Footer>
@@ -787,12 +818,12 @@ export default function VisualFlash() {
           <Card>
             <Card.Header>
               <h2 className="card__title flex items-center gap-2 text-[15px]">
-                <Upload size={16} className="text-accent" /> 回读与导出
+                <Upload size={16} className="text-accent" /> {t("visualFlash.card.readExport")}
               </h2>
             </Card.Header>
             <Card.Content className="flex flex-col gap-3">
               <div>
-                <div className="mb-1.5 text-[12.5px] font-medium text-foreground/70">镜像格式</div>
+                <div className="mb-1.5 text-[12.5px] font-medium text-foreground/70">{t("visualFlash.field.imageFormat")}</div>
                 <div className="flex gap-1.5">
                   {(["img", "bin"] as const).map((value) => (
                     <Button
@@ -814,17 +845,17 @@ export default function VisualFlash() {
               <SwitchOption
                 isSelected={exportXml}
                 onChange={setExportXml}
-                label="回读后生成 rawprogram XML"
+                label={t("visualFlash.option.exportXml")}
                 labelClassName="text-[12.5px] text-foreground/70"
               />
               <SwitchOption
                 isSelected={includeFingerprint}
                 onChange={setIncludeFingerprint}
-                label="全分区备份时包含基带指纹（modemst1/modemst2）"
+                label={t("visualFlash.option.fingerprint")}
                 labelClassName="text-[12.5px] text-foreground/70"
               />
               <p className="text-[11.5px] leading-relaxed text-foreground/45">
-                XML 只会引用与 GPT 容量逐字节一致的回读文件；GPT 主/备条目会同时导出。
+                {t("visualFlash.hint.xml")}
               </p>
             </Card.Content>
           </Card>
@@ -832,27 +863,27 @@ export default function VisualFlash() {
           <Card>
             <Card.Header>
               <h2 className="card__title flex items-center gap-2 text-[15px]">
-                <ShieldCheck size={16} className="text-accent" /> 刷写选项
+                <ShieldCheck size={16} className="text-accent" /> {t("visualFlash.card.flashOptions")}
               </h2>
             </Card.Header>
             <Card.Content className="flex flex-col gap-3">
               <SwitchOption
                 isSelected={autoReboot}
                 onChange={setAutoReboot}
-                label="完成后自动重启"
+                label={t("visualFlash.option.autoReboot")}
                 labelClassName="text-[12.5px] text-foreground/70"
               />
               <div className="rounded-xl border border-foreground/10 bg-foreground/[0.03] px-3 py-2.5 text-[11.5px] leading-relaxed text-foreground/55">
                 <div className="mb-1 flex items-center gap-1.5 font-medium text-foreground/70">
-                  <ShieldCheck size={13} className="text-accent" /> 固定安全门禁
+                  <ShieldCheck size={13} className="text-accent" /> {t("visualFlash.card.fixedGate")}
                 </div>
-                写入和擦除会在后端复核 GPT；关键分区、未知分区、引导类和数据分区按既有规则拒绝。确认词在提交后再次校验。
+                {t("visualFlash.hint.gate")}
               </div>
               {outputDir ? (
                 <div className="rounded-xl border border-success/20 bg-success/5 px-3 py-2 text-[11.5px] text-foreground/65">
-                  <div className="font-medium text-success">最近输出</div>
+                  <div className="font-medium text-success">{t("visualFlash.output.latest")}</div>
                   <div className="mt-0.5 break-all">{outputDir}</div>
-                  {xmlFiles.length ? <div className="mt-1 text-foreground/50">{xmlFiles.length} 个 XML</div> : null}
+                  {xmlFiles.length ? <div className="mt-1 text-foreground/50">{t("visualFlash.output.xmlCount", { count: xmlFiles.length })}</div> : null}
                 </div>
               ) : null}
             </Card.Content>
@@ -861,13 +892,13 @@ export default function VisualFlash() {
           <Card>
             <Card.Header>
               <h2 className="card__title flex items-center gap-2 text-[15px]">
-                <Usb size={16} className="text-accent" /> 使用说明
+                <Usb size={16} className="text-accent" /> {t("visualFlash.card.guide")}
               </h2>
             </Card.Header>
             <Card.Content className="space-y-2 text-[11.5px] leading-relaxed text-foreground/55">
-              <p>ADB：读取物理 GPT，适合回读、GPT/XML 备份和分区写入；需要 root。</p>
-              <p>Fastboot：读取 getvar 分区表，适合写擦 boot / recovery / init_boot 等受控分区。</p>
-              <p>回读使用 dd + adb pull；写入会先推送并核对远端大小；取消在完整落盘后生效。</p>
+              <p>{t("visualFlash.guide.adb")}</p>
+              <p>{t("visualFlash.guide.fastboot")}</p>
+              <p>{t("visualFlash.guide.readWrite")}</p>
             </Card.Content>
           </Card>
         </div>
@@ -876,7 +907,7 @@ export default function VisualFlash() {
       <Card className="mt-3">
         <Card.Header className="flex flex-wrap items-center justify-between gap-2">
           <h2 className="card__title flex items-center gap-2 text-[15px]">
-            <FilePlay size={16} className="text-accent" /> 小米线刷脚本回放（受控）
+            <FilePlay size={16} className="text-accent" /> {t("visualFlash.card.scriptReplay")}
           </h2>
           <div className="flex items-center gap-2">
             <Button
@@ -886,12 +917,12 @@ export default function VisualFlash() {
               isDisabled={busy || scriptLoading}
             >
               <FileText size={13} />
-              选择 flash_all*.bat
+              {t("visualFlash.button.pickScript")}
             </Button>
             <SwitchOption
               isSelected={slotA}
               onChange={changeSlotA}
-              label="Slot A（_ab → _a）"
+              label={t("visualFlash.option.slotA")}
               labelClassName="text-[12.5px] text-foreground/70"
             />
           </div>
@@ -899,32 +930,32 @@ export default function VisualFlash() {
         <Card.Content className="flex flex-col gap-3">
           {scriptPath ? (
             <div className="max-w-full truncate text-[12px] text-foreground/55" title={scriptPath}>
-              脚本：{scriptPath}
+              {t("visualFlash.script.path", { path: scriptPath })}
             </div>
           ) : (
             <p className="text-[12px] text-foreground/45">
-              选择小米线刷 BAT 后逐条解析；镜像缺失、分区名非法、路径越界或被门禁拒绝的步骤会标红且不可勾选。回放仅在 Fastboot 模式执行。
+              {t("visualFlash.script.hint")}
             </p>
           )}
           {scriptSteps.length > 0 ? (
             <div className="max-h-72 overflow-auto rounded-xl border border-foreground/10">
               <Table>
                 <Table.ScrollContainer>
-                  <Table.Content aria-label="脚本步骤清单" className="text-[12.5px]">
+                  <Table.Content aria-label={t("visualFlash.script.aria")} className="text-[12.5px]">
                     <Table.Header>
-                      <Table.Column className="w-10 pe-0">选</Table.Column>
+                      <Table.Column className="w-10 pe-0">{t("visualFlash.script.colSelect")}</Table.Column>
                       <Table.Column className="w-12">#</Table.Column>
-                      <Table.Column>动作</Table.Column>
-                      <Table.Column>分区</Table.Column>
-                      <Table.Column>镜像</Table.Column>
-                      <Table.Column>状态</Table.Column>
+                      <Table.Column>{t("visualFlash.script.colAction")}</Table.Column>
+                      <Table.Column>{t("visualFlash.script.colPartition")}</Table.Column>
+                      <Table.Column>{t("visualFlash.script.colImage")}</Table.Column>
+                      <Table.Column>{t("visualFlash.script.colStatus")}</Table.Column>
                     </Table.Header>
                     <Table.Body>
                       {scriptSteps.map((step) => (
                         <Table.Row key={step.index} id={`script-${step.index}`}>
                           <Table.Cell className="pe-0">
                             <Checkbox
-                              aria-label={`选择步骤 ${step.index + 1}`}
+                              aria-label={t("visualFlash.script.selectStep", { index: step.index + 1 })}
                               isSelected={scriptSelected.has(step.index)}
                               onChange={() => toggleScriptStep(step.index)}
                               isDisabled={busy || step.blocked}
@@ -941,16 +972,16 @@ export default function VisualFlash() {
                           <Table.Cell className="font-medium">{step.partition || "-"}</Table.Cell>
                           <Table.Cell className="max-w-44 truncate text-foreground/60">
                             <div className="truncate" title={step.image || ""}>
-                              {step.image ? fileName(step.image) : step.action === "erase" || step.action === "set_active" ? "-" : "缺失"}
+                              {step.image ? fileName(step.image) : step.action === "erase" || step.action === "set_active" ? "-" : t("visualFlash.script.imageMissing")}
                             </div>
                           </Table.Cell>
                           <Table.Cell>
                             {step.blocked ? (
-                              <Chip color="danger" variant="soft" size="sm">拒绝</Chip>
+                              <Chip color="danger" variant="soft" size="sm">{t("visualFlash.script.blocked")}</Chip>
                             ) : step.crcList ? (
-                              <Chip color="default" variant="soft" size="sm">CRC 列表</Chip>
+                              <Chip color="default" variant="soft" size="sm">{t("visualFlash.script.crcList")}</Chip>
                             ) : (
-                              <Chip color="success" variant="soft" size="sm">可执行</Chip>
+                              <Chip color="success" variant="soft" size="sm">{t("visualFlash.script.executable")}</Chip>
                             )}
                             {step.blocked ? (
                               <div className="mt-0.5 text-[11px] text-danger/80">{step.reason}</div>
@@ -968,41 +999,41 @@ export default function VisualFlash() {
             <SwitchOption
               isSelected={optWipeData}
               onChange={setOptWipeData}
-              label="清除数据（WIPE-DATA）"
+              label={t("visualFlash.option.wipeData")}
               labelClassName="text-[12.5px] text-foreground/70"
               fullWidth={false}
             />
             <SwitchOption
               isSelected={optLockBl}
               onChange={setOptLockBl}
-              label="锁 BL（BL-LOCK）"
+              label={t("visualFlash.option.lockBl")}
               labelClassName="text-[12.5px] text-foreground/70"
               fullWidth={false}
             />
             <SwitchOption
               isSelected={optSwitchSlotA}
               onChange={setOptSwitchSlotA}
-              label="切 A 槽（SWITCH-SLOT）"
+              label={t("visualFlash.option.switchSlotA")}
               labelClassName="text-[12.5px] text-foreground/70"
               fullWidth={false}
             />
             <SwitchOption
               isSelected={optSkipCrc}
               onChange={setOptSkipCrc}
-              label="跳过 CRC 列表镜像"
+              label={t("visualFlash.option.skipCrc")}
               labelClassName="text-[12.5px] text-foreground/70"
               fullWidth={false}
             />
             <SwitchOption
               isSelected={optAutoReboot}
               onChange={setOptAutoReboot}
-              label="完成后自动重启"
+              label={t("visualFlash.option.autoReboot")}
               labelClassName="text-[12.5px] text-foreground/70"
               fullWidth={false}
             />
           </div>
           <div className="rounded-xl border border-foreground/10 bg-foreground/[0.03] px-3 py-2.5 text-[11.5px] leading-relaxed text-foreground/55">
-            禁 DM 校验仅作用于 vbmeta 写入；本页写入门禁已拒绝 vbmeta，故不提供该选项。跳过 CRC 只影响是否勾选 crclist/sparsecrclist 步骤，不改动校验日志。
+            {t("visualFlash.hint.dmVerity")}
           </div>
           <div className="flex justify-end gap-2">
             <Button
@@ -1012,7 +1043,7 @@ export default function VisualFlash() {
               isDisabled={busy || scriptSteps.length === 0 || deviceMode !== "fastboot"}
             >
               <FilePlay size={13} />
-              回放勾选步骤
+              {t("visualFlash.button.replaySteps")}
             </Button>
           </div>
         </Card.Content>
@@ -1021,7 +1052,7 @@ export default function VisualFlash() {
       <Card className="mt-3">
         <Card.Header className="flex items-center justify-between">
           <h2 className="card__title flex items-center gap-2 text-[15px]">
-            <RefreshCw size={16} className="text-accent" /> 运行日志
+            <RefreshCw size={16} className="text-accent" /> {t("visualFlash.log.title")}
           </h2>
           {busy ? <Spinner size="sm" /> : null}
         </Card.Header>
@@ -1031,7 +1062,7 @@ export default function VisualFlash() {
           ) : null}
           <div ref={logRef} className="max-h-64 min-h-24 overflow-auto rounded-xl border border-foreground/10 bg-foreground/[0.02] p-3 font-mono text-[11.5px] leading-relaxed">
             {logs.length === 0 ? (
-              <div className="text-foreground/40">操作日志会显示在这里。</div>
+              <div className="text-foreground/40">{t("visualFlash.log.empty")}</div>
             ) : (
               logs.map((line, index) => (
                 <div key={`${line.ts}-${index}`} className={

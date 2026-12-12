@@ -1,10 +1,12 @@
 import EdlFlashPage from "./EdlFlash";
+import { useI18n } from "../i18n";
 
 export default function OplusEdl() {
+  const { t } = useI18n();
   return (
     <EdlFlashPage
-      title="欧加 EDL"
-      subtitle="OPPO / Realme / OnePlus · 9008 Firehose 分区读写与刷写"
+      title={t("oplusEdl.title")}
+      subtitle={t("oplusEdl.subtitle")}
     />
   );
 }
