@@ -1532,11 +1532,26 @@ namespace WpfApp1
             var verify = args.TryGetProperty("verify", out var vf) ? vf.GetBoolean() : true;
             if (string.IsNullOrEmpty(port)) throw new InvalidOperationException("缺少 9008 端口");
             port = await ResolveEdlPortAsync(port);
-            devprg = BridgePathPolicy.EnsureRegularFile(devprg, "devprg");
-            if (requireDigest)
+            if (EdlProgrammerLocator.IsPackageDirectory(devprg))
             {
-                digest = BridgePathPolicy.EnsureRegularFile(digest, "digest");
-                sig = BridgePathPolicy.EnsureRegularFile(sig, "sig");
+                // Directory / extracted package: locate the programmer inside; explicit
+                // digest/sig values supplied by the caller still win over package picks.
+                var located = EdlProgrammerLocator.ResolvePackageDirectory(devprg, requiresOplusPackage: requireDigest);
+                devprg = located.ProgrammerPath;
+                if (requireDigest)
+                {
+                    digest = string.IsNullOrWhiteSpace(digest) ? located.DigestPath : BridgePathPolicy.EnsureRegularFile(digest, "digest");
+                    sig = string.IsNullOrWhiteSpace(sig) ? located.SignaturePath : BridgePathPolicy.EnsureRegularFile(sig, "sig");
+                }
+            }
+            else
+            {
+                devprg = BridgePathPolicy.EnsureRegularFile(devprg, "devprg");
+                if (requireDigest)
+                {
+                    digest = BridgePathPolicy.EnsureRegularFile(digest, "digest");
+                    sig = BridgePathPolicy.EnsureRegularFile(sig, "sig");
+                }
             }
 
             var storage = (args.TryGetProperty("storage", out var st) && st.ValueKind == JsonValueKind.String
