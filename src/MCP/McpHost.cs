@@ -20,7 +20,7 @@ namespace WpfApp1.MCP
     public static class McpHost
     {
         public const string ServerName = "violet-toolbox";
-        public const string ServerVersion = "3.2.321";
+        public static string ServerVersion => BuildInfo.Version;
 
         private const string EventQuerySchema = """
             {"type":"object","properties":{

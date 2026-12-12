@@ -9,6 +9,7 @@ using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
+using VioletToolBox.Core;
 
 namespace SmartTool
 {
@@ -59,6 +60,29 @@ namespace SmartTool
             };
 
             return candidates.FirstOrDefault(File.Exists);
+        }
+
+        /// <summary>
+        /// Builds the redirected start info for an aria2c child process. Both pipes are locked
+        /// onto UTF-8; aria2c progress/log lines may carry non-ASCII text, and leaving the
+        /// encoding unset falls back to the system OEM code page. Kept internal so the encoding
+        /// contract can be exercised from the test assembly; the bridge download launcher reuses
+        /// the same factory.
+        /// </summary>
+        internal static ProcessStartInfo BuildStartInfo(string aria2Path, string arguments, string workingDirectory)
+        {
+            var startInfo = new ProcessStartInfo
+            {
+                FileName = aria2Path,
+                Arguments = arguments,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                WorkingDirectory = workingDirectory
+            };
+            ProcessOutputEncoding.Apply(startInfo);
+            return startInfo;
         }
 
         public static string BuildArguments(
@@ -115,7 +139,8 @@ namespace SmartTool
             int splitCount,
             Action<Aria2DownloadProgress>? progressCallback = null,
             CancellationToken cancellationToken = default,
-            long? expectedSize = null)
+            long? expectedSize = null,
+            IEnumerable<string>? headers = null)
         {
             string? aria2Path = ResolveExecutablePath();
             if (aria2Path == null)
@@ -136,16 +161,10 @@ namespace SmartTool
             await gate.WaitAsync(cancellationToken).ConfigureAwait(false);
             try
             {
-                var startInfo = new ProcessStartInfo
-                {
-                    FileName = aria2Path,
-                    Arguments = BuildArguments(url, outputDirectory, outputFileName, splitCount),
-                    RedirectStandardOutput = true,
-                    RedirectStandardError = true,
-                    UseShellExecute = false,
-                    CreateNoWindow = true,
-                    WorkingDirectory = outputDirectory
-                };
+                var startInfo = BuildStartInfo(
+                    aria2Path,
+                    BuildArguments(url, outputDirectory, outputFileName, splitCount, headers),
+                    outputDirectory);
 
                 using var process = new Process
                 {

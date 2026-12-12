@@ -16,6 +16,8 @@ namespace WpfApp1
         public const string OperationBackupGpt = "backup-gpt";
         public const string OperationWrite = "write";
         public const string OperationErase = "erase";
+        public const string OperationScriptReplay = "script-replay";
+        public const string OperationBackupBatch = "backup-batch";
 
         public const string CancelledError = "已取消";
 

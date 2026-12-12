@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Net.Http;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
@@ -15,6 +16,7 @@ using System.Windows.Media;
 using System.Windows.Threading;
 using Microsoft.Web.WebView2.Core;
 using OplusEdlTool.Services;
+using VioletToolBox.Core;
 
 namespace WpfApp1
 {
@@ -26,9 +28,12 @@ namespace WpfApp1
     {
         private const string HostName = "app.violet";
 
+        private static readonly JsonSerializerOptions DeviceInfoJsonOptions = new() { WriteIndented = true };
+
         private string _webRoot;
         private string _adbExe;
-        private string _toolsDir;
+        private string? _toolsDir;
+        private string? _toolsDirHint;
         private Task<CoreWebView2Environment>? _envTask;
         private int _processFailReloadCount;
         private bool _runtimeShutdownStarted;
@@ -217,7 +222,10 @@ namespace WpfApp1
                 if (SetWindowRgn(handle, region, true) == 0)
                     DeleteObject(region);
 
-                ApplyChildRoundedRegions(radius);
+                // The WebView2 HWND is inset by one DIP for the shell border; keep
+                // its clip one DIP inside the native region so the edge stays visible.
+                var inset = Math.Max(1, (int)Math.Round(scale));
+                ApplyChildRoundedRegions(Math.Max(0, radius - inset));
             }
             catch
             {
@@ -503,25 +511,12 @@ namespace WpfApp1
 
         private async Task ProbeToolsAsync()
         {
-            // Warm up the tool catalog cache (for EDL)
+            // Warm up the tool catalog cache (for EDL). A missing Tools folder only
+            // means the user has to supply the proprietary binaries; FindToolsDir
+            // records the reason so the first EDL call reports it verbatim.
             await Task.Run(() =>
             {
-                try
-                {
-                    var dir = AppDomain.CurrentDomain.BaseDirectory;
-                    for (int i = 0; i < 6; i++)
-                    {
-                        var c = Path.Combine(dir, "Tools");
-                        if (Directory.Exists(c) && File.Exists(Path.Combine(c, "fh_loader.exe")))
-                        {
-                            _toolsDir = Path.GetFullPath(c);
-                            return;
-                        }
-                        var p = Directory.GetParent(dir);
-                        if (p == null) break;
-                        dir = p.FullName;
-                    }
-                }
+                try { FindToolsDir(); }
                 catch { }
             });
         }
@@ -563,6 +558,12 @@ namespace WpfApp1
                     "shell.close" => CloseWindow(),
                     "device.refresh" => await RefreshDeviceAsync(),
                     "device.reboot" => await RebootAsync(args),
+                    "device.list" => await DeviceListAsync(),
+                    "device.extraReboot" => await DeviceExtraRebootAsync(args),
+                    "device.switchSlot" => await DeviceSwitchSlotAsync(args),
+                    "device.wirelessConnect" => await DeviceWirelessConnectAsync(args),
+                    "device.saveInfo" => await DeviceSaveInfoAsync(),
+                    "notice.fetch" => await NoticeFetchAsync(),
                     "file.pick" => PickFile(args),
                     "file.pickMany" => PickFiles(args),
                     "folder.pick" => PickFolder(args),
@@ -573,8 +574,8 @@ namespace WpfApp1
                     "basic.switchMtp" => await BasicSwitchMtp(args),
                     "basic.forceUsbSettings" => await BasicForceUsbSettings(args),
                     "basic.readDdr" => await BasicReadDdr(),
-                    "basic.readPartition" => BasicReadPartition(args),
-                    "basic.backupGpt" => BasicBackupGpt(args),
+                    "basic.readPartition" => await BasicReadPartition(args),
+                    "basic.backupGpt" => await BasicBackupGpt(args),
                     "basic.xiaomiFlash" => BasicXiaomiFlash(args),
                     "basic.stop" => BasicStop(),
                     "basic.enableDiagPort" => await BasicEnableDiagPort(args),
@@ -584,6 +585,8 @@ namespace WpfApp1
                     // ── General basics ──
                     "tool.paths" => GetToolPaths(),
                     "shell.openExternal" => OpenExternal(args),
+                    "shell.openCmd" => await OpenCmdConsoleAsync(),
+                    "shell.openDeviceManager" => OpenDeviceManager(),
                     "upgrade.check" => UpgradeCheckImpl(),
                     // ── ROM zone ──
                     "rom.series" => await RomCatalogAsync(args, "series", includeBrand: true, includeSeries: false),
@@ -592,6 +595,9 @@ namespace WpfApp1
                     "rom.downloadLink" => await RomDownloadLinkAsync(args),
                     "rom.lenovoQuery" => await RomLenovoQueryImpl(args),
                     "rom.launchDownloader" => RomLaunchDownloaderImpl(args),
+                    "rom.lenovoPresets" => RomLenovoPresetsImpl(),
+                    "rom.extractPartition" => await RomExtractPartitionImpl(args),
+                    "rom.extractCancel" => RomExtractCancelImpl(),
                     // ── Offline patch directory ──
                     "repair.catalog.series" => await RomCatalogAsync(args, "series", includeBrand: true, includeSeries: false, forceAfterSales: true),
                     "repair.catalog.devices" => await RomCatalogAsync(args, "devices", includeBrand: true, includeSeries: true, forceAfterSales: true),
@@ -608,6 +614,8 @@ namespace WpfApp1
                     // ── Screen mirroring ──
                     "mirror.start" => MirrorStart(args),
                     "mirror.stop" => MirrorStop(args),
+                    "mirror.keyEvent" => await MirrorKeyEventImpl(args),
+                    "mirror.autoReconnect" => MirrorAutoReconnect(args),
                     // ── Ouga fastboot flash ──
                     "ouga.detect" => await OugaDetectAsync(),
                     "ouga.loadImageFolder" => OugaLoadImageFolder(args),
@@ -615,7 +623,16 @@ namespace WpfApp1
                     "ouga.unpackPayload" => OugaUnpackPayloadImpl(args),
                     "ouga.extractPartition" => OugaExtractPartitionImpl(args),
                     "ouga.flashStart" => OugaFlashStartImpl(args),
+                    "ouga.fixFastbootD" => OugaFixFastbootDImpl(args),
+                    "ouga.arbCheck" => await OugaArbCheckImpl(args),
+                    "ouga.autoBrick" => OugaAutoBrickImpl(args),
                     "ouga.cancel" => OugaCancel(),
+                    // ── Ouga standalone tools ──
+                    "tools.superMerge" => await ToolsSuperMergeImpl(args),
+                    "tools.ofpExtract" => await ToolsOfpExtractImpl(args),
+                    "tools.opsExtract" => await ToolsOpsExtractImpl(args),
+                    "tools.ofpSuperMerge" => await ToolsOfpSuperMergeImpl(args),
+                    "tools.flashScript" => ToolsFlashScriptImpl(args),
                     // ── Visible flashing ──
                     "vf.detect" => await VfDetectAsync(),
                     "vf.readTable" => await VfReadTableAsync(args),
@@ -623,6 +640,9 @@ namespace WpfApp1
                     "vf.backupGpt" => await VfBackupGptAsync(args),
                     "vf.writeSelected" => VfWriteSelected(args),
                     "vf.eraseSelected" => VfEraseSelected(args),
+                    "vf.parseScript" => VfParseScript(args),
+                    "vf.replayScript" => VfReplayScript(args),
+                    "vf.backupBatch" => await VfBackupBatchAsync(args),
                     "vf.stop" => VfStop(),
                     "vf.loadRomFolder" => await VfLoadRomFolder(args),
                     "vf.loadRomFile" => await VfLoadRomFileImpl(args),
@@ -641,6 +661,12 @@ namespace WpfApp1
                     "edl.slotRead" => await EdlSlotRead(args),
                     "edl.slotSwitch" => await EdlSlotSwitch(args),
                     "edl.readVersionInfo" => await EdlReadVersionInfo(args),
+                    "edl.rebootToEdl" => await EdlRebootToEdl(args),
+                    "edl.rebootToRecovery" => await EdlRebootToRecovery(args),
+                    "edl.rebootToFastbootd" => await EdlRebootToFastbootd(args),
+                    "edl.ocdt.analyze" => EdlOcdtAnalyze(args),
+                    "edl.ocdt.generate" => EdlOcdtGenerate(args),
+                    "edl.exportLogs" => EdlExportLogs(args),
                     // ── TWRP partition operations (Android generic) ──
                     "twrp.readTable" => await TwrpReadTable(),
                     "twrp.backupPartition" => TwrpBackupPartition(args),
@@ -649,6 +675,7 @@ namespace WpfApp1
                     // ── Downgrade assistant ──
                     "downgrade.run" => DowngradeRun(args),
                     "downgrade.cancel" => DowngradeCancel(),
+                    "downgrade.packageMetadata" => await DowngradePackageMetadataImpl(args),
                     // ── Payload offline patch ──
                     "payload.parse" => await PayloadParseImpl(args),
                     "payload.extract" => PayloadExtractImpl(args),
@@ -659,12 +686,36 @@ namespace WpfApp1
                     "module.installDetectApps" => ModuleInstallDetectAppsImpl(args),
                     "module.install" => ModuleInstallImpl(args),
                     "module.cancel" => ModuleCancel(),
+                    // ── Offline patch / auto-root / Root manager ──
+                    "patch.schemes" => PatchSchemesImpl(),
+                    "patch.planOffline" => PatchPlanOfflineImpl(args),
+                    "patch.offlineRun" => PatchOfflineRunImpl(args),
+                    "patch.flashPatchedImage" => PatchFlashPatchedImageImpl(args),
+                    "patch.autoRootProbe" => await PatchAutoRootProbeImpl(args),
+                    "patch.autoRootRun" => PatchAutoRootRunImpl(args),
+                    "root.detectManager" => await RootDetectManagerImpl(args),
+                    // ── AVB offline analysis / re-sign ──
+                    "avb.analyze" => AvbAnalyzeImpl(args),
+                    "avb.sign" => AvbSignImpl(args),
                     // ── Backup / transfer / app management ──
                     "contacts.exportVcf" => await ContactsExportVcfImpl(args),
                     "transfer.push" => TransferPushImpl(args),
                     "transfer.pull" => TransferPullImpl(args),
+                    "transfer.pushMany" => TransferPushManyImpl(args),
+                    "transfer.pullMany" => TransferPullManyImpl(args),
+                    "app.installApks" => await AppInstallApksImpl(args),
+                    "fs.rootProbe" => await FsRootProbeImpl(args),
+                    "fs.list" => await FsListImpl(args),
+                    "fs.create" => await FsCreateImpl(args),
+                    "fs.delete" => await FsDeleteImpl(args),
+                    "fs.preview" => await FsPreviewImpl(args),
                     "app.resolveNames" => await AppResolveNamesImpl(args),
                     "app.rootInstall" => await AppRootInstallImpl(args),
+                    "app.freeze" => await AppFreezeImpl(args),
+                    "app.unfreeze" => await AppUnfreezeImpl(args),
+                    "app.clearData" => await AppClearDataImpl(args),
+                    "app.freezeMiuiUpdater" => await AppFreezeMiuiUpdaterImpl(args),
+                    "app.restoreMiuiUpdater" => await AppRestoreMiuiUpdaterImpl(args),
                     "mcp.listTools" => McpListTools(),
                     _ => throw new InvalidOperationException($"未知方法: {method}")
                 };
@@ -749,7 +800,7 @@ namespace WpfApp1
 
             var (serial, _) = FirstAdbDevice((await RunProcessAsync(_adbExe, "devices")).Out);
             if (serial == null)
-                return BuildDevicePayload(null);
+                return await ProbeFastbootDeviceAsync();
 
             var props = new Dictionary<string, string>();
             var keys = new[]
@@ -894,7 +945,8 @@ namespace WpfApp1
                     androidVersion = "", unlockStatus = "", versionInfo = "", kernelVersion = "", buildDate = "",
                     abPartition = "-", cpuVendor = "", cpuCode = "", cpuName = "", os = "", selinux = "",
                     batteryTemp = 0, storageUsedPercent = 0.0, storageUsed = "0.00GB", storageTotal = "0GB",
-                    memoryUsedPercent = 0.0, memoryUsed = "0.00GB", memoryTotal = "0GB"
+                    memoryUsedPercent = 0.0, memoryUsed = "0.00GB", memoryTotal = "0GB",
+                    fastbootProduct = "", fastbootUnlocked = "", fastbootSlot = ""
                 };
             string gb(double v) => $"{v:0.00}GB";
             string OrEmpty(object? v) => v == null ? "" : v.ToString() ?? "";
@@ -923,7 +975,85 @@ namespace WpfApp1
                 storageTotal = gb(OrDouble(d.storageTotalGb)),
                 memoryUsedPercent = (double)d.memUsedPercent,
                 memoryUsed = gb((double)d.memTotalGb * ((double)d.memUsedPercent / 100.0)),
-                memoryTotal = gb((double)d.memTotalGb)
+                memoryTotal = gb((double)d.memTotalGb),
+                fastbootProduct = "", fastbootUnlocked = "", fastbootSlot = ""
+            };
+        }
+
+        // ── Fastboot probe: when no ADB device answers, list fastboot devices and read the
+        // product / unlocked / current-slot variables. A failed probe keeps "未连接" instead
+        // of popping an error dialog.
+        private async Task<object> ProbeFastbootDeviceAsync()
+        {
+            if (!File.Exists(FastbootExe)) return BuildDevicePayload(null);
+
+            string? fbSerial = null;
+            try
+            {
+                var (_, out_, _) = await RunProcessAsync(FastbootExe, "devices", timeoutSeconds: 15);
+                foreach (var line in out_.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries))
+                {
+                    var t = line.Trim();
+                    if (!t.EndsWith("fastboot", StringComparison.OrdinalIgnoreCase)) continue;
+                    fbSerial = t.Split(new[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries)[0];
+                    break;
+                }
+            }
+            catch
+            {
+                fbSerial = null;
+            }
+
+            if (fbSerial == null) return BuildDevicePayload(null);
+
+            string product = "", unlocked = "", slot = "";
+            try { product = await ReadFastbootVarAsync(fbSerial, "product"); } catch { }
+            try { unlocked = await ReadFastbootVarAsync(fbSerial, "unlocked"); } catch { }
+            try { slot = await ReadFastbootVarAsync(fbSerial, "current-slot"); } catch { }
+
+            return BuildFastbootPayload(fbSerial, product, unlocked, slot);
+        }
+
+        private async Task<string> ReadFastbootVarAsync(string serial, string variable)
+        {
+            var (_, out_, err) = await RunProcessAsync(FastbootExe, $"-s {serial} getvar {variable}", timeoutSeconds: 15);
+            var combined = (out_ + "\n" + err).Trim();
+            var m = System.Text.RegularExpressions.Regex.Match(combined, $@"{System.Text.RegularExpressions.Regex.Escape(variable)}:\s*(.+)");
+            return m.Success ? m.Groups[1].Value.Trim() : "";
+        }
+
+        private static object BuildFastbootPayload(string serial, string product, string unlocked, string slot)
+        {
+            var unlockedText = System.Text.RegularExpressions.Regex.IsMatch(unlocked, @"unlocked:\s*yes", System.Text.RegularExpressions.RegexOptions.IgnoreCase) ? "已解锁"
+                : System.Text.RegularExpressions.Regex.IsMatch(unlocked, @"unlocked:\s*no", System.Text.RegularExpressions.RegexOptions.IgnoreCase) ? "已锁定" : "";
+            return new
+            {
+                connected = true,
+                connectionType = "Fastboot",
+                serial,
+                deviceName = product,
+                deviceCode = "",
+                androidVersion = "",
+                unlockStatus = unlockedText,
+                versionInfo = "",
+                kernelVersion = "",
+                buildDate = "",
+                abPartition = string.IsNullOrEmpty(slot) ? "-" : slot,
+                cpuVendor = "",
+                cpuCode = "",
+                cpuName = "",
+                os = "Fastboot",
+                selinux = "",
+                batteryTemp = 0,
+                storageUsedPercent = 0.0,
+                storageUsed = "0.00GB",
+                storageTotal = "0GB",
+                memoryUsedPercent = 0.0,
+                memoryUsed = "0.00GB",
+                memoryTotal = "0GB",
+                fastbootProduct = product,
+                fastbootUnlocked = unlocked,
+                fastbootSlot = slot
             };
         }
 
@@ -943,6 +1073,187 @@ namespace WpfApp1
             finally
             {
                 DeviceOperationGate.Release();
+            }
+        }
+
+        // ── Extra reboot-style actions (sideload / oem edl / power off): dispatched only
+        // through the RebootExtraCommands whitelist; never the generic shell path.
+        private async Task<object> DeviceExtraRebootAsync(JsonElement args)
+        {
+            var key = Str(args, "mode");
+            if (!RebootExtraCommands.TryGet(key, out var command))
+                throw new InvalidOperationException($"未登记的重启指令: {key}");
+            if (command.ConfirmWord is not null) RequireConfirm(args, command.ConfirmWord);
+
+            await DeviceOperationGate.WaitAsync();
+            try
+            {
+                if (command.Transport == RebootExtraTransport.Fastboot)
+                {
+                    var serial = await RequireSingleFastbootSerialAsync();
+                    var (code, out_, err) = await RunProcessAsync(FastbootExe, $"-s {serial} {command.Arguments}", timeoutSeconds: 30);
+                    var combined = (out_ + "\n" + err).Trim();
+                    if (code != 0)
+                        throw new InvalidOperationException($"fastboot {command.Arguments} 失败（exit={code}）: {TruncateBridge(combined, 300)}");
+                }
+                else
+                {
+                    var serial = await RequireSingleAdbSerialAsync();
+                    var (code, out_, err) = await RunProcessAsync(_adbExe, $"-s {serial} {command.Arguments}", timeoutSeconds: 30);
+                    if (code != 0 && !string.IsNullOrWhiteSpace(err)) throw new InvalidOperationException(err.Trim());
+                }
+
+                return new { ok = true, mode = command.Key };
+            }
+            finally
+            {
+                DeviceOperationGate.Release();
+            }
+        }
+
+        // ── Fastboot A/B slot switch: backend re-reads current-slot, validates a/b and
+        // computes the opposite slot; the SWITCH-SLOT confirm word gates the write.
+        private async Task<object> DeviceSwitchSlotAsync(JsonElement args)
+        {
+            RequireConfirm(args, "SWITCH-SLOT");
+            await DeviceOperationGate.WaitAsync();
+            try
+            {
+                var serial = await RequireSingleFastbootSerialAsync();
+                var current = await ReadFastbootVarAsync(serial, "current-slot");
+                var m = System.Text.RegularExpressions.Regex.Match(current, @"current-slot:\s*([ab])", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+                if (!m.Success || !FastbootSlot.IsValid(m.Groups[1].Value))
+                    throw new InvalidOperationException("无法读取当前槽位（current-slot），已拒绝切换。");
+
+                var target = FastbootSlot.Opposite(m.Groups[1].Value);
+                var (code, out_, err) = await RunProcessAsync(FastbootExe, $"-s {serial} set_active {target}", timeoutSeconds: 30);
+                var combined = (out_ + "\n" + err).Trim();
+                if (code != 0 || System.Text.RegularExpressions.Regex.IsMatch(combined, @"\b(FAILED|FAIL|error)\b", System.Text.RegularExpressions.RegexOptions.IgnoreCase))
+                    throw new InvalidOperationException($"切换槽位失败（exit={code}）: {TruncateBridge(combined, 300)}");
+
+                return new { ok = true, previous = m.Groups[1].Value, target };
+            }
+            finally
+            {
+                DeviceOperationGate.Release();
+            }
+        }
+
+        // ── Wired-to-wireless debug: adb tcpip <port> then adb connect <ip>:<port>.
+        // IPv4 and port are validated before any child process runs; tcpip failure reports
+        // the missing USB connection instead of a generic error.
+        private async Task<object> DeviceWirelessConnectAsync(JsonElement args)
+        {
+            var input = Str(args, "endpoint");
+            if (!WirelessDebugEndpoint.TryParse(input, out var ip, out var port, out var reason))
+                throw new InvalidOperationException(reason);
+
+            await DeviceOperationGate.WaitAsync();
+            try
+            {
+                var serial = await RequireSingleAdbSerialAsync();
+                var (tcpipCode, tcpipOut, tcpipErr) = await RunProcessAsync(_adbExe, $"-s {serial} tcpip {port}", timeoutSeconds: 30);
+                if (tcpipCode != 0)
+                {
+                    var detail = string.IsNullOrWhiteSpace(tcpipErr) ? tcpipOut : tcpipErr;
+                    throw new InvalidOperationException($"开启无线调试失败：请确保工具已通过 USB 正确连接设备。{detail.Trim()}");
+                }
+
+                await Task.Delay(1500);
+                var (connCode, connOut, connErr) = await RunProcessAsync(_adbExe, $"connect {ip}:{port}", timeoutSeconds: 30);
+                var connText = (connOut + "\n" + connErr).Trim();
+                if (connCode != 0 ||
+                    connText.Contains("cannot connect", StringComparison.OrdinalIgnoreCase) ||
+                    connText.Contains("failed", StringComparison.OrdinalIgnoreCase))
+                {
+                    throw new InvalidOperationException($"adb connect 失败: {connText}");
+                }
+
+                return new { ok = true, endpoint = $"{ip}:{port}", detail = connText };
+            }
+            finally
+            {
+                DeviceOperationGate.Release();
+            }
+        }
+
+        // ── Read-only serial listing across ADB and fastboot for the home multi-device picker.
+        private async Task<object> DeviceListAsync()
+        {
+            var adbSerials = new List<string>();
+            if (File.Exists(_adbExe))
+            {
+                try
+                {
+                    var (_, out_, _) = await RunProcessAsync(_adbExe, "devices", timeoutSeconds: 15);
+                    adbSerials = ParseAdbSerials(out_);
+                }
+                catch { }
+            }
+
+            var fastbootSerials = new List<string>();
+            if (File.Exists(FastbootExe))
+            {
+                try
+                {
+                    var (_, out_, _) = await RunProcessAsync(FastbootExe, "devices", timeoutSeconds: 15);
+                    foreach (var line in out_.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries))
+                    {
+                        var t = line.Trim();
+                        if (!t.EndsWith("fastboot", StringComparison.OrdinalIgnoreCase)) continue;
+                        fastbootSerials.Add(t.Split(new[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries)[0]);
+                    }
+                }
+                catch { }
+            }
+
+            return new { ok = true, adb = adbSerials.ToArray(), fastboot = fastbootSerials.ToArray() };
+        }
+
+        // ── Save the current device snapshot to a user-chosen text file.
+        private async Task<object> DeviceSaveInfoAsync()
+        {
+            var payload = await RefreshDeviceAsync();
+            var dlg = new Microsoft.Win32.SaveFileDialog
+            {
+                Title = "保存设备信息",
+                Filter = "文本文件 (*.txt)|*.txt|所有文件 (*.*)|*.*",
+                FileName = "violet-device-info.txt"
+            };
+            if (dlg.ShowDialog(this) != true) return new { ok = false, cancelled = true };
+
+            var path = SafePath.ValidateUserOutputFile(dlg.FileName, "savePath");
+            var json = JsonSerializer.Serialize(payload, DeviceInfoJsonOptions);
+            await File.WriteAllTextAsync(path, json, Encoding.UTF8);
+            return new { ok = true, path };
+        }
+
+        // ── Broadcast notice feed: configurable through VIOLET_NOTICE_FEED_URL; any fetch or
+        // parse failure returns an empty list so the bar hides silently without an error popup.
+        private async Task<object> NoticeFetchAsync()
+        {
+            var feedUrl = Environment.GetEnvironmentVariable("VIOLET_NOTICE_FEED_URL");
+            if (string.IsNullOrWhiteSpace(feedUrl)) feedUrl = BroadcastNoticeFeed.DefaultFeedUrl;
+            if (!Uri.TryCreate(feedUrl, UriKind.Absolute, out var uri) ||
+                (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps))
+            {
+                return new { ok = false, items = Array.Empty<object>() };
+            }
+
+            try
+            {
+                using var client = new HttpClient { Timeout = BroadcastNoticeFeed.FetchTimeout };
+                var text = await client.GetStringAsync(feedUrl);
+                var items = BroadcastNoticeFeed.Parse(text);
+                return new
+                {
+                    ok = true,
+                    items = items.Select(i => new { text = i.Text, url = i.Url }).ToArray()
+                };
+            }
+            catch
+            {
+                return new { ok = false, items = Array.Empty<object>() };
             }
         }
 
@@ -1155,7 +1466,8 @@ namespace WpfApp1
         private async Task<object> DetectEdlPortAsync()
         {
             var bin = FindToolsDir();
-            if (bin == null) return new { port = (string?)null, error = "未找到 Tools 目录（fh_loader.exe / lsusb.exe）" };
+            if (bin == null)
+                return new { port = (string?)null, error = _toolsDirHint ?? "未找到 Tools 目录（应含内置 lsusb.exe 与自备的 fh_loader.exe、QSaharaServer.exe）" };
             var ports = await DetectEdlPortsAsync();
             if (ports.Count == 0)
                 return new { port = (string?)null, error = (string?)"未检测到 9008 端口，请确认设备处于 EDL 模式" };
@@ -1168,23 +1480,43 @@ namespace WpfApp1
             return new { port = (string?)ports[0], error = (string?)null };
         }
 
-        private string? FindToolsDir()
+        /// <summary>
+        /// Tools folder with no content requirement; null when the folder is absent.
+        /// Callers that only need a bundled helper (simg2img, lsusb) use this one.
+        /// </summary>
+        private static string? FindToolsFolder()
         {
-            if (_toolsDir != null) return _toolsDir;
             var dir = AppDomain.CurrentDomain.BaseDirectory;
             for (int i = 0; i < 6; i++)
             {
-                var c = Path.Combine(dir, "Tools");
-                if (Directory.Exists(c) && File.Exists(Path.Combine(c, "fh_loader.exe")))
-                {
-                    _toolsDir = Path.GetFullPath(c);
-                    return _toolsDir;
-                }
-                var p = Directory.GetParent(dir);
-                if (p == null) break;
-                dir = p.FullName;
+                var candidate = Path.Combine(dir, "Tools");
+                if (Directory.Exists(candidate)) return Path.GetFullPath(candidate);
+                var parent = Directory.GetParent(dir);
+                if (parent == null) break;
+                dir = parent.FullName;
             }
             return null;
+        }
+
+        /// <summary>
+        /// EDL tools folder, valid only when fh_loader.exe and QSaharaServer.exe are
+        /// there. The folder is shipped without them and the user has to add the
+        /// binaries, so the reason for a rejection is kept for the first EDL call.
+        /// </summary>
+        private string? FindToolsDir()
+        {
+            if (_toolsDir != null) return _toolsDir;
+            var folder = FindToolsFolder();
+            if (folder == null) return null;
+            var missing = ProprietaryTools.Missing(folder, ProprietaryTools.Edl);
+            if (missing.Length > 0)
+            {
+                _toolsDirHint ??= ProprietaryTools.EdlMissingMessage(folder, missing);
+                return null;
+            }
+            _toolsDir = folder;
+            _toolsDirHint = null;
+            return _toolsDir;
         }
 
         private async Task<object> EnterFirehoseAsync(JsonElement args)
@@ -1220,7 +1552,7 @@ namespace WpfApp1
             var gateAcquired = false;
 
             var svc = new EdlService(
-                line => PushEventSafe("log", new { channel = "edl", level = "info", message = line }),
+                line => { SessionLogBuffer.RecordComm(line); SessionLogBuffer.RecordUi("edl", "info", line); PushEventSafe("log", new { channel = "edl", level = "info", message = line }); },
                 percent => PushEventSafe("progress", new { percent }));
             svc.StorageType = storage;
 
@@ -1310,35 +1642,55 @@ namespace WpfApp1
         {
             // Accept one file (file/path, legacy callers) or a same-directory batch
             // (paths), which is how Oplus packages split partitions across multiple
-            // rawprogram XML files.
-            var paths = new List<string>();
+            // rawprogram XML files. Missing inputs are an error, not an empty result:
+            // MCP callers must not mistake an unreadable package for a valid empty one.
+            var requested = new List<string>();
             if (args.TryGetProperty("paths", out var pa) && pa.ValueKind == JsonValueKind.Array)
             {
                 foreach (var item in pa.EnumerateArray())
                 {
                     if (item.ValueKind != JsonValueKind.String) continue;
                     var value = item.GetString();
-                    if (!string.IsNullOrWhiteSpace(value) && File.Exists(value))
-                        paths.Add(value);
+                    if (!string.IsNullOrWhiteSpace(value))
+                        requested.Add(value.Trim());
                 }
             }
 
-            if (paths.Count == 0)
+            if (requested.Count == 0)
             {
                 string? path = null;
                 if (args.TryGetProperty("file", out var f) && f.ValueKind == JsonValueKind.String)
                     path = f.GetString();
                 else if (args.TryGetProperty("path", out var p) && p.ValueKind == JsonValueKind.String)
                     path = p.GetString();
-                if (!string.IsNullOrEmpty(path) && File.Exists(path))
-                    paths.Add(path);
+                if (!string.IsNullOrWhiteSpace(path))
+                    requested.Add(path.Trim());
             }
+
+            var paths = requested
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToList();
+            if (paths.Count == 0)
+                throw new InvalidOperationException("未提供 rawprogram XML 路径（file、path、paths 至少需要一个）");
+
+            var missing = paths.Where(p => !File.Exists(p)).ToList();
+            if (missing.Count > 0)
+                throw new FileNotFoundException($"rawprogram XML 不存在：{string.Join("、", missing)}");
 
             var list = new List<object>();
             var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach (var path in paths)
             {
-                var doc = System.Xml.Linq.XDocument.Load(path);
+                System.Xml.Linq.XDocument doc;
+                try
+                {
+                    doc = System.Xml.Linq.XDocument.Load(path);
+                }
+                catch (Exception ex)
+                {
+                    throw new InvalidDataException($"无法解析 rawprogram XML：{path}", ex);
+                }
+
                 foreach (var prg in doc.Descendants("program"))
                 {
                     var name = (string?)prg.Attribute("label") ?? "";
@@ -1369,6 +1721,10 @@ namespace WpfApp1
                     });
                 }
             }
+
+            if (list.Count == 0)
+                throw new InvalidDataException("rawprogram XML 中未找到 program 分区");
+
             return list;
         }
     }

@@ -34,6 +34,18 @@ $forbiddenRepoDirs = @(
     "node_modules"
 )
 
+# Qualcomm's fh_loader/QSaharaServer (EDL) and Neko/NDM (download zone) carry no
+# redistribution grant, so the installer never ships them even when a developer
+# keeps a local copy for testing. Assert-CleanPublishPayload re-checks the result.
+$proprietaryToolPaths = @(
+    "Tools\fh_loader.exe",
+    "Tools\QSaharaServer.exe",
+    "exe\Neko.exe",
+    "exe\NDM.exe",
+    "Neko.exe",
+    "NDM.exe"
+)
+
 $forbiddenFilePatterns = @(
     "*.pdb",
     "*.xml",
@@ -46,7 +58,10 @@ $forbiddenFilePatterns = @(
     "*.ilk",
     "*.user",
     "*.suo",
-    "*.md"
+    "*.md",
+    "*.pem",
+    "*.pk8",
+    "*.key"
 )
 
 function Assert-CleanPublishPayload {
@@ -65,12 +80,31 @@ function Assert-CleanPublishPayload {
             ForEach-Object { $violations.Add("forbidden file: $($_.FullName.Substring($Path.Length + 1))") }
     }
 
+    # Private key material must never reach the payload: the AVB test keys live in the
+    # test fixtures, not in the shipped runtime. The content scan covers renamed keys and
+    # stays limited to small text-like files so the check does not walk every binary.
+    $keyMarker = "PRIVATE KEY-----"
+    $textLikeExtensions = @(".pem", ".key", ".pk8", ".p8", ".txt", ".json", ".config", ".ini", ".xml", ".bat", ".cmd", ".ps1", "")
+    Get-ChildItem -LiteralPath $Path -Recurse -File -ErrorAction SilentlyContinue |
+        Where-Object { $_.Length -lt 512KB -and $textLikeExtensions -contains $_.Extension.ToLowerInvariant() } |
+        ForEach-Object {
+            if (Select-String -LiteralPath $_.FullName -SimpleMatch $keyMarker -Quiet -ErrorAction SilentlyContinue) {
+                $violations.Add("private key material: $($_.FullName.Substring($Path.Length + 1))")
+            }
+        }
+
+    foreach ($relative in $proprietaryToolPaths) {
+        if (Test-Path -LiteralPath (Join-Path $Path $relative)) {
+            $violations.Add("proprietary tool: $relative")
+        }
+    }
+
     $requiredRuntimeFiles = @(
         "VioletToolBox.exe",
         "VioletToolBox.dll",
         "WebUIDist\index.html",
         "platform-tools\adb.exe",
-        "Tools\fh_loader.exe",
+        "Tools\lsusb.exe",
         "Version.json"
     )
     foreach ($relative in $requiredRuntimeFiles) {
@@ -153,7 +187,7 @@ $vendorOnlyExcludes = @(
     "platform-tools\scrcpy-noconsole.vbs",
     "exe\check.com",
     "exe\fix_usb3.bat"
-)
+) + $proprietaryToolPaths
 foreach ($relative in $vendorOnlyExcludes) {
     $target = Join-Path $publishDir $relative
     if (Test-Path -LiteralPath $target) {

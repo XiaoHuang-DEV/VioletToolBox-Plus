@@ -69,6 +69,22 @@ public sealed class McpInvocationTests
     }
 
     [Fact]
+    public async Task BridgeFailureIsReturnedAsSanitizedEnvelope()
+    {
+        var bridge = new McpInvocation.BridgeInvoke((_, _) =>
+            throw new InvalidOperationException("拒绝删除受保护的系统路径: C:\\Users\\Admin\\secret"));
+        var input = JsonSerializer.SerializeToElement(new { savePath = "/sdcard/x.bin" });
+
+        var result = await McpInvocation.InvokeAsync("transfer_push", "transfer.push", Schema, input, bridge, consentAccepted: true);
+
+        var envelope = JsonSerializer.SerializeToElement(result);
+        Assert.False(envelope.GetProperty("ok").GetBoolean());
+        var error = envelope.GetProperty("error").GetString();
+        Assert.Contains("拒绝删除受保护的系统路径", error);
+        Assert.DoesNotContain("C:\\Users\\Admin", error);
+    }
+
+    [Fact]
     public async Task DeclaredKeyAliasIsKeptUnderCanonicalName()
     {
         JsonElement receivedArgs = default;

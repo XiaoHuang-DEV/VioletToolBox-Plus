@@ -2,7 +2,7 @@
 
 Windows 10/11 x64 上的 Android 设备刷写与维修工具。把 Fastboot、ADB、TWRP、高通 EDL 9008、OFP/OPS/Payload 解包、Super 修复、模块安装、投屏和 MCP 接入整合进一个桌面界面。
 
-当前版本：3.2.321
+当前版本：3.3.1
 
 ## 功能
 
@@ -18,13 +18,14 @@ Windows 10/11 x64 上的 Android 设备刷写与维修工具。把 Fastboot、AD
 
 ## 下载与安装
 
-从 [GitHub Releases](https://github.com/XiaoHuang-DEV/VioletToolBox-Plus/releases) 下载 `VioletToolBox-3.2.321-x64-Setup.exe`。
+从 [GitHub Releases](https://github.com/XiaoHuang-DEV/VioletToolBox-Plus/releases) 下载 `VioletToolBox-3.3.1-x64-Setup.exe`。
 
 运行环境：
 
 - Windows 10/11 x64
 - Microsoft Edge WebView2 Runtime
 - 高通 9008 驱动按机型自备
+- 高通专有工具 `fh_loader.exe`、`QSaharaServer.exe` 需自行放入安装目录的 `Tools\`（EDL 功能），`Neko.exe`、`NDM.exe` 放入 `exe\`（下载专区）；安装包不随附，缺件时界面给出中文提示
 - 安装包自带 .NET 运行时；从源码运行需要 .NET 10 SDK 与 Node.js 22
 
 发布包只包含程序运行所需的文件，不包含源码、文档、测试、构建缓存或仓库元数据。固件与 ROM 不在仓库和安装包内提供。
@@ -68,7 +69,7 @@ npm run build
 powershell -ExecutionPolicy Bypass -File installer\build-installer.ps1
 ```
 
-输出 `dist\installer\VioletToolBox-3.2.321-x64-Setup.exe`。打包脚本只读取 `dist\publish` 发布目录，不从仓库根目录取文件；发布前会清理 PDB、XML、源码、项目文件、多架构运行时、非中文语言资源与未使用的 vendor 脚本，并校验发布目录中不存在仓库目录或构建缓存。
+输出 `dist\installer\VioletToolBox-3.3.1-x64-Setup.exe`。打包脚本只读取 `dist\publish` 发布目录，不从仓库根目录取文件；发布前会清理 PDB、XML、源码、项目文件、多架构运行时、非中文语言资源与未使用的 vendor 脚本，并校验发布目录中不存在仓库目录或构建缓存。
 
 发布包规则与验收步骤见 [docs/PACKAGING.md](docs/PACKAGING.md)。
 
@@ -83,8 +84,21 @@ powershell -ExecutionPolicy Bypass -File installer\build-installer.ps1
 - [项目目录](docs/PROJECT_LAYOUT.md)
 - [参与开发](CONTRIBUTING.md)
 
+## 来源与许可
+
+本项目是基于 [Smart-Paocai/VioletToolBox](https://github.com/Smart-Paocai/VioletToolBox)（GPL-3.0）的派生重写，上游版权归 Smart-Paocai 及贡献者所有。
+
+与上游的主要差异：
+
+- 界面由单体 WPF 重写为 WPF 宿主加 WebView2/React 前端，页面与后端通过 Bridge 方法统一调用
+- 写入链路加了独立的安全门禁：关键与未知分区默认拒绝、破坏性操作前后端双重确认词、可视刷写写入前重读分区表并核对序列号
+- 内置 MCP stdio 服务，可供外部 Agent 调用设备操作
+- 资源与依赖收口在 `vendor/`，发布包按白名单组装
+
+本项目与上游作者无隶属关系，也未获上游官方背书；上游不对本项目的代码质量、设备兼容性或刷写结果负责。
+
 ## 许可
 
-GPL-3.0，见 [LICENSE](LICENSE)。随包第三方组件与高通工具的重分发限制见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
+GPL-3.0，见 [LICENSE](LICENSE)。上游来源与年份见 [NOTICE](NOTICE)；随包第三方组件与高通工具的重分发限制见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
 
 本项目使用生成式人工智能辅助开发。代码经过构建、静态检查和自动化测试，但不构成对设备兼容性或刷写结果的保证。

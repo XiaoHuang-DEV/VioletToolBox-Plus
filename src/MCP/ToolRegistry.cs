@@ -44,8 +44,20 @@ namespace WpfApp1.MCP
                     ""mode"":{""type"":""string"",""enum"":[""system"",""bootloader"",""recovery"",""edl"",""reboot"",""reboot bootloader"",""reboot recovery"",""reboot edl""],""description"":""重启模式，推荐 system / bootloader / recovery / edl""}},
                   ""required"":[""mode""],""additionalProperties"":false}"),
 
+            Def("device_list",
+                "列出当前连接的 ADB 与 Fastboot 串口列表（只读，不执行任何设备操作）。无参数。返回 { adb: [...], fastboot: [...] }。",
+                "device.list", @"{
+                  ""type"":""object"",""properties"":{},""additionalProperties"":false}",
+                Idempotent: true),
+
+            Def("notice_fetch",
+                "拉取主页公告条订阅内容（只读）。无参数。返回 { ok, items: [{ text, url }] }；拉取失败时 items 为空数组，不报错。",
+                "notice.fetch", @"{
+                  ""type"":""object"",""properties"":{},""additionalProperties"":false}",
+                Idempotent: true),
+
             Def("tool_paths",
-                "返回应用内置工具路径：adb.exe、fastboot.exe、EDL Tools 目录（fh_loader/lsusb）。无参数。",
+                "返回应用内置工具路径：adb.exe、fastboot.exe、EDL Tools 目录（内置 lsusb.exe，fh_loader.exe 与 QSaharaServer.exe 需自备）。无参数。",
                 "tool.paths", @"{
                   ""type"":""object"",""properties"":{},""additionalProperties"":false}",
                 Idempotent: true),
@@ -57,20 +69,22 @@ namespace WpfApp1.MCP
                     ""url"":{""type"":""string"",""description"":""要打开的网址""}},
                   ""required"":[""url""],""additionalProperties"":false}"),
 
-            Def("check_update",
-                "检查应用是否有新版本，返回 { hasUpdate, version, error }。无参数。",
-                "upgrade.check", @"{
-                  ""type"":""object"",""properties"":{},""additionalProperties"":false}",
+            Def("downgrade_package_metadata",
+                "读取云端降级包的 OTA metadata（机型/代号/安卓版本/版本号/补丁级别，只读，不下载不刷写）。url 必填，支持魅族固件链接的 Referer 与 302 解析；读取失败返回 ok=false 与 error，不阻塞调用方。",
+                "downgrade.packageMetadata", @"{
+                  ""type"":""object"",""properties"":{
+                    ""url"":{""type"":""string"",""description"":""云端固件包或 OTA ZIP 的下载 URL""}},
+                  ""required"":[""url""],""additionalProperties"":false}",
                 Idempotent: true),
 
             Def("exec_command",
-                "执行受限 allowlist 内的命令行工具（仅 adb / fastboot / taskkill / explorer）。cmd 传程序名，不接受任意系统程序；args 为参数数组，cwd 可选且必须位于程序目录内；confirm 为破坏性操作确认词。adb pull/push 会校验本地路径并拒绝覆盖已有文件；adb install 家族（install、install-multiple、install-multi-package、install-create、install-commit、install-abandon 及其它 install-* 变体）、uninstall、restore 一律拒绝，必须走专用安装入口；adb shell/exec-out 只允许只读白名单。返回 { code, out, err }。⚠️ 高危：参数会直接传给目标进程。",
+                "执行受限 allowlist 内的命令行工具（仅 adb / fastboot / taskkill / explorer）。cmd 传程序名，不接受任意系统程序；args 为参数数组，cwd 可选且必须位于程序目录内；confirm 为破坏性操作确认词。adb pull/push 会校验本地路径并拒绝覆盖已有文件；adb install 家族（install、install-multiple、install-multi-package、install-create、install-commit、install-abandon 及其它 install-* 变体）、adb uninstall、restore 一律拒绝，必须走专用入口；adb shell/exec-out 仅允许受限白名单，其中 adb shell pm uninstall 是唯一写路径，必须携带 ADB-UNINSTALL。返回 { code, out, err }。⚠️ 高危：参数会直接传给目标进程。",
                 "cmd.exec", @"{
                   ""type"":""object"",""properties"":{
                     ""cmd"":{""type"":""string"",""description"":""allowlist 内的程序名：adb / fastboot / taskkill / explorer""},
                     ""args"":{""type"":""array"",""items"":{""type"":""string""},""description"":""命令行参数""},
                     ""cwd"":{""type"":""string"",""description"":""工作目录（可选，必须位于程序目录内）""},
-                    ""confirm"":{""type"":""string"",""description"":""破坏性操作确认词：fastboot flash/flash:raw 为 FLASH-BOOT，erase 为 ERASE，解锁/回锁为 BL-UNLOCK/BL-LOCK，set_active 为 SWITCH-SLOT，wipe 为 WIPE-DATA，adb sideload 为 SIDELOAD，破坏性 adb shell/exec-out 为 ADB-SHELL""}},
+                    ""confirm"":{""type"":""string"",""description"":""破坏性操作确认词：fastboot flash/flash:raw 为 FLASH-BOOT，erase 为 ERASE，解锁/回锁为 BL-UNLOCK/BL-LOCK，set_active 为 SWITCH-SLOT，wipe 为 WIPE-DATA，adb sideload 为 SIDELOAD，adb shell pm uninstall 为 ADB-UNINSTALL，其它破坏性 adb shell/exec-out 为 ADB-SHELL""}},
                   ""required"":[""cmd"",""args""],""additionalProperties"":false}",
                 Destructive: true),
 
@@ -106,7 +120,7 @@ namespace WpfApp1.MCP
                 Idempotent: true),
 
             Def("rom_get_download_link",
-                "获取指定固件的下载链接，返回 { links, requestHeaders, resolveRoute }。",
+                "获取指定固件的下载链接，返回 { links, requestHeaders, resolveRoute, linkOptions }。",
                 "rom.downloadLink", @"{
                   ""type"":""object"",""properties"":{
                     ""packageType"":{""type"":""string"",""description"":""full 或 afterSales，默认 full""},
@@ -132,6 +146,12 @@ namespace WpfApp1.MCP
                   ""type"":""object"",""properties"":{
                     ""name"":{""type"":""string"",""enum"":[""neko"",""ndm""]}},
                   ""required"":[""name""],""additionalProperties"":false}"),
+
+            Def("rom_lenovo_presets",
+                "联想预设机型下拉表（Y700 二代/三代/四代/五代 -> MTM），返回 { presets:[{label,mtm}] }，选中后用 mtm 调用 rom_lenovo_query。",
+                "rom.lenovoPresets", @"{
+                  ""type"":""object"",""properties"":{},""additionalProperties"":false}",
+                Idempotent: true),
 
             // ═══════════════ Offline patch ═══════════════
             Def("repair_list_series",
@@ -176,6 +196,35 @@ namespace WpfApp1.MCP
                     ""requestId"":{""type"":""number""},
                     ""allow"":{""type"":""boolean""}},
                   ""required"":[""requestId"",""allow""],""additionalProperties"":false}"),
+
+            // ═══════════════ Root patch / auto-root (read-only planning) ═══════════════
+            Def("patch_schemes",
+                "枚举脱机修补 / 全自动 ROOT 可选方案及其配套管理器 APK（显示名、文件名、上游下载地址）。只读，不执行修补。",
+                "patch.schemes", @"{
+                  ""type"":""object"",""properties"":{},""additionalProperties"":false}",
+                Idempotent: true),
+
+            Def("patch_plan_offline",
+                "只读规划脱机修补：sourceImage 为本地 boot.img/init_boot.img，scheme 为 Alpha / KernelSU LKM / SukiSU LKM / ReSukiSU LKM / APatch / FolkPatch，kmi 为 LKM 的 android{N}-{maj}.{min}。返回目标分区、配套管理器、资源完整性与缺失清单，不执行 PE、不写设备。",
+                "patch.planOffline", @"{
+                  ""type"":""object"",""properties"":{
+                    ""sourceImage"":{""type"":""string"",""description"":""本地 boot.img / init_boot.img 绝对路径""},
+                    ""scheme"":{""type"":""string"",""description"":""Alpha / KernelSU LKM / SukiSU LKM / ReSukiSU LKM / APatch / FolkPatch""},
+                    ""kmi"":{""type"":""string"",""description"":""LKM 方案 KMI，如 android14-6.1""}},
+                  ""required"":[""sourceImage"",""scheme""],""additionalProperties"":false}",
+                Idempotent: true),
+
+            Def("patch_auto_root_probe",
+                "只读识别当前 ADB 设备：品牌、型号、系统版本、内核版本、解析出的目标分区与 Alpha 兜底标记。不刷写、不重启。",
+                "patch.autoRootProbe", @"{
+                  ""type"":""object"",""properties"":{},""additionalProperties"":false}",
+                Idempotent: true),
+
+            Def("root_detect_manager",
+                "只读探测设备已安装的 ROOT 管理器（/data/adb/ksud、/data/adb/apd、/data/adb/magisk.db），返回识别列表与各自模块安装命令；多管理器并存时由调用方选择后传入 module.install 的 manager。",
+                "root.detectManager", @"{
+                  ""type"":""object"",""properties"":{},""additionalProperties"":false}",
+                Idempotent: true),
 
             // ═══════════════ Resumable download / download zone ═══════════════
             Def("download_engine_status",
@@ -261,13 +310,13 @@ namespace WpfApp1.MCP
                   ""required"":[""port"",""devprg"",""digest"",""sig""],""additionalProperties"":false}"),
 
             Def("edl_parse_xml",
-                "解析 rawprogram XML（file 或 paths，返回合并后的分区列表）。",
+                "解析 rawprogram XML（file、path 或 paths，返回合并后的分区列表）。",
                 "edl.parseXml", @"{
                   ""type"":""object"",""properties"":{
                     ""file"":{""type"":""string"",""description"":""rawprogram*.xml 路径""},
                     ""path"":{""type"":""string"",""description"":""file 的旧别名字段（兼容旧调用）""},
                     ""paths"":{""type"":""array"",""items"":{""type"":""string""},""description"":""同目录多个 rawprogram*.xml 路径""}},
-                  ""required"":[],""anyOf"":[{""required"":[""file""]},{""required"":[""paths""]}],""additionalProperties"":false}",
+                  ""required"":[],""anyOf"":[{""required"":[""file""]},{""required"":[""path""]},{""required"":[""paths""]}],""additionalProperties"":false}",
                 Idempotent: true),
 
             Def("edl_read_partition_table",
@@ -300,7 +349,7 @@ namespace WpfApp1.MCP
                     ""imagesPath"":{""type"":""string"",""description"":""相对镜像文件的根目录""},
                     ""protectLun5"":{""type"":""boolean"",""description"":""跳过 userdata 分区（保护数据）""},
                     ""autoReboot"":{""type"":""boolean"",""description"":""刷完自动复位设备""},
-                    ""options"":{""type"":""object"",""description"":""兼容前端嵌套选项：protectLun5 / autoReboot""},
+                    ""options"":{""type"":""object"",""description"":""兼容前端嵌套选项：protectLun5 / autoReboot / formatDataAfter（刷后格式化需 confirm 追加 ERASE）""},
                     ""storage"":{""type"":""string"",""enum"":[""ufs"",""emmc""],""default"":""ufs""},
                     ""confirm"":{""type"":""string"",""const"":""FLASH-BOOT"",""description"":""破坏性确认词，必须为 FLASH-BOOT""}},
                   ""required"":[""partitions"",""confirm""],""additionalProperties"":false}",
@@ -334,7 +383,7 @@ namespace WpfApp1.MCP
                     ""options"":{""type"":""object"",""description"":""兼容前端嵌套选项：protectLun5 / skipPatch / autoReboot""},
                     ""xmls"":{""type"":""array"",""items"":{""type"":""string""},""description"":""Patch XML 文件路径""},
                     ""imagesPath"":{""type"":""string"",""description"":""镜像目录，应用 Patch 用""},
-                    ""expectedProduct"":{""type"":""string"",""description"":""含引导分区且设备项目号不可读时必填，用于与设备/包内项目号比对""},
+                    ""expectedProduct"":{""type"":""string"",""description"":""含 boot/vbmeta/super 等引导/系统分区且设备项目号不可读时必填，用于与设备/包内项目号比对""},
                     ""storage"":{""type"":""string"",""enum"":[""ufs"",""emmc""],""default"":""ufs""},
                     ""confirm"":{""type"":""string"",""const"":""FLASH-ROM"",""description"":""破坏性确认词，必须为 FLASH-ROM""}},
                   ""required"":[""devprg"",""digest"",""sig"",""partitions"",""confirm""],""additionalProperties"":false}",
@@ -396,6 +445,36 @@ namespace WpfApp1.MCP
                   ""required"":[""lun"",""confirm""],""additionalProperties"":false}",
                 Destructive: true),
 
+            Def("edl_ocdt_analyze",
+                "本地离线分析 OPLUS TDCO/OCDT 镜像：校验魔数/长度/头偏移，解密 geyixue 配置，解析项目号、变体、文件类型、匹配机型与 OSIG 信息。不访问设备、不联网。input 为 OCDT 镜像文件路径。",
+                "edl.ocdt.analyze", @"{
+                  ""type"":""object"",""properties"":{
+                    ""input"":{""type"":""string"",""description"":""OCDT/TDCO 镜像文件路径""},
+                    ""file"":{""type"":""string"",""description"":""input 的旧别名字段（兼容旧调用）""}},
+                  ""required"":[""input""],""additionalProperties"":false}",
+                Idempotent: true),
+
+            Def("edl_ocdt_generate",
+                "本地离线生成 OCDT 镜像（不访问设备、不联网）：projId 数字项目号（1–65535）；size 为 8mb（MTK）或 128kb（高通，默认）；variant 为 standard/fill02/geyixue_fill/mixed_projid；strId 可选字符串项目号（命中内置 SPECIAL_CONFIG_DB 时使用模板配置）；osigFile 可选 OSIG 备份文件；destDir 输出目录（受路径白名单约束）。",
+                "edl.ocdt.generate", @"{
+                  ""type"":""object"",""properties"":{
+                    ""projId"":{""type"":""integer"",""description"":""数字项目号 1–65535""},
+                    ""size"":{""type"":""string"",""enum"":[""8mb"",""128kb""],""default"":""128kb"",""description"":""镜像规格：8mb MTK / 128kb 高通""},
+                    ""variant"":{""type"":""string"",""enum"":[""standard"",""fill02"",""geyixue_fill"",""mixed_projid""],""default"":""standard""},
+                    ""strId"":{""type"":""string"",""description"":""可选字符串项目号（如 LE2100），命中模板配置库""},
+                    ""osigFile"":{""type"":""string"",""description"":""可选 OSIG 备份文件（8mb 旧款 MTK 用）""},
+                    ""destDir"":{""type"":""string"",""description"":""输出目录（受路径白名单约束）""}},
+                  ""required"":[""projId"",""destDir""],""additionalProperties"":false}",
+                Idempotent: true),
+
+            Def("edl_export_logs",
+                "把本次会话的界面日志与底层通信日志本地打包为 zip（不上报、不联网）。destDir 为用户选择的保存目录（受路径白名单约束）；返回 zip 路径与行数统计。",
+                "edl.exportLogs", @"{
+                  ""type"":""object"",""properties"":{
+                    ""destDir"":{""type"":""string"",""description"":""zip 保存目录（受路径白名单约束）""}},
+                  ""required"":[""destDir""],""additionalProperties"":false}",
+                Idempotent: true),
+
             Def("twrp_read_table",
                 "TWRP Recovery 模式读取分区表：su 后枚举 /dev/block/by-name 与 bootdevice/by-name，返回分区名列表。无参数。",
                 "twrp.readTable", @"{
@@ -412,12 +491,12 @@ namespace WpfApp1.MCP
                 Idempotent: true),
 
             Def("twrp_write_partition",
-                "TWRP 模式写入分区：partition 为分区名；file 为本地镜像文件路径。⚠️ 关键分区（super/system/vendor/GPT/引导/基带等）拒绝写入；boot/recovery 等可写分区 confirm 必须传分区名本身。长任务：进度/日志走事件。",
+                "TWRP 模式写入分区：partition 为分区名；file 为本地镜像文件路径。⚠️ 关键分区（super/system/vendor/GPT/引导/基带等）拒绝写入；boot/recovery 等可写分区 confirm 必须传「FLASH-BOOT」。长任务：进度/日志走事件。",
                 "twrp.writePartition", @"{
                   ""type"":""object"",""properties"":{
                     ""partition"":{""type"":""string"",""description"":""分区名，如 boot""},
                     ""file"":{""type"":""string"",""description"":""本地镜像文件""},
-                    ""confirm"":{""type"":""string"",""description"":""破坏性确认词，必须与分区名一致，如 boot""}},
+                    ""confirm"":{""type"":""string"",""const"":""FLASH-BOOT"",""description"":""破坏性确认词，必须为 FLASH-BOOT""}},
                   ""required"":[""partition"",""file"",""confirm""],""additionalProperties"":false}",
                 Destructive: true),
 
@@ -446,6 +525,15 @@ namespace WpfApp1.MCP
                     ""file"":{""type"":""string"",""description"":"".ofp / .ops 文件路径""}},
                   ""required"":[""file""],""additionalProperties"":false}",
                 Destructive: false),
+
+            Def("vf_parse_script",
+                "解析小米 flash_all*.bat 线刷脚本（只读）：抽取 fastboot flash/erase/set_active 步骤，逐条标注分区名合法性、镜像存在性与受控闸门拒绝原因；slotA 为 true 时把 _ab 分区名映射为 _a。返回步骤清单与脚本信号，不执行任何设备命令。",
+                "vf.parseScript", @"{
+                  ""type"":""object"",""properties"":{
+                    ""file"":{""type"":""string"",""description"":"".bat / .cmd 脚本绝对路径""},
+                    ""slotA"":{""type"":""boolean"",""default"":false,""description"":""Slot A 精简模式：_ab 分区名映射为 _a""}},
+                  ""required"":[""file""],""additionalProperties"":false}",
+                Idempotent: true),
 
             // ═══════════════ Ouga fastboot flash ═══════════════
             Def("ouga_detect",
@@ -479,17 +567,18 @@ namespace WpfApp1.MCP
                   ""required"":[""payload""],""additionalProperties"":false}"),
 
             Def("ouga_flash_start",
-                "欧加/OPPO 设备 Fastboot 线刷整包。dir 线刷包目录（必填）；partitions 分区对象数组 [{name,file}]（必填）；mode 刷写模式：Normal 正常逐分区、Ab A/B双槽刷写、Force 强力线刷（修复Super：删除并重建 super 逻辑分区）、PureFastbootd 纯FBD（仅刷 FastbootD 可刷分区）；expectedProduct 期望机型代号：含引导类分区（abl/xbl/xbl_config/aop/tz/hyp/keymaster/bootloader 等）的整包必填，须与 fastboot getvar product 一致，纯数据分区包（仅 super/userdata 等）可省略；fbdMode 先重启到 fastbootd；clearData 刷后清空数据；autoReboot 刷后自动重启；partitionTableValidation 刷前校验分区镜像完整性；autoBrickRecovery 售后包全自动救砖（强制 fastbootd + 自动重启）。⚠️ 整机刷写覆盖关键分区：confirm 必须传确认词「OUGA-FLASH」。长任务：完成事件 ouga.done。",
+                "欧加/OPPO 设备 Fastboot 线刷整包。dir 线刷包目录（必填）；partitions 分区对象数组 [{name,file}]（必填）；mode 刷写模式：Normal 正常逐分区、Ab A/B双槽刷写、Force 强力线刷（修复Super：删除并重建 super 逻辑分区）、PureFastbootd 纯FBD（仅刷 FastbootD 可刷分区）；expectedProduct 期望机型代号：含 boot/init_boot/vendor_boot/dtbo/vbmeta/vbmeta_system/vbmeta_vendor/super，或 abl/xbl/tz/bootloader 等引导/系统分区的整包必填，须与 fastboot getvar product 一致，仅纯用户数据分区包（userdata/metadata/cache 等）可省略；fbdMode 先重启到 fastbootd；clearData 刷后清空数据；autoReboot 刷后自动重启；partitionTableValidation 刷前校验分区镜像完整性；autoBrickRecovery 售后包全自动救砖（强制 fastbootd + 自动重启）。⚠️ 整机刷写覆盖关键分区：confirm 必须传确认词「OUGA-FLASH」。长任务：完成事件 ouga.done。",
                 "ouga.flashStart", @"{
                   ""type"":""object"",""properties"":{
                     ""mode"":{""type"":""string"",""enum"":[""Normal"",""Ab"",""Force"",""PureFastbootd""]},
                     ""dir"":{""type"":""string""},
-                    ""expectedProduct"":{""type"":""string"",""pattern"":""^[A-Za-z0-9_-]{1,64}$"",""description"":""期望机型代号。含引导类分区（abl/xbl/xbl_config/aop/tz/hyp/keymaster/bootloader 等）的整包必填，须与 fastboot getvar product 一致（大小写不敏感）；纯数据分区包（仅 super/userdata 等）可省略""},
+                    ""expectedProduct"":{""type"":""string"",""pattern"":""^[A-Za-z0-9_-]{1,64}$"",""description"":""期望机型代号。含 boot/init_boot/vendor_boot/dtbo/vbmeta/super 或 abl/xbl/tz/bootloader 等引导/系统分区的整包必填，须与 fastboot getvar product 一致（大小写不敏感）；仅纯用户数据分区包（userdata/metadata/cache 等）可省略""},
                     ""clearData"":{""type"":""boolean"",""default"":false},
                     ""autoReboot"":{""type"":""boolean"",""default"":false},
                     ""fbdMode"":{""type"":""boolean"",""default"":false},
                     ""partitionTableValidation"":{""type"":""boolean"",""default"":false},
                     ""autoBrickRecovery"":{""type"":""boolean"",""default"":false},
+                    ""aftersalesMode"":{""type"":""string"",""enum"":[""fb"",""fbd"",""brick""],""description"":""售后包显式三态：fb 普通 Fastboot、fbd FastbootD、brick 全自动救砖；与旧布尔开关互斥，后端按此分派""},
                     ""partitions"":{""type"":""array"",""items"":{""type"":""object""}},
                     ""confirm"":{""type"":""string"",""const"":""OUGA-FLASH"",""description"":""破坏性确认词，必须为 OUGA-FLASH""}},
                   ""required"":[""mode"",""dir"",""partitions"",""confirm""],""additionalProperties"":false}",
@@ -499,6 +588,15 @@ namespace WpfApp1.MCP
                 "取消当前 ouga 长任务（解包 / 线刷 / 云解包）。无参数；无活动任务时返回 ok=false、cancelled=false，不抛异常。任务是否真正停止仍以 ouga.done 完成事件为准。",
                 "ouga.cancel", @"{
                   ""type"":""object"",""properties"":{},""additionalProperties"":false}",
+                Idempotent: true),
+
+            Def("ouga_arb_check",
+                "只读 ARB 熔断检测：mode=device 经 ADB root 回读 xbl_config 解析设备 ARB 索引；mode=image 解析本地 xbl_config 镜像文件（image 路径）。返回 deviceArb / firmwareArb / risk 与三行结论。只读，不写入任何 ARB 相关分区。",
+                "ouga.arbCheck", @"{
+                  ""type"":""object"",""properties"":{
+                    ""mode"":{""type"":""string"",""enum"":[""device"",""image""],""default"":""device"",""description"":""device 回读当前设备，image 解析本地镜像""},
+                    ""image"":{""type"":""string"",""description"":""本地 xbl_config 镜像路径（mode=image 时使用）""}},
+                  ""additionalProperties"":false}",
                 Idempotent: true),
 
             // ═══════════════ Downgrade assistant ═══════════════
@@ -554,13 +652,14 @@ namespace WpfApp1.MCP
                     ""zipPath"":{""type"":""string"",""description"":""本地隐藏环境资源包 .7z 路径（必须存在）""},
                     ""schemes"":{""type"":""array"",""items"":{""type"":""string""}},
                     ""extraLsp"":{""type"":""boolean"",""default"":false},
+                    ""extraSusfs"":{""type"":""boolean"",""default"":false},
                     ""rescueModule"":{""type"":""boolean"",""default"":false},
                     ""confirm"":{""type"":""string"",""const"":""HIDDEN-ROOT"",""description"":""破坏性确认词，必须为 HIDDEN-ROOT""}},
                   ""required"":[""zipPath"",""schemes"",""confirm""],""additionalProperties"":false}",
                 Destructive: true),
 
             Def("module_download_package",
-                "返回隐藏 ROOT 依赖资源包（蓝奏云分享页）的下载地址，无需参数，固定返回 V6.0 包链接。",
+                "返回隐藏 ROOT 依赖资源包（蓝奏云分享页）的下载地址，无需参数，固定返回 V7.0 包链接。",
                 "module.downloadPackage", @"{
                   ""type"":""object"",""properties"":{},
                   ""additionalProperties"":false}"),
@@ -575,10 +674,11 @@ namespace WpfApp1.MCP
                 Destructive: true),
 
             Def("module_install",
-                "安装本地模块 zip 到设备（files 为 zip 路径数组）。install 会调用 su/Magisk，confirm 必须传「MODULE-INSTALL」。长任务：完成事件 module.done。",
+                "安装本地模块 zip 到设备（files 为 zip 路径数组）。自动探测 ROOT 管理器并分派 ksud/apd/magisk 命令；多管理器并存时传 manager 指定选择。install 会调用 su，confirm 必须传「MODULE-INSTALL」。长任务：完成事件 module.done。",
                 "module.install", @"{
                   ""type"":""object"",""properties"":{
                     ""files"":{""type"":""array"",""items"":{""type"":""string""}},
+                    ""manager"":{""type"":""string"",""description"":""多管理器并存时用户选择的管理器标签（KernelSU/SukiSU Ultra、APatch、Magisk）""},
                     ""confirm"":{""type"":""string"",""const"":""MODULE-INSTALL"",""description"":""破坏性确认词，必须为 MODULE-INSTALL""}},
                   ""required"":[""files"",""confirm""],""additionalProperties"":false}",
                 Destructive: true),
@@ -616,6 +716,53 @@ namespace WpfApp1.MCP
                     ""remote"":{""type"":""string""},
                     ""destDir"":{""type"":""string""}},
                   ""required"":[""remote"",""destDir""],""additionalProperties"":false}"),
+
+            Def("fs_root_probe",
+                "探测当前 ADB 设备是否授予 ROOT（su -c id，识别 uid=0(root)）。探测失败降级为非 root，不抛异常。返回 { ok, root, detail }。",
+                "fs.rootProbe", @"{
+                  ""type"":""object"",""properties"":{},""additionalProperties"":false}",
+                Idempotent: true),
+
+            Def("fs_list",
+                "列出设备指定目录下的一级条目（目录优先，含名称/路径/是否目录/修改时间/模式/扩展名/是否可预览）。path 为绝对设备路径；root 为 true 时经 su 浏览根目录，未授权时返回 reason=no-root。",
+                "fs.list", @"{
+                  ""type"":""object"",""properties"":{
+                    ""path"":{""type"":""string""},
+                    ""root"":{""type"":""boolean"",""default"":false}},
+                  ""required"":[""path""],""additionalProperties"":false}",
+                Idempotent: true),
+
+            Def("fs_create",
+                "在设备指定目录下新建文件或文件夹。parent 父目录；name 单段名称（后端二次校验，拒绝 . .. 路径分隔符与 shell 元字符）；kind 为 file 或 dir；root 为 true 时经 su 创建。confirm 必须传「ADB-TRANSFER」。",
+                "fs.create", @"{
+                  ""type"":""object"",""properties"":{
+                    ""parent"":{""type"":""string""},
+                    ""name"":{""type"":""string""},
+                    ""kind"":{""type"":""string"",""enum"":[""file"",""dir""]},
+                    ""root"":{""type"":""boolean"",""default"":false},
+                    ""confirm"":{""type"":""string"",""const"":""ADB-TRANSFER"",""description"":""确认词，必须为 ADB-TRANSFER""}},
+                  ""required"":[""parent"",""name"",""kind"",""confirm""],""additionalProperties"":false}",
+                Destructive: true),
+
+            Def("fs_delete",
+                "删除设备上的单个文件或目录。parent 父目录；name 单段名称；recursive 为 true 时允许递归删除目录（文件忽略该参数）；root 为 true 时经 su 删除。受保护系统路径（/、/system、/data/adb、/vendor 等）一律拒绝。confirm 必须传「FS-DELETE」。",
+                "fs.delete", @"{
+                  ""type"":""object"",""properties"":{
+                    ""parent"":{""type"":""string""},
+                    ""name"":{""type"":""string""},
+                    ""recursive"":{""type"":""boolean"",""default"":false},
+                    ""root"":{""type"":""boolean"",""default"":false},
+                    ""confirm"":{""type"":""string"",""const"":""FS-DELETE"",""description"":""确认词，必须为 FS-DELETE""}},
+                  ""required"":[""parent"",""name"",""confirm""],""additionalProperties"":false}",
+                Destructive: true),
+
+            Def("fs_preview",
+                "预览设备上的图片文件（jpg/jpeg/png/bmp/gif）。先 stat 大小，超过 4 MiB 直接拒绝并提示改用拉取到本地；小图经 exec-out cat 读取后以 base64 JSON 返回。path 为绝对设备路径。",
+                "fs.preview", @"{
+                  ""type"":""object"",""properties"":{
+                    ""path"":{""type"":""string""}},
+                  ""required"":[""path""],""additionalProperties"":false}",
+                Idempotent: true),
 
             Def("app_resolve_names",
                 "解析设备上已安装应用包名 → 应用名与版本，返回 [{ pkg, appName, version }]。",
@@ -689,14 +836,14 @@ namespace WpfApp1.MCP
                   ""required"":[""destDir""],""additionalProperties"":false}"),
 
             Def("basic_xiaomi_flash",
-                "小米官方线刷：dir 为刷机包目录（含 images/ 子目录的 *.img 镜像）；expectedProduct 为期望机型代号（必填，刷写前与设备 getvar product 强制比对）；clearData 是否清除数据（默认 false，保留数据时跳过 userdata/metadata/frp 镜像）；lockBl 是否回锁 Bootloader（默认 false）。confirm 语法：基础词 XIAOMI-FLASH，回锁追加 BL-LOCK（XIAOMI-FLASH+BL-LOCK），显式跳过 anti 核对追加 SKIP-ARB-CHECK（XIAOMI-FLASH+SKIP-ARB-CHECK，人工担责并留审计日志）。需设备处于 fastboot 且 Bootloader 已解锁。同步返回仅表示任务已启动，最终成败由 basic.done 事件返回。",
+                "小米官方线刷：dir 为刷机包目录（含 images/ 子目录的 *.img 镜像）；expectedProduct 为期望机型代号（必填，刷写前与设备 getvar product 强制比对）；clearData 是否清除数据（默认 false，保留数据时跳过 userdata/metadata/frp 镜像；clearData=true 时确认词必须含 WIPE-DATA）；lockBl 是否回锁 Bootloader（默认 false；lockBl=true 时确认词必须含 BL-LOCK）。confirm 语法：基础词 XIAOMI-FLASH，清除数据追加 WIPE-DATA，回锁追加 BL-LOCK（XIAOMI-FLASH+WIPE-DATA+BL-LOCK），显式跳过 anti 核对追加 SKIP-ARB-CHECK（XIAOMI-FLASH+SKIP-ARB-CHECK，人工担责并留审计日志）。需设备处于 fastboot 且 Bootloader 已解锁。同步返回仅表示任务已启动，最终成败由 basic.done 事件返回。",
                 "basic.xiaomiFlash", @"{
                   ""type"":""object"",""properties"":{
                     ""dir"":{""type"":""string"",""description"":""刷机包目录，含 images/*.img""},
                     ""expectedProduct"":{""type"":""string"",""description"":""期望机型代号（如 casablanca），必填""},
                     ""clearData"":{""type"":""boolean"",""default"":false},
                     ""lockBl"":{""type"":""boolean"",""default"":false},
-                    ""confirm"":{""type"":""string"",""description"":""破坏性确认词，可组合：基础词 XIAOMI-FLASH；回锁追加 +BL-LOCK；显式跳过 anti 防回滚核对追加 +SKIP-ARB-CHECK（人工担责，审计留痕）""}},
+                    ""confirm"":{""type"":""string"",""description"":""破坏性确认词，可组合：基础词 XIAOMI-FLASH；清除数据追加 +WIPE-DATA；回锁追加 +BL-LOCK；显式跳过 anti 防回滚核对追加 +SKIP-ARB-CHECK（人工担责，审计留痕）""}},
                   ""required"":[""dir"",""expectedProduct"",""confirm""],""additionalProperties"":false}",
                 Destructive: true),
 
@@ -724,6 +871,19 @@ namespace WpfApp1.MCP
                     ""scheme"":{""type"":""string"",""description"":""提取方案：all 或 boot,init_boot 等分区名列表（可选）""},
                     ""sha256"":{""type"":""string"",""description"":""可选，64 位十六进制 SHA-256；传入时解包前校验，不传则结果带 warning""}},
                   ""required"":[""source""],""additionalProperties"":false}"),
+
+            // ═══════════════ AVB read-only analysis ═══════════════
+            // avb.sign (destructive offline re-sign) is deliberately NOT registered:
+            // it requires the AVB-SIGN confirm word and runs only from the WebUI entry.
+            Def("avb_analyze",
+                "本地只读分析 vbmeta.img：解析 AVB0 头部与描述符区，返回主公钥位数与 SHA-256 指纹、链式分区公钥指纹、算法名、rollback index、flags，并给出旧方案 / 需改回 AOSP 签名的判定提示。不修改文件、不访问设备、不联网。",
+                "avb.analyze", @"{
+                  ""type"":""object"",""properties"":{
+                    ""input"":{""type"":""string"",""description"":""vbmeta.img 文件路径""},
+                    ""file"":{""type"":""string"",""description"":""input 的旧别名字段（兼容旧调用）""},
+                    ""vbmetaPath"":{""type"":""string"",""description"":""input 的别名字段（兼容旧调用）""}},
+                  ""required"":[""input""],""additionalProperties"":false}",
+                Idempotent: true),
         };
 
         private static ToolDefinition Def(string name, string desc, string bridge, string schema,

@@ -26,6 +26,7 @@ import ConfirmDialog, { ConfirmSpec } from "../components/ConfirmDialog";
 import { api, onHostEvent } from "../lib/api";
 import type { DeviceInfo } from "../lib/api";
 import { validateDeviceRemotePath } from "../lib/devicePath";
+import { useI18n } from "../i18n";
 
 interface LogLine {
   level: "info" | "success" | "warn" | "error";
@@ -49,18 +50,20 @@ interface ToolPaths {
   toolsDir: string | null;
 }
 
-type ListMode = "all" | "system" | "third";
+type ListMode = "all" | "system" | "third" | "frozen";
 
-// Package list flags: -s = system, -3 = third-party.
+// Package list flags: -s = system, -3 = third-party, -d = disabled (frozen).
 const LIST_FLAG: Record<ListMode, string> = {
   all: "",
   system: "-s",
   third: "-3",
+  frozen: "-d",
 };
 
 const PAGE_SIZE = 20;
 
 export default function AppMgr() {
+  const { t } = useI18n();
   const [dev, setDev] = useState<DeviceInfo | null>(null);
   const [tools, setTools] = useState<ToolPaths | null>(null);
   const [mode, setMode] = useState<ListMode>("all");
@@ -114,11 +117,11 @@ export default function AppMgr() {
 
   const ensureReady = (): boolean => {
     if (!tools?.adb) {
-      pushLog("error", "未找到 adb 工具（platform-tools）");
+      pushLog("error", t("appMgr.error.adbMissing"));
       return false;
     }
     if (!dev?.connected) {
-      pushLog("warn", "设备未连接，请先连接 ADB 设备");
+      pushLog("warn", t("transfer.log.deviceNotConnected"));
       return false;
     }
     return true;
@@ -131,14 +134,14 @@ export default function AppMgr() {
     const seq = ++readSeqRef.current;
     setReading(true);
     setRows([]);
-    pushLog("info", `正在读取应用列表 (pm list packages ${LIST_FLAG[m]})...`);
+    pushLog("info", t("appMgr.log.listing", { flag: LIST_FLAG[m] }));
     try {
       const args = [...serialArgs(), "shell", "pm", "list", "packages"];
       if (LIST_FLAG[m]) args.push(LIST_FLAG[m]);
       const r = await api.exec(tools!.adb, args);
       if (seq !== readSeqRef.current) return;
       if (r.code !== 0) {
-        pushLog("error", `读取列表失败 (exit ${r.code}): ${(r.err || r.out).trim()}`);
+        pushLog("error", t("appMgr.log.listFailed", { code: r.code, output: (r.err || r.out).trim() }));
         return;
       }
       const pkgs = (r.out || "")
@@ -148,10 +151,10 @@ export default function AppMgr() {
         .map((line) => (line.startsWith("package:") ? line.slice("package:".length) : line))
         .filter((p) => p && !p.includes("Error") && isSafePackageName(p));
       setRows(pkgs.map((pkg) => ({ pkg })));
-      pushLog("success", `读取到 ${pkgs.length} 个应用`);
+      pushLog("success", t("appMgr.log.appsRead", { count: pkgs.length }));
       // aapt-arm-pie resolves app name and version (implemented in C#; fall back to the package name on failure).
       if (pkgs.length > 0) {
-        pushLog("info", "正在解析应用名称与版本…");
+        pushLog("info", t("appMgr.log.resolvingNames"));
         try {
           const resolved = await api.appResolveNames(pkgs);
           if (seq !== readSeqRef.current) return;
@@ -164,15 +167,15 @@ export default function AppMgr() {
               return n ? { ...x, appName: n.appName, version: n.version } : x;
             })
           );
-          pushLog("success", `已解析 ${nameMap.size} 个应用的名称/版本`);
+          pushLog("success", t("appMgr.log.namesResolved", { count: nameMap.size }));
         } catch (e) {
           if (seq === readSeqRef.current)
-            pushLog("warn", `名称解析不可用，显示包名: ${(e as Error).message}`);
+            pushLog("warn", t("appMgr.warn.nameResolveUnavailable", { error: (e as Error).message }));
         }
       }
     } catch (e) {
       if (seq === readSeqRef.current)
-        pushLog("error", `读取列表异常: ${(e as Error).message}`);
+        pushLog("error", t("appMgr.log.listError", { error: (e as Error).message }));
     } finally {
       if (seq === readSeqRef.current) setReading(false);
     }
@@ -224,24 +227,24 @@ export default function AppMgr() {
     if (busy) return;
     if (!ensureReady()) return;
     const picked = await api.filePick(
-      "选择 APK 安装包",
-      "APK 安装包 (*.apk;*.apk.*)|*.apk;*.apk.*|所有文件 (*.*)|*.*"
+      t("appMgr.pick.apk"),
+      t("appMgr.filter.apk")
     );
     if (!picked?.path) return;
     const apkPath = picked.path;
     setBusy(true);
     setProgress(0);
-    pushLog("info", `正在安装: ${apkPath}`);
+    pushLog("info", t("appMgr.log.installing", { path: apkPath }));
     try {
       const r = await api.appRootInstall(apkPath);
       if (r?.ok) {
         setProgress(100);
-        pushLog("success", `安装成功: ${apkPath}`);
+        pushLog("success", t("appMgr.log.installSuccess", { path: apkPath }));
       } else {
-        pushLog("error", `安装失败: ${r?.error || "未知错误"}`);
+        pushLog("error", t("appMgr.log.installFailed", { error: r?.error || t("appMgr.log.unknownError") }));
       }
     } catch (e) {
-      pushLog("error", `安装异常: ${(e as Error).message}`);
+      pushLog("error", t("appMgr.log.installError", { error: (e as Error).message }));
     }
     setBusy(false);
   };
@@ -256,10 +259,10 @@ export default function AppMgr() {
     for (let i = 0; i < picks.length; i++) {
       const pkg = picks[i].pkg;
       if (!isSafePackageName(pkg)) {
-        pushLog("warn", `跳过非法包名: ${pkg}`);
+        pushLog("warn", t("appMgr.warn.skipIllegalPkg", { pkg }));
         continue;
       }
-      pushLog("info", `正在卸载 (${i + 1}/${picks.length}): ${pkg}`);
+      pushLog("info", t("appMgr.log.uninstalling", { index: i + 1, total: picks.length, pkg }));
       try {
         // Controlled shell channel: cmd.exec blocks any install/uninstall-family
         // verb; the backend shell guard accepts `pm uninstall <pkg>` and revalidates
@@ -267,7 +270,7 @@ export default function AppMgr() {
         const r = await api.basicAdbExec(`pm uninstall ${pkg}`, { confirm: "ADB-UNINSTALL" });
         if (r.ok && /success/i.test(r.out)) {
           ok++;
-          pushLog("success", `卸载成功: ${pkg}`);
+          pushLog("success", t("appMgr.log.uninstallSuccess", { pkg }));
           setRows((rs) => rs.filter((x) => x.pkg !== pkg));
           setSelectedPkg((prev) => {
             const next = new Set(prev);
@@ -276,14 +279,14 @@ export default function AppMgr() {
           });
         } else {
           fail++;
-          pushLog("error", `卸载失败: ${pkg} - ${(r.out || "未知错误").trim()}`);
+          pushLog("error", t("appMgr.log.uninstallFailed", { pkg, output: (r.out || t("appMgr.log.unknownError")).trim() }));
         }
       } catch (e) {
         fail++;
-        pushLog("error", `卸载异常: ${pkg} - ${(e as Error).message}`);
+        pushLog("error", t("appMgr.log.uninstallError", { pkg, error: (e as Error).message }));
       }
     }
-    pushLog(fail === 0 ? "success" : "warn", `卸载完成：成功 ${ok}，失败 ${fail}`);
+    pushLog(fail === 0 ? "success" : "warn", t("appMgr.log.uninstallDone", { ok, fail }));
     setBusy(false);
   };
 
@@ -292,22 +295,19 @@ export default function AppMgr() {
     if (!ensureReady()) return;
     const picks = selectedRows;
     if (picks.length === 0) {
-      pushLog("warn", "请在列表中勾选需要卸载的应用");
+      pushLog("warn", t("appMgr.warn.pickUninstall"));
       return;
     }
     const lines = picks
       .slice(0, 20)
-      .map((r) => (r.appName && r.appName !== r.pkg ? `${r.appName}（${r.pkg}）` : r.pkg))
+      .map((r) => (r.appName && r.appName !== r.pkg ? t("appMgr.dialog.appLabel", { name: r.appName, pkg: r.pkg }) : r.pkg))
       .join("\n");
-    const overflow = picks.length > 20 ? `\n… 等共 ${picks.length} 个应用` : "";
+    const overflow = picks.length > 20 ? t("appMgr.dialog.overflow", { count: picks.length }) : "";
     setConfirmState({
-      title: `卸载所选应用（${picks.length} 个）`,
-      description:
-        `将通过 adb shell pm uninstall 卸载以下应用，卸载后其应用数据将被移除且不可恢复：\n\n` +
-        `${lines}${overflow}\n\n` +
-        `⚠️ 请确认已备份应用数据，且当前连接的是目标设备；包名由后端 shell 守卫再次校验。`,
+      title: t("appMgr.dialog.uninstallTitle", { count: picks.length }),
+      description: t("appMgr.dialog.uninstallDesc", { lines, overflow }),
       confirmText: "ADB-UNINSTALL",
-      confirmLabel: "确认卸载",
+      confirmLabel: t("appMgr.confirmLabel.uninstall"),
       action: () => void runUninstall(),
     });
   };
@@ -318,17 +318,17 @@ export default function AppMgr() {
     if (!ensureReady()) return;
     const picks = selectedRows;
     if (picks.length === 0) {
-      pushLog("warn", "请勾选要提取的应用");
+      pushLog("warn", t("appMgr.warn.pickExtract"));
       return;
     }
-    const dest = await api.folderPick("选择 APK 保存目录");
+    const dest = await api.folderPick(t("appMgr.pick.saveDir"));
     if (!dest?.path) return;
     setBusy(true);
     setProgress(0);
     for (let i = 0; i < picks.length; i++) {
       const pkg = picks[i].pkg;
       if (!isSafePackageName(pkg)) {
-        pushLog("warn", `跳过非法包名: ${pkg}`);
+        pushLog("warn", t("appMgr.warn.skipIllegalPkg", { pkg }));
         continue;
       }
       try {
@@ -345,14 +345,14 @@ export default function AppMgr() {
           .find((l) => l.startsWith("package:"))
           ?.slice("package:".length);
         if (!deviceApkPath) {
-          pushLog("error", `未找到安装包路径: ${pkg}`);
+          pushLog("error", t("appMgr.error.noApkPath", { pkg }));
           continue;
         }
         if (!validateDeviceRemotePath(deviceApkPath).ok) {
-          pushLog("error", `设备返回的 APK 路径非法，已拒绝拉取: ${deviceApkPath}`);
+          pushLog("error", t("appMgr.error.illegalApkPath", { path: deviceApkPath }));
           continue;
         }
-        pushLog("info", `提取 (${i + 1}/${picks.length}): ${pkg} → ${dest.path}`);
+        pushLog("info", t("appMgr.log.extracting", { index: i + 1, total: picks.length, pkg, dir: dest.path }));
         const pullR = await api.exec(tools!.adb, [
           ...serialArgs(),
           "pull",
@@ -360,14 +360,159 @@ export default function AppMgr() {
           dest.path,
         ]);
         if (pullR.code === 0) {
-          pushLog("success", `提取成功: ${pkg}`);
+          pushLog("success", t("appMgr.log.extractSuccess", { pkg }));
         } else {
-          pushLog("error", `提取失败: ${pkg} - ${(pullR.err || pullR.out).trim()}`);
+          pushLog("error", t("appMgr.log.extractFailed", { pkg, output: (pullR.err || pullR.out).trim() }));
         }
         setProgress(Math.round(((i + 1) / picks.length) * 100));
       } catch (e) {
-        pushLog("error", `提取异常: ${pkg} - ${(e as Error).message}`);
+        pushLog("error", t("appMgr.log.extractError", { pkg, error: (e as Error).message }));
       }
+    }
+    setBusy(false);
+  };
+
+  // ── Dedicated app-management batch operations (backend validates package names
+  // and enforces the per-operation confirm word; no generic shell write access) ──
+  const runBatchOp = async (
+    op: "freeze" | "unfreeze" | "clearData",
+    confirm: string,
+    label: string
+  ) => {
+    if (busy) return;
+    const picks = selectedRows.filter((r) => isSafePackageName(r.pkg));
+    if (picks.length === 0) {
+      pushLog("warn", t("appMgr.warn.pickLegalPkg"));
+      return;
+    }
+    setBusy(true);
+    setProgress(0);
+    try {
+      const call =
+        op === "freeze" ? api.appFreeze : op === "unfreeze" ? api.appUnfreeze : api.appClearData;
+      const r = await call(picks.map((p) => p.pkg), confirm);
+      if (r) {
+        pushLog(
+          r.failed === 0 ? "success" : "warn",
+          t("appMgr.log.batchDone", { label, success: r.success, total: r.total, failed: r.failed })
+        );
+        r.failedTargets?.forEach((target) => pushLog("error", t("appMgr.log.batchFailedItem", { label, target })));
+      }
+    } catch (e) {
+      pushLog("error", t("appMgr.log.batchError", { label, error: (e as Error).message }));
+    }
+    setBusy(false);
+    void readList();
+  };
+
+  const requestFreeze = () => {
+    if (busy) return;
+    const picks = selectedRows;
+    if (picks.length === 0) { pushLog("warn", t("appMgr.warn.pickFreeze")); return; }
+    setConfirmState({
+      title: t("appMgr.dialog.freezeTitle", { count: picks.length }),
+      description: t("appMgr.dialog.freezeDesc", { lines: picks.slice(0, 20).map((r) => r.pkg).join("\n") }),
+      confirmText: "APP-FREEZE",
+      confirmLabel: t("appMgr.confirmLabel.freeze"),
+      action: () => void runBatchOp("freeze", "APP-FREEZE", t("appMgr.batch.freeze")),
+    });
+  };
+
+  const requestUnfreeze = () => {
+    if (busy) return;
+    const picks = selectedRows;
+    if (picks.length === 0) { pushLog("warn", t("appMgr.warn.pickUnfreeze")); return; }
+    setConfirmState({
+      title: t("appMgr.dialog.unfreezeTitle", { count: picks.length }),
+      description: t("appMgr.dialog.unfreezeDesc", { lines: picks.slice(0, 20).map((r) => r.pkg).join("\n") }),
+      confirmText: "APP-UNFREEZE",
+      confirmLabel: t("appMgr.confirmLabel.unfreeze"),
+      action: () => void runBatchOp("unfreeze", "APP-UNFREEZE", t("appMgr.batch.unfreeze")),
+    });
+  };
+
+  const requestClearData = () => {
+    if (busy) return;
+    const picks = selectedRows;
+    if (picks.length === 0) { pushLog("warn", t("appMgr.warn.pickClearData")); return; }
+    setConfirmState({
+      title: t("appMgr.dialog.clearDataTitle", { count: picks.length }),
+      description: t("appMgr.dialog.clearDataDesc", { lines: picks.slice(0, 20).map((r) => r.pkg).join("\n") }),
+      confirmText: "APP-CLEAR-DATA",
+      confirmLabel: t("appMgr.confirmLabel.clearData"),
+      action: () => void runBatchOp("clearData", "APP-CLEAR-DATA", t("appMgr.batch.clearData")),
+    });
+  };
+
+  // MIUI system-updater freeze / restore: fixed package, dedicated methods.
+  const requestFreezeMiuiUpdater = () => {
+    if (busy) return;
+    setConfirmState({
+      title: t("appMgr.miui.freezeTitle"),
+      description: t("appMgr.miui.freezeDesc"),
+      confirmText: "MIUI-UPDATER-FREEZE",
+      confirmLabel: t("appMgr.confirmLabel.freeze"),
+      action: async () => {
+        setBusy(true);
+        try {
+          const r = await api.appFreezeMiuiUpdater("MIUI-UPDATER-FREEZE");
+          pushLog(r?.ok ? "success" : "error", r?.ok
+            ? t("appMgr.miui.frozen")
+            : t("appMgr.miui.freezeFailed", { detail: r?.detail || t("appMgr.log.unknownError") }));
+        } catch (e) {
+          pushLog("error", t("appMgr.miui.freezeError", { error: (e as Error).message }));
+        }
+        setBusy(false);
+      },
+    });
+  };
+
+  const requestRestoreMiuiUpdater = () => {
+    if (busy) return;
+    setConfirmState({
+      title: t("appMgr.miui.restoreTitle"),
+      description: t("appMgr.miui.restoreDesc"),
+      confirmText: "MIUI-UPDATER-RESTORE",
+      confirmLabel: t("appMgr.confirmLabel.restore"),
+      action: async () => {
+        setBusy(true);
+        try {
+          const r = await api.appRestoreMiuiUpdater("MIUI-UPDATER-RESTORE");
+          pushLog(r?.ok ? "success" : "error", r?.ok
+            ? t("appMgr.miui.restored")
+            : t("appMgr.miui.restoreFailed", { detail: r?.detail || t("appMgr.log.unknownError") }));
+        } catch (e) {
+          pushLog("error", t("appMgr.miui.restoreError", { error: (e as Error).message }));
+        }
+        setBusy(false);
+      },
+    });
+  };
+
+  // Batch APK install: multi-select, root probe once, root silent install with
+  // adb install fallback; per-item success/failure summary.
+  const installApks = async () => {
+    if (busy) return;
+    if (!ensureReady()) return;
+    const picked = await api.filePickMany(
+      t("appMgr.pick.apk"),
+      t("appMgr.filter.apk")
+    );
+    const files = picked?.paths ?? [];
+    if (files.length === 0) return;
+    setBusy(true);
+    setProgress(0);
+    try {
+      const r = await api.appInstallApks(files, "INSTALL-ROOT");
+      if (r) {
+        pushLog(
+          r.failed === 0 ? "success" : "warn",
+          t("appMgr.log.batchInstallDone", { success: r.success, total: r.total, failed: r.failed })
+        );
+        r.failedTargets?.forEach((target) => pushLog("error", t("appMgr.log.installFailedItem", { target })));
+      }
+    } catch (e) {
+      pushLog("error", t("appMgr.log.batchInstallError", { error: (e as Error).message }));
     }
     setBusy(false);
   };
@@ -386,16 +531,20 @@ export default function AppMgr() {
   return (
     <div className="mx-auto max-w-[1400px] px-6 py-6">
       {/* Header */}
-      <div className="mb-6 flex items-start justify-between">
+      <div className="mb-4 flex items-start justify-between">
         <div>
-          <h1 className="page-title">应用管理</h1>
+          <h1 className="page-title">{t("appMgr.title")}</h1>
           <p className="page-subtitle">
-            已安装应用列表、APK 安装、卸载与提取
+            {t("appMgr.subtitle")}
           </p>
         </div>
         <div className="flex items-center gap-2.5">
           <Chip color={dev?.connected ? "success" : "warning"} variant="soft" size="md">
-            {rows.length > 0 ? `${rows.length} 个应用` : dev?.connected ? "未读取列表" : "未连接"}
+            {rows.length > 0
+              ? t("appMgr.chip.appsCount", { count: rows.length })
+              : dev?.connected
+                ? t("appMgr.chip.notRead")
+                : t("appMgr.chip.disconnected")}
           </Chip>
         </div>
       </div>
@@ -404,20 +553,21 @@ export default function AppMgr() {
       <Card className="flex min-h-[420px] flex-col">
         <Card.Header className="flex flex-wrap items-center justify-between gap-3">
           <h2 className="card__title flex items-center gap-2 text-[15px]">
-            <Package size={16} className="text-accent" /> 应用列表
+            <Package size={16} className="text-accent" /> {t("appMgr.card.list")}
           </h2>
           <div className="flex flex-wrap items-center gap-3">
             <Tabs variant="secondary" className="w-auto shrink-0" selectedKey={mode} onSelectionChange={(k) => onTabChange(String(k))}>
               <Tabs.List>
-                <Tabs.Tab id="all" className="whitespace-nowrap">全部</Tabs.Tab>
-                <Tabs.Tab id="system" className="whitespace-nowrap">系统</Tabs.Tab>
-                <Tabs.Tab id="third" className="whitespace-nowrap">第三方</Tabs.Tab>
+                <Tabs.Tab id="all" className="whitespace-nowrap">{t("appMgr.tab.all")}</Tabs.Tab>
+                <Tabs.Tab id="system" className="whitespace-nowrap">{t("appMgr.tab.system")}</Tabs.Tab>
+                <Tabs.Tab id="third" className="whitespace-nowrap">{t("appMgr.tab.third")}</Tabs.Tab>
+                <Tabs.Tab id="frozen" className="whitespace-nowrap">{t("appMgr.tab.frozen")}</Tabs.Tab>
               </Tabs.List>
             </Tabs>
-            <div className="w-44"><SearchField value={search} onChange={(v: string) => { setSearch(v); setPage(1); }} className="w-full"><SearchField.Group><SearchField.Input placeholder="搜索应用名 / 包名" /><SearchField.ClearButton /></SearchField.Group></SearchField></div>
+            <div className="w-44"><SearchField value={search} onChange={(v: string) => { setSearch(v); setPage(1); }} className="w-full"><SearchField.Group><SearchField.Input placeholder={t("appMgr.search.placeholder")} /><SearchField.ClearButton /></SearchField.Group></SearchField></div>
             <Button variant="secondary" size="sm" onPress={() => void readList()} isPending={reading}>
               <RefreshCw size={14} />
-              读取列表
+              {t("appMgr.button.readList")}
             </Button>
           </div>
         </Card.Header>
@@ -427,22 +577,22 @@ export default function AppMgr() {
             <div className="flex h-full min-h-40 flex-col items-center justify-center gap-2 text-center">
               <Package size={22} className="text-foreground/25" />
               <p className="text-[12.5px] text-foreground/45">
-                {rows.length === 0 ? "连接设备后点击「读取列表」" : "无匹配应用"}
+                {rows.length === 0 ? t("appMgr.empty.connectRead") : t("appMgr.empty.noMatch")}
               </p>
             </div>
           ) : (
             <Table>
               <Table.ScrollContainer>
                 <Table.Content
-                  aria-label="应用列表"
+                  aria-label={t("appMgr.table.aria")}
                   selectionMode="multiple"
                   className="text-[12.5px] min-w-[560px]"
                   selectedKeys={tableSelectedKeys}
                   onSelectionChange={onTableSelectionChange}
                 >
                   <Table.Header>
-                    <Table.Column isRowHeader>应用</Table.Column>
-                    <Table.Column className="w-36">版本</Table.Column>
+                    <Table.Column isRowHeader>{t("appMgr.table.app")}</Table.Column>
+                    <Table.Column className="w-36">{t("appMgr.table.version")}</Table.Column>
                   </Table.Header>
                   <Table.Body>
                     {pageRows.map((r) => (
@@ -456,7 +606,7 @@ export default function AppMgr() {
                           ) : (
                             <div>
                               <span className="text-foreground/55">{r.pkg}</span>
-                              <span className="ml-1.5 text-[11px] text-foreground/35">名称未解析</span>
+                              <span className="ml-1.5 text-[11px] text-foreground/35">{t("appMgr.table.nameUnresolved")}</span>
                             </div>
                           )}
                         </Table.Cell>
@@ -469,7 +619,7 @@ export default function AppMgr() {
               {totalPages > 1 && (
                 <Table.Footer className="flex items-center justify-between gap-3 px-3 py-2">
                   <span className="text-[12px] text-foreground/45">
-                    第 {safePage}/{totalPages} 页 · 共 {filtered.length} 个
+                    {t("appMgr.table.pageInfo", { page: safePage, total: totalPages, count: filtered.length })}
                   </span>
                   <Pagination size="sm">
                     <Pagination.Content>
@@ -479,7 +629,7 @@ export default function AppMgr() {
                           onPress={() => setPage((p) => Math.max(1, p - 1))}
                         >
                           <Pagination.PreviousIcon />
-                          <span>上一页</span>
+                          <span>{t("appMgr.pagination.prev")}</span>
                         </Pagination.Previous>
                       </Pagination.Item>
                       {pageItems.map((p) =>
@@ -503,7 +653,7 @@ export default function AppMgr() {
                           isDisabled={safePage === totalPages}
                           onPress={() => setPage((p) => Math.min(totalPages, p + 1))}
                         >
-                          <span>下一页</span>
+                          <span>{t("appMgr.pagination.next")}</span>
                           <Pagination.NextIcon />
                         </Pagination.Next>
                       </Pagination.Item>
@@ -518,55 +668,79 @@ export default function AppMgr() {
         <Card.Footer className="flex flex-wrap items-center gap-2 border-t border-foreground/10">
           <Button variant="primary" size="sm" onPress={installApk} isDisabled={busy}>
             <Upload size={13} />
-            安装 APK
+            {t("appMgr.button.installApk")}
+          </Button>
+          <Button variant="secondary" size="sm" onPress={installApks} isDisabled={busy}>
+            <Upload size={13} />
+            {t("appMgr.button.installApks")}
+          </Button>
+          <Separator orientation="vertical" className="mx-1 h-5" />
+          <Button variant="secondary" size="sm" onPress={requestFreeze} isDisabled={busy || selectedCount === 0}>
+            {t("appMgr.button.freezeSelected")}
+          </Button>
+          <Button variant="secondary" size="sm" onPress={requestUnfreeze} isDisabled={busy || selectedCount === 0}>
+            {t("appMgr.button.unfreezeSelected")}
+          </Button>
+          <Button variant="secondary" size="sm" onPress={requestClearData} isDisabled={busy || selectedCount === 0}>
+            {t("appMgr.button.clearData")}
           </Button>
           <Separator orientation="vertical" className="mx-1 h-5" />
           <Button variant="danger" size="sm" onPress={requestUninstallSelected} isDisabled={busy || selectedCount === 0}>
             <Trash2 size={13} />
-            卸载所选{selectedCount > 0 ? ` (${selectedCount})` : ""}
+            {selectedCount > 0
+              ? t("appMgr.button.uninstallSelectedCount", { count: selectedCount })
+              : t("appMgr.button.uninstallSelected")}
           </Button>
           <Button variant="secondary" size="sm" onPress={extractSelected} isDisabled={busy || selectedCount === 0}>
             <FolderOutput size={13} />
-            提取 APK
+            {t("appMgr.button.extractApk")}
           </Button>
+          <div className="flex items-center gap-2">
+            <Button variant="ghost" size="sm" onPress={requestFreezeMiuiUpdater} isDisabled={busy}>
+              {t("appMgr.button.freezeMiui")}
+            </Button>
+            <Button variant="ghost" size="sm" onPress={requestRestoreMiuiUpdater} isDisabled={busy}>
+              {t("appMgr.button.restoreMiui")}
+            </Button>
+          </div>
           <span className="ml-auto text-[12px] text-foreground/45">
-            {busy ? "执行中…" : `已选 ${selectedCount} 项`}
+            {busy ? t("appMgr.status.busy") : t("appMgr.status.selected", { count: selectedCount })}
           </span>
         </Card.Footer>
       </Card>
 
       {/* Extract progress */}
-      <div className="mt-4 flex items-center gap-4 rounded-2xl border border-foreground/10 bg-surface p-3">
-        <span className="text-[12px] text-foreground/55">提取进度</span>
+      <div className="mt-3 flex items-center gap-4 rounded-2xl border border-foreground/10 bg-surface p-3">
+        <span className="text-[12px] text-foreground/55">{t("appMgr.progress.label")}</span>
         <div className="flex-1">
           <ProgressBar value={progress} color={progress >= 100 ? "success" : "accent"} size="md" />
         </div>
-        <span className="text-[11px] text-foreground/35">按提取件数计</span>
+        <span className="text-[11px] text-foreground/35">{t("appMgr.progress.hint")}</span>
         <span className="text-[12px] font-medium text-foreground/55">
-          {progress >= 100 ? "完成" : progress > 0 ? `${progress}%` : "待机"}
+          {progress >= 100 ? t("appMgr.progress.done") : progress > 0 ? `${progress}%` : t("appMgr.progress.idle")}
         </span>
       </div>
 
       {/* Log: full-width bottom bar */}
-      <div className="mt-4 shrink-0">
+      <div className="mt-3 shrink-0">
         <div className="mb-1.5 flex items-center justify-between">
-          <span className="text-[12.5px] font-medium text-foreground/60">日志</span>
+          <span className="text-[12.5px] font-medium text-foreground/60">{t("appMgr.log.title")}</span>
           <Tooltip delay={0}><Button
             variant="ghost"
             size="sm"
             isIconOnly
             onPress={() => setLogs([])}
-            aria-label="清空日志"
+            aria-label={t("appMgr.log.clearAria")}
           >
             <Trash2 size={13} />
-          </Button><Tooltip.Content><p>清空日志</p></Tooltip.Content></Tooltip>
+          </Button><Tooltip.Content><p>{t("appMgr.log.clearTooltip")}</p></Tooltip.Content></Tooltip>
         </div>
         <div
           ref={logRef}
-          className="mono-log h-44 overflow-y-auto rounded-2xl border border-foreground/10 bg-foreground/[0.03] p-3 text-[11.5px] leading-relaxed"
+          className="mono-log min-h-24 max-h-44 overflow-y-auto rounded-2xl border border-foreground/10 bg-foreground/[0.03] p-3 text-[11.5px] leading-relaxed"
         >
           {logs.length === 0 ? (
-            <PageEmpty title="暂无日志" hint="操作日志将在此显示" />
+            <PageEmpty title={t("appMgr.log.emptyTitle")} hint={t("appMgr.log.emptyHint")} />
           ) : (
             logs.map((l, i) => (
               <p

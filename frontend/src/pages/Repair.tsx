@@ -27,7 +27,8 @@ import {
 import { PageEmpty } from "../components/PageEmpty";
 import { api, onHostEvent } from "../lib/api";
 import { clampPercent } from "../lib/percent";
-import { startDoneWatchdog, DONE_TIMEOUT_MESSAGE, type DoneWatchdog } from "../lib/awaitDone";
+import { startDoneWatchdog, doneTimeoutMessage, type DoneWatchdog } from "../lib/awaitDone";
+import { useI18n, type I18nKey } from "../i18n";
 
 interface LogLine {
   level: "info" | "success" | "warn" | "error";
@@ -35,17 +36,18 @@ interface LogLine {
 }
 
 interface BrandOption {
-  label: string;
+  labelKey: I18nKey;
   apiName: string;
 }
 
 // Supported brand list
 const BRANDS: BrandOption[] = [
-  { label: "一加", apiName: "OnePlus" },
-  { label: "真我", apiName: "Realme" },
+  { labelKey: "repair.brand.onePlus", apiName: "OnePlus" },
+  { labelKey: "repair.brand.realme", apiName: "Realme" },
 ];
 
 export default function Repair() {
+  const { t } = useI18n();
   const [brand, setBrand] = useState(BRANDS[0].apiName);
   const [series, setSeries] = useState("");
   const [device, setDevice] = useState("");
@@ -54,7 +56,7 @@ export default function Repair() {
   const [catalogBusy, setCatalogBusy] = useState(false);
   const [running, setRunning] = useState(false);
   const [progress, setProgress] = useState(0);
-  const [statusText, setStatusText] = useState("等待选择机型");
+  const [statusText, setStatusText] = useState(t("repair.status.waitingModel"));
   const [fastbootReady, setFastbootReady] = useState<boolean | null>(null);
   const [confirmReq, setConfirmReq] = useState<{ requestId: number; message: string } | null>(null);
   const [logs, setLogs] = useState<LogLine[]>([]);
@@ -71,9 +73,9 @@ export default function Repair() {
   const onWatchdogTimeout = useCallback(() => {
     watchdogRef.current = null;
     setRunning(false);
-    pushLog("warn", DONE_TIMEOUT_MESSAGE);
-    api.repairStop().catch((e) => pushLog("error", `停止修复任务失败：${(e as Error).message}`));
-  }, [pushLog]);
+    pushLog("warn", doneTimeoutMessage());
+    api.repairStop().catch((e) => pushLog("error", t("repair.watchdogStopFailed", { error: (e as Error).message })));
+  }, [pushLog, t]);
 
   // Clear the pending watchdog when the page unmounts.
   useEffect(() => () => {
@@ -95,16 +97,19 @@ export default function Repair() {
       }
       if (ev.method === "progress") {
         const p = ev.args as { percent?: number } | null | undefined;
-        if (typeof p?.percent === "number") setProgress(clampPercent(p.percent));
+        if (typeof p?.percent === "number") {
+          setProgress(clampPercent(p.percent));
+          watchdogRef.current?.bump();
+        }
       }
       if (ev.method === "repair.confirm") {
         const c = ev.args as { requestId?: number; message?: string } | null | undefined;
         if (typeof c?.requestId === "number") {
           setConfirmReq({
             requestId: c.requestId,
-            message: c.message || "设备 Super 容量与云端定义不一致，请确认所选机型后继续",
+            message: c.message || t("repair.confirm.mismatchMessage"),
           });
-          pushLog("warn", c.message || "Super 容量不一致，等待用户确认");
+          pushLog("warn", c.message || t("repair.confirm.mismatchLog"));
         }
       }
       if (ev.method === "repair.done") {
@@ -114,18 +119,15 @@ export default function Repair() {
         setRunning(false);
         if (d?.ok) {
           setProgress(100);
-          setStatusText("重置 Super 完成 · 请务必搭配强力线刷功能使用");
-          pushLog(
-            "success",
-            "[Success] 重置 Super 完成，您现在可以正常线刷了！！！请务必搭配强力线刷功能使用！！！"
-          );
+          setStatusText(t("repair.status.resetDone"));
+          pushLog("success", t("repair.log.resetDone"));
         } else {
-          setStatusText("Super 修复未完成 · 设备未写入或写入失败");
-          pushLog("error", `[Error] ${d?.error || "修复已取消或失败"}`);
+          setStatusText(t("repair.status.failed"));
+          pushLog("error", `[Error] ${d?.error || t("repair.log.canceledOrFailed")}`);
         }
       }
     });
-  }, [pushLog]);
+  }, [pushLog, t]);
 
   // Check the fastboot tool path (the offline patch flow depends on the Bootloader Fastboot precheck)
   useEffect(() => {
@@ -134,13 +136,14 @@ export default function Repair() {
         const r = await api.toolPaths();
         const ok = !!r?.fastboot;
         setFastbootReady(ok);
-        pushLog(ok ? "success" : "warn", ok ? `fastboot 工具：${r.fastboot}` : "未定位到 fastboot 可执行文件");
+        const shortPath = r?.fastboot ? r.fastboot.split(/[\\/]/).slice(-2).join("/") : "";
+        pushLog(ok ? "success" : "warn", ok ? t("repair.log.fastbootTool", { path: shortPath }) : t("repair.log.fastbootMissing"));
       } catch {
         setFastbootReady(false);
-        pushLog("warn", "fastboot 工具路径不可用");
+        pushLog("warn", t("repair.log.fastbootUnavailable"));
       }
     })();
-  }, [pushLog]);
+  }, [pushLog, t]);
 
   const loadDevices = useCallback(
     async (b: string, s: string) => {
@@ -153,23 +156,27 @@ export default function Repair() {
         return;
       }
       setCatalogBusy(true);
-      setStatusText("正在加载机型...");
-      pushLog("info", `正在加载 ${b} / ${s} 机型...`);
+      setStatusText(t("repair.status.loadingModel"));
+      pushLog("info", t("repair.log.loadingModel", { brand: b, series: s }));
       try {
         const list = await api.repairCatalogDevices(b, s);
         if (seq !== catalogSeqRef.current) return;
         setDeviceList(list ?? []);
         setDevice((list ?? [])[0] ?? "");
-        setStatusText((list ?? []).length > 0 ? `已加载 ${list.length} 个机型` : "云端没有该系列的售后包机型");
+        setStatusText(
+          (list ?? []).length > 0
+            ? t("repair.status.loadedCount", { count: list.length })
+            : t("repair.status.noModels")
+        );
       } catch (e) {
         if (seq !== catalogSeqRef.current) return;
-        pushLog("error", `云端机型列表加载失败：${(e as Error).message}`);
-        setStatusText("云端机型列表加载失败");
+        pushLog("error", t("repair.log.loadModelsFailed", { error: (e as Error).message }));
+        setStatusText(t("repair.status.loadModelsFailed"));
       } finally {
         if (seq === catalogSeqRef.current) setCatalogBusy(false);
       }
     },
-    [pushLog]
+    [pushLog, t]
   );
 
   const loadSeriesAndDevices = useCallback(
@@ -180,25 +187,25 @@ export default function Repair() {
       setDeviceList([]);
       setSeries("");
       setDevice("");
-      setStatusText("正在加载售后包系列...");
-      pushLog("info", "正在加载售后包系列...");
+      setStatusText(t("repair.status.loadingSeries"));
+      pushLog("info", t("repair.log.loadingSeries"));
       try {
         const list = await api.repairCatalogSeries(b);
         if (seq !== catalogSeqRef.current) return;
         setSeriesList(list ?? []);
         const s = (list ?? [])[0] ?? "";
         setSeries(s);
-        setStatusText(s ? `正在加载 ${s} 机型...` : `云端没有该品牌售后包系列`);
+        setStatusText(s ? t("repair.status.loadingSeriesModels", { series: s }) : t("repair.status.noSeries"));
         if (s) await loadDevices(b, s);
       } catch (e) {
         if (seq !== catalogSeqRef.current) return;
-        pushLog("error", `云端售后包系列加载失败：${(e as Error).message}`);
-        setStatusText("云端售后包列表加载失败");
+        pushLog("error", t("repair.log.loadSeriesFailed", { error: (e as Error).message }));
+        setStatusText(t("repair.status.loadSeriesFailed"));
       } finally {
         if (seq === catalogSeqRef.current) setCatalogBusy(false);
       }
     },
-    [loadDevices, pushLog]
+    [loadDevices, pushLog, t]
   );
 
   useEffect(() => {
@@ -216,26 +223,27 @@ export default function Repair() {
 
   const startRepair = async () => {
     if (!brand || !series || !device) {
-      setStatusText("请先选择品牌、系列和机型");
-      pushLog("warn", "请先选择品牌、系列和机型");
+      setStatusText(t("repair.status.pickAll"));
+      pushLog("warn", t("repair.log.pickAll"));
       return;
     }
-    const brandLabel = BRANDS.find((b) => b.apiName === brand)?.label ?? brand;
+    const brandOption = BRANDS.find((b) => b.apiName === brand);
+    const brandLabel = brandOption ? t(brandOption.labelKey) : brand;
     setRunning(true);
     setProgress(0);
-    setStatusText("正在查询最新售后包...");
-    pushLog("info", `[Cloud] ${brandLabel} / ${series} / ${device} · 正在查询最新售后包`);
+    setStatusText(t("repair.status.querying"));
+    pushLog("info", t("repair.log.querying", { brand: brandLabel, series, device }));
     try {
       const r = await api.repairRun({ brand, series, device });
-      if (!r.ok) throw new Error(r.error || "修复任务受理失败");
+      if (!r.ok) throw new Error(r.error || t("repair.error.acceptFailed"));
       watchdogRef.current?.clear();
       watchdogRef.current = startDoneWatchdog("repair", onWatchdogTimeout);
       // The backend runs the long task asynchronously; repair.done owns the final state.
-      setStatusText("修复任务已启动 · 等待后台流程完成");
-      pushLog("info", "[Task] 修复任务已受理，等待后台执行与完成事件");
+      setStatusText(t("repair.status.started"));
+      pushLog("info", t("repair.log.accepted"));
     } catch (e) {
       pushLog("error", `[Error] ${(e as Error).message}`);
-      setStatusText("Super 修复失败 · 未通过安全校验时不会刷写");
+      setStatusText(t("repair.status.repairFailed"));
       setRunning(false);
     }
   };
@@ -245,12 +253,12 @@ export default function Repair() {
     const req = confirmReq;
     try {
       const r = (await api.repairConfirmResolve(req.requestId, allow)) as { ok?: boolean; error?: string };
-      if (r?.ok === false) throw new Error(r.error || "确认请求已失效");
+      if (r?.ok === false) throw new Error(r.error || t("repair.error.confirmExpired"));
       setConfirmReq(null);
-      pushLog(allow ? "warn" : "info", allow ? "用户已确认机型无误，继续修复" : "用户取消，设备未发生写入");
+      pushLog(allow ? "warn" : "info", allow ? t("repair.log.userConfirmed") : t("repair.log.userCanceled"));
     } catch (e) {
       // Keep the dialog open so the user can retry instead of leaving the backend waiting.
-      pushLog("error", `确认失败：${(e as Error).message}`);
+      pushLog("error", t("repair.log.confirmFailed", { error: (e as Error).message }));
     }
   };
 
@@ -259,12 +267,10 @@ export default function Repair() {
   return (
     <div className="mx-auto max-w-[1400px] px-6 py-6">
       {/* Header */}
-      <div className="mb-6 flex items-start justify-between">
+      <div className="mb-4 flex items-start justify-between">
         <div>
-          <h1 className="page-title">脱机修补</h1>
-          <p className="page-subtitle">
-            Super 真死修复 · 云端售后包提取空 Super 并刷入 Bootloader Fastboot
-          </p>
+          <h1 className="page-title">{t("repair.title")}</h1>
+          <p className="page-subtitle">{t("repair.subtitle")}</p>
         </div>
         <div className="flex items-center gap-3">
           <Chip
@@ -274,10 +280,10 @@ export default function Repair() {
           >
             <MonitorSmartphone size={13} className="mr-1" />
             {fastbootReady == null
-              ? "fastboot 检测中"
+              ? t("repair.chip.detecting")
               : fastbootReady
-                ? "fastboot 就绪"
-                : "fastboot 未就绪"}
+                ? t("repair.chip.ready")
+                : t("repair.chip.notReady")}
           </Chip>
           <Button
             variant="secondary"
@@ -287,28 +293,28 @@ export default function Repair() {
             isPending={catalogBusy}
           >
             <RefreshCw size={14} />
-            刷新列表
+            {t("repair.button.refresh")}
           </Button>
         </div>
       </div>
 
-      <div className="flex min-h-0 flex-1 flex-col gap-4">
-        <div className="grid grid-cols-[minmax(0,1fr)_320px] gap-4">
+      <div className="flex min-h-0 flex-1 flex-col gap-3">
+        <div className="grid grid-cols-[minmax(0,1fr)_320px] gap-3">
           {/* Primary column: device model selection and repair actions */}
           <Card>
             <Card.Header className="flex flex-wrap items-center justify-between gap-2">
               <h2 className="card__title flex items-center gap-2 text-[15px]">
-                <Wrench size={16} className="text-accent" /> 售后包机型
+                <Wrench size={16} className="text-accent" /> {t("repair.card.catalog")}
               </h2>
               <p className="text-[12px] text-foreground/50">
-                查最新售后包 → 提取 Super 定义 → Fastboot 预检 → 生成并刷入空 super
+                {t("repair.card.catalogHint")}
               </p>
             </Card.Header>
             <Card.Content className="flex flex-col gap-5">
               {/* Three-level model selection: three selects on the same row */}
               <div className="grid grid-cols-3 gap-3">
                 <div className="flex min-w-0 flex-col gap-1.5">
-                  <Label>品牌</Label>
+                  <Label>{t("repair.label.brand")}</Label>
                   <Select
                     value={brand}
                     onChange={(k) => setBrand(String(k ?? ""))}
@@ -323,7 +329,7 @@ export default function Repair() {
                       <ListBox>
                         {BRANDS.map((b) => (
                           <ListBox.Item key={b.apiName} id={b.apiName}>
-                            {b.label}
+                            {t(b.labelKey)}
                           </ListBox.Item>
                         ))}
                       </ListBox>
@@ -331,11 +337,11 @@ export default function Repair() {
                   </Select>
                 </div>
                 <div className="flex min-w-0 flex-col gap-1.5">
-                  <Label>售后包系列</Label>
+                  <Label>{t("repair.label.series")}</Label>
                   <Select
                     value={series}
                     onChange={(k) => onSeriesChange(String(k ?? ""))}
-                    placeholder={catalogBusy ? "加载中…" : seriesList.length === 0 ? "无系列" : "选择系列"}
+                    placeholder={catalogBusy ? t("repair.placeholder.loading") : seriesList.length === 0 ? t("repair.placeholder.noSeries") : t("repair.placeholder.selectSeries")}
                     isDisabled={busy || seriesList.length === 0}
                     fullWidth
                     className="text-[12.5px]"
@@ -355,11 +361,11 @@ export default function Repair() {
                   </Select>
                 </div>
                 <div className="flex min-w-0 flex-col gap-1.5">
-                  <Label>机型</Label>
+                  <Label>{t("repair.label.model")}</Label>
                   <Select
                     value={device}
                     onChange={(k) => setDevice(String(k ?? ""))}
-                    placeholder={catalogBusy ? "加载中…" : deviceList.length === 0 ? "无机型" : "选择机型"}
+                    placeholder={catalogBusy ? t("repair.placeholder.loading") : deviceList.length === 0 ? t("repair.placeholder.noModel") : t("repair.placeholder.selectModel")}
                     isDisabled={busy || deviceList.length === 0}
                     fullWidth
                     className="text-[12.5px]"
@@ -387,16 +393,16 @@ export default function Repair() {
                     <AlertTriangle size={15} />
                   </Alert.Indicator>
                   <Alert.Content>
-                    <Alert.Title>Super 容量不一致</Alert.Title>
+                    <Alert.Title>{t("repair.alert.title")}</Alert.Title>
                     <Alert.Description>{confirmReq.message}</Alert.Description>
                     <div className="mt-2.5 flex gap-2">
                       <Button variant="primary" size="sm" onPress={() => resolveConfirm(true)}>
                         <Check size={13} />
-                        确认机型无误，继续
+                        {t("repair.alert.confirm")}
                       </Button>
                       <Button variant="secondary" size="sm" onPress={() => resolveConfirm(false)}>
                         <X size={13} />
-                        取消
+                        {t("common.cancel")}
                       </Button>
                     </div>
                   </Alert.Content>
@@ -415,7 +421,7 @@ export default function Repair() {
                 {({ isPending }) => (
                   <>
                     {isPending ? <Spinner color="current" size="sm" /> : <CloudDownload size={15} />}
-                    {isPending ? "修复中…" : "开始 Super 修复"}
+                    {isPending ? t("repair.button.repairing") : t("repair.button.startRepair")}
                   </>
                 )}
               </Button>
@@ -426,7 +432,7 @@ export default function Repair() {
           <Card>
             <Card.Header>
               <h2 className="card__title flex items-center gap-2 text-[15px]">
-                <Activity size={16} className="text-accent" /> 修复状态
+                <Activity size={16} className="text-accent" /> {t("repair.card.status")}
               </h2>
             </Card.Header>
             <Card.Content className="flex flex-col gap-3">
@@ -435,12 +441,12 @@ export default function Repair() {
                 variant="soft"
                 size="md"
               >
-                {running ? "修复中" : progress >= 100 ? "完成" : "待机"}
+                {running ? t("repair.status.busy") : progress >= 100 ? t("repair.status.done") : t("repair.status.idle")}
               </Chip>
               <p className="text-[12.5px] text-foreground/60">{statusText}</p>
               <div className="border-t border-foreground/10 pt-3 text-[11.5px] leading-relaxed text-foreground/45">
-                空 super 镜像输出至：
-                桌面 / Violet_SuperFix / VioletFix_super.&lt;nvId&gt;.img
+                {t("repair.output.note")}
+                {t("repair.output.path")}
               </div>
             </Card.Content>
           </Card>
@@ -450,7 +456,7 @@ export default function Repair() {
         <Card className="shrink-0">
           <Card.Header className="flex items-center gap-4">
             <h2 className="card__title flex items-center gap-2 text-[15px]">
-              <FileText size={16} className="text-accent" /> 修复日志
+              <FileText size={16} className="text-accent" /> {t("repair.card.log")}
             </h2>
             <div className="flex min-w-0 flex-1 items-center gap-3">
               <ProgressBar
@@ -460,7 +466,7 @@ export default function Repair() {
                 className="min-w-24 flex-1"
               />
               <span className="shrink-0 text-[12px] font-medium text-foreground/55">
-                {running ? `修复中 ${progress.toFixed(0)}%` : progress >= 100 ? "完成" : "待机"}
+                {running ? t("repair.progress.busy", { percent: progress.toFixed(0) }) : progress >= 100 ? t("repair.status.done") : t("repair.status.idle")}
               </span>
             </div>
             <Tooltip delay={0}><Button
@@ -468,18 +474,18 @@ export default function Repair() {
               size="sm"
               isIconOnly
               onPress={() => setLogs([])}
-              aria-label="清空日志"
+              aria-label={t("repair.log.clearAria")}
             >
               <Trash2 size={14} />
-            </Button><Tooltip.Content><p>清空日志</p></Tooltip.Content></Tooltip>
+            </Button><Tooltip.Content><p>{t("repair.log.clearTooltip")}</p></Tooltip.Content></Tooltip>
           </Card.Header>
           <Card.Content className="p-0">
             <div
               ref={logRef}
-              className="mono-log h-48 overflow-y-auto rounded-b-2xl border-t border-foreground/10 bg-foreground/[0.03] p-3 text-[11.5px] leading-relaxed"
+              className="mono-log min-h-24 max-h-48 overflow-y-auto rounded-b-2xl border-t border-foreground/10 bg-foreground/[0.03] p-3 text-[11.5px] leading-relaxed"
             >
               {logs.length === 0 ? (
-                <PageEmpty title="暂无日志" hint="操作日志将在此显示" />
+                <PageEmpty title={t("repair.log.emptyTitle")} hint={t("repair.log.emptyHint")} />
               ) : (
                 logs.map((l, i) => (
                   <p

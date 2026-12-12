@@ -1,14 +1,27 @@
 using System;
 using System.Diagnostics;
 using System.Threading;
+using System.Threading.Tasks;
 using Microsoft.Web.WebView2.Core;
+using VioletToolBox.Core;
 
 namespace WpfApp1
 {
     public partial class WebUIWindow
     {
-        private const string TrustedOrigin = "https://app.violet";
         private static readonly SemaphoreSlim DeviceOperationGate = new(1, 1);
+
+        // Bounded acquisition for short device operations: a busy gate rejects explicitly
+        // instead of waiting indefinitely on another in-flight flash/transfer.
+        private static readonly TimeSpan DeviceOperationGateTimeout = TimeSpan.FromSeconds(15);
+
+        /// <summary>
+        /// Waits up to <see cref="DeviceOperationGateTimeout"/> for the device operation gate.
+        /// Returns false when the timeout elapses (another operation holds the gate) so the
+        /// caller can report "有其它设备操作在进行" instead of blocking silently.
+        /// </summary>
+        private static Task<bool> TryAcquireDeviceOperationGateAsync(CancellationToken ct = default)
+            => DeviceOperationGateAccess.TryAcquireAsync(DeviceOperationGate, DeviceOperationGateTimeout, ct);
 
         /// <summary>
         /// Installs the WebView2 trust boundary before any page is loaded.

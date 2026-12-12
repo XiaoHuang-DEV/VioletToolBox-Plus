@@ -11,33 +11,6 @@ using VioletToolBox.Edl;
 
 namespace OplusEdlTool.Services
 {
-    public enum OplusRwMode
-    {
-        Normal,
-        GptBackup,
-        GptMain1,
-        GptMain2
-    }
-
-    public class PartitionSlice
-    {
-        public ulong StartSector { get; set; }
-        public ulong NumSectors { get; set; }
-        public string Filename { get; set; } = "";
-        public string Label { get; set; } = "";
-        public int PhysicalPartitionNumber { get; set; }
-        public long FileOffset { get; set; }  
-        public long ByteSize { get; set; }    
-    }
-
-    public class LunFirstPartitionInfo
-    {
-        public int Lun { get; set; }
-        public string Filename { get; set; } = "";
-        public string Label { get; set; } = "";
-        public ulong StartSector { get; set; }
-    }
-
     public class EdlService
     {
         private readonly System.Action<string>? onLine;
@@ -58,21 +31,30 @@ namespace OplusEdlTool.Services
         private string FindToolsDir()
         {
             if (ToolsDirCache != null) return ToolsDirCache;
+            // fh_loader.exe and QSaharaServer.exe are proprietary and no longer shipped:
+            // locate the Tools folder first, then name exactly what the user has to add.
+            string? incomplete = null;
             var dir = AppContext.BaseDirectory;
             for (int i = 0; i < 6; i++)
             {
                 var candidate = Path.Combine(dir, "Tools");
                 var full = Path.GetFullPath(candidate);
-                if (Directory.Exists(full) && File.Exists(Path.Combine(full, "fh_loader.exe")))
+                if (Directory.Exists(full))
                 {
-                    ToolsDirCache = full;
-                    return full;
+                    var missing = ProprietaryTools.Missing(full, ProprietaryTools.Edl);
+                    if (missing.Length == 0)
+                    {
+                        ToolsDirCache = full;
+                        return full;
+                    }
+                    incomplete = ProprietaryTools.EdlMissingMessage(full, missing);
                 }
                 var parent = Directory.GetParent(dir);
                 if (parent == null) break;
                 dir = parent.FullName;
             }
-            throw new DirectoryNotFoundException("Tools folder not found. Please ensure fh_loader.exe, QSaharaServer.exe, lsusb.exe are in the Tools folder.");
+            throw new DirectoryNotFoundException(incomplete
+                ?? ProprietaryTools.EdlMissingMessage(Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "Tools")), ProprietaryTools.Edl));
         }
         private string GetWorkDir()
         {
@@ -109,10 +91,37 @@ namespace OplusEdlTool.Services
         }
         public async Task<bool> SendProgrammerAsync(string port, string devprgPath, CancellationToken cancellationToken = default)
         {
+            // Multi-image Sahara manifest (sahara_config.xml) maps each image_id to a
+            // local file; a raw programmer image keeps the legacy single-file branch.
+            if (SaharaProgrammerManifest.IsManifest(devprgPath))
+            {
+                var images = SaharaProgrammerManifest.Load(devprgPath);
+                return await SendProgrammerManifestAsync(port, images, cancellationToken);
+            }
+            return await SendProgrammerSingleAsync(port, devprgPath, cancellationToken);
+        }
+
+        private async Task<bool> SendProgrammerSingleAsync(string port, string devprgPath, CancellationToken cancellationToken = default)
+        {
             var tools = FindToolsDir();
             var workDir = GetWorkDir();
             var device = BuildDevicePath(port);
             var args = $"-p \"{device}\" -s 13:\"{devprgPath}\"";
+            var res = await ProcessRunner.RunAsync(Path.Combine(tools, "QSaharaServer.exe"), args, workDir, onLine, onPercent,
+                cancellationToken: cancellationToken);
+            return res.Item1 == 0;
+        }
+
+        /// <summary>
+        /// Sends a Sahara programmer set described by a manifest: QSaharaServer receives
+        /// one -s image_id:"path" pair per manifest image instead of the fixed image_id 13.
+        /// </summary>
+        public async Task<bool> SendProgrammerManifestAsync(string port, IReadOnlyList<SaharaProgrammerImage> images, CancellationToken cancellationToken = default)
+        {
+            var tools = FindToolsDir();
+            var workDir = GetWorkDir();
+            var device = BuildDevicePath(port);
+            var args = $"-p \"{device}\" {SaharaProgrammerManifest.BuildArguments(images)}";
             var res = await ProcessRunner.RunAsync(Path.Combine(tools, "QSaharaServer.exe"), args, workDir, onLine, onPercent,
                 cancellationToken: cancellationToken);
             return res.Item1 == 0;
@@ -551,42 +560,6 @@ namespace OplusEdlTool.Services
             return partitions;
         }
         
-        private string? GenerateSinglePartitionXml(string sourceXmlPath, string targetLabel, string workDir)
-        {
-            try
-            {
-                var doc = System.Xml.Linq.XDocument.Load(sourceXmlPath);
-                var dataElement = doc.Element("data");
-                if (dataElement == null) return null;
-                
-                var programs = dataElement.Elements("program").ToList();
-                var toRemove = new List<System.Xml.Linq.XElement>();
-                
-                foreach (var program in programs)
-                {
-                    var label = program.Attribute("label")?.Value ?? "";
-                    if (!label.Equals(targetLabel, StringComparison.OrdinalIgnoreCase) &&
-                        !label.Equals("PrimaryGPT", StringComparison.OrdinalIgnoreCase) &&
-                        !label.Equals("BackupGPT", StringComparison.OrdinalIgnoreCase))
-                    {
-                        toRemove.Add(program);
-                    }
-                }
-                
-                foreach (var elem in toRemove)
-                {
-                    elem.Remove();
-                }
-                
-                var outputPath = Path.Combine(workDir, $"single_{targetLabel}_{Guid.NewGuid():N}.xml");
-                doc.Save(outputPath);
-                return outputPath;
-            }
-            catch
-            {
-                return null;
-            }
-        }
         public async Task<bool> WritePatchXmlAsync(
             string port,
             string patchXmlPath,
@@ -1199,440 +1172,6 @@ namespace OplusEdlTool.Services
             {
                 try { File.Delete(xmlPath); } catch { }
             }
-        }
-
-        private const long CHUNK_SIZE_64MB = 64 * 1024 * 1024; 
-        private const int MODE_DETECT_DELAY_MS = 200; 
-
-        public async Task<OplusRwMode> DetectRwModeAsync(string port, CancellationToken cancellationToken = default)
-        {
-            var (rwmode, gptmainMode) = await TestRwModeAsync(port, cancellationToken);
-            await Task.Delay(MODE_DETECT_DELAY_MS, cancellationToken);
-            
-            if (rwmode == "oplus_gptbackup")
-                return OplusRwMode.GptBackup;
-            else if (rwmode == "oplus_gptmain" && gptmainMode == "1")
-                return OplusRwMode.GptMain1;
-            else if (rwmode == "oplus_gptmain" && gptmainMode == "2")
-                return OplusRwMode.GptMain2;
-            else
-                return OplusRwMode.Normal;
-        }
-
-        private static string GetRwModeParam(OplusRwMode mode)
-        {
-            return mode switch
-            {
-                OplusRwMode.GptBackup => "oplus_gptbackup",
-                OplusRwMode.GptMain1 => "oplus_gptmain",
-                OplusRwMode.GptMain2 => "oplus_gptmain",
-                _ => ""
-            };
-        }
-
-        public Dictionary<int, LunFirstPartitionInfo> ParseLunFirstPartitions(List<string> xmlPaths, OplusRwMode mode)
-        {
-            var result = new Dictionary<int, LunFirstPartitionInfo>();
-            ulong targetSector = mode == OplusRwMode.GptMain1 ? 6UL : 35UL;
-            
-            foreach (var xmlPath in xmlPaths)
-            {
-                try
-                {
-                    if (!File.Exists(xmlPath)) continue;
-                    var doc = System.Xml.Linq.XDocument.Load(xmlPath);
-                    var programs = doc.Descendants("program");
-                    
-                    foreach (var program in programs)
-                    {
-                        var label = program.Attribute("label")?.Value ?? "";
-                        var filename = program.Attribute("filename")?.Value ?? "";
-                        var ppnStr = program.Attribute("physical_partition_number")?.Value ?? "0";
-                        var startSectorStr = program.Attribute("start_sector")?.Value ?? "0";
-                        if (label == "PrimaryGPT" || label == "BackupGPT") continue;
-                        
-                        if (!int.TryParse(ppnStr, out int lun)) continue;
-                        if (!ulong.TryParse(startSectorStr, out ulong startSector)) continue;
-                        if (startSector == targetSector && !result.ContainsKey(lun))
-                        {
-                            result[lun] = new LunFirstPartitionInfo
-                            {
-                                Lun = lun,
-                                Filename = filename,
-                                Label = label,
-                                StartSector = startSector
-                            };
-                            onLine?.Invoke($"[Mode] LUN {lun} first partition: {label} (filename={filename}, start_sector={startSector})");
-                        }
-                    }
-                }
-                catch (Exception ex)
-                {
-                    onLine?.Invoke($"[Warning] Failed to parse {Path.GetFileName(xmlPath)}: {ex.Message}");
-                }
-            }
-            
-            return result;
-        }
-
-        public List<PartitionSlice> GeneratePartitionSlices(
-            PartitionXmlInfo partition,
-            int sectorSize,
-            OplusRwMode mode,
-            LunFirstPartitionInfo? lunFirstPartition)
-        {
-            var slices = new List<PartitionSlice>();
-            var lun = partition.physicalPartitionNumber;
-            ulong specialSector = mode == OplusRwMode.GptMain1 ? 6UL : 34UL;
-            ulong afterSpecialSector = specialSector + 1; 
-            ulong partStart = partition.startSector;
-            ulong partEnd = partition.startSector + partition.numPartitionSectors; 
-            ulong currentSector = partStart;
-            long currentFileOffset = 0;
-            
-            while (currentSector < partEnd)
-            {
-                ulong sliceStart = currentSector;
-                ulong sliceEnd;
-                string filename;
-                string label;
-                int ppn = lun;
-                
-                if (mode == OplusRwMode.GptBackup)
-                {
-                    ulong maxSectors = (ulong)(CHUNK_SIZE_64MB / sectorSize);
-                    sliceEnd = Math.Min(currentSector + maxSectors, partEnd);
-                    filename = $"gpt_backup{lun}.bin";
-                    label = "BackupGPT";
-                }
-                else if (mode == OplusRwMode.GptMain1 || mode == OplusRwMode.GptMain2)
-                {
-                    if (currentSector == specialSector)
-                    {
-                        sliceEnd = currentSector + 1;
-                        if (lunFirstPartition != null)
-                        {
-                            filename = lunFirstPartition.Filename;
-                            label = lunFirstPartition.Label;
-                            ppn = lunFirstPartition.Lun;
-                        }
-                        else
-                        {
-                            filename = partition.filename;
-                            label = partition.label;
-                        }
-                    }
-                    else if (currentSector < specialSector)
-                    {
-                        sliceEnd = Math.Min(specialSector, partEnd);
-                        filename = $"gptmain{lun}.bin";
-                        label = "PrimaryGPT";
-                    }
-                    else
-                    {
-                        ulong maxSectors = (ulong)(CHUNK_SIZE_64MB / sectorSize);
-                        sliceEnd = Math.Min(currentSector + maxSectors, partEnd);
-                        filename = $"gptmain{lun}.bin";
-                        label = "PrimaryGPT";
-                    }
-                }
-                else
-                {
-                    ulong maxSectors = (ulong)(CHUNK_SIZE_64MB / sectorSize);
-                    sliceEnd = Math.Min(currentSector + maxSectors, partEnd);
-                    filename = partition.filename;
-                    label = partition.label;
-                }
-                
-                ulong numSectors = sliceEnd - sliceStart;
-                long byteSize = (long)numSectors * sectorSize;
-                
-                slices.Add(new PartitionSlice
-                {
-                    StartSector = sliceStart,
-                    NumSectors = numSectors,
-                    Filename = filename,
-                    Label = label,
-                    PhysicalPartitionNumber = ppn,
-                    FileOffset = currentFileOffset,
-                    ByteSize = byteSize
-                });
-                
-                currentSector = sliceEnd;
-                currentFileOffset += byteSize;
-            }
-            
-            return slices;
-        }
-
-        private async Task<bool> FlashGptPartitionsAsync(
-            string port,
-            List<string> xmlPaths,
-            string searchPath,
-            OplusRwMode mode,
-            CancellationToken cancellationToken)
-        {
-            var tools = FindToolsDir();
-            var workDir = GetWorkDir();
-            var device = BuildDevicePath(port);
-            var fhLoader = Path.Combine(tools, "fh_loader.exe");
-            var sectorSize = StorageType == "emmc" ? 512 : 4096;
-            var rwmodeParam = GetRwModeParam(mode);
-            
-            var gptPartitions = new List<(PartitionXmlInfo partition, string xmlPath)>();
-            
-            foreach (var xmlPath in xmlPaths)
-            {
-                try
-                {
-                    if (!File.Exists(xmlPath)) continue;
-                    var doc = System.Xml.Linq.XDocument.Load(xmlPath);
-                    var programs = doc.Descendants("program");
-                    
-                    foreach (var program in programs)
-                    {
-                        var label = program.Attribute("label")?.Value ?? "";
-                        if (label != "PrimaryGPT" && label != "BackupGPT") continue;
-                        
-                        var filename = program.Attribute("filename")?.Value ?? "";
-                        var ppnStr = program.Attribute("physical_partition_number")?.Value ?? "0";
-                        var startSectorStr = program.Attribute("start_sector")?.Value ?? "0";
-                        var numSectorsStr = program.Attribute("num_partition_sectors")?.Value ?? "0";
-                        
-                        if (!int.TryParse(ppnStr, out int lun)) continue;
-                        if (!ulong.TryParse(startSectorStr, out ulong startSector)) continue;
-                        if (!ulong.TryParse(numSectorsStr, out ulong numSectors)) continue;
-                        
-                        gptPartitions.Add((new PartitionXmlInfo
-                        {
-                            label = label,
-                            filename = filename,
-                            physicalPartitionNumber = lun,
-                            startSector = startSector,
-                            numPartitionSectors = numSectors
-                        }, xmlPath));
-                    }
-                }
-                catch (Exception ex)
-                {
-                    // Log rather than swallow: a single GPT XML parse failure would miss flashing the corresponding partition
-                    try
-                    {
-                        var logFile = Path.Combine(workDir, "flash_full_log.txt");
-                        await File.AppendAllTextAsync(logFile, $"\n[EDL] GPT XML 解析失败: {xmlPath} :: {ex.Message}");
-                    }
-                    catch { }
-                }
-            }
-            
-            foreach (var (partition, xmlPath) in gptPartitions)
-            {
-                if (cancellationToken.IsCancellationRequested) return false;
-                
-                var lun = partition.physicalPartitionNumber;
-                
-                string? gptFilePath = null;
-                string gptFilename;
-                
-                if (mode == OplusRwMode.GptMain1 || mode == OplusRwMode.GptMain2)
-                {
-                    var gptmainPath = Path.Combine(searchPath, $"gptmain{lun}.bin");
-                    var gptBackupPath = Path.Combine(searchPath, $"gpt_backup{lun}.bin");
-                    
-                    if (File.Exists(gptmainPath))
-                    {
-                        gptFilePath = gptmainPath;
-                        gptFilename = $"gptmain{lun}.bin";
-                    }
-                    else if (File.Exists(gptBackupPath))
-                    {
-                        gptFilePath = gptBackupPath;
-                        gptFilename = $"gpt_backup{lun}.bin";
-                        onLine?.Invoke($"[Info] gptmain{lun}.bin not found, using gpt_backup{lun}.bin");
-                    }
-                    else
-                    {
-                        var origPath = Path.Combine(searchPath, partition.filename);
-                        if (File.Exists(origPath))
-                        {
-                            gptFilePath = origPath;
-                            gptFilename = partition.filename;
-                        }
-                        else
-                        {
-                            onLine?.Invoke($"[Skip] GPT file not found for LUN {lun}");
-                            continue;
-                        }
-                    }
-                }
-                else
-                {
-                    var gptBackupPath = Path.Combine(searchPath, $"gpt_backup{lun}.bin");
-                    var gptmainPath = Path.Combine(searchPath, $"gptmain{lun}.bin");
-                    
-                    if (File.Exists(gptBackupPath))
-                    {
-                        gptFilePath = gptBackupPath;
-                        gptFilename = $"gpt_backup{lun}.bin";
-                    }
-                    else if (File.Exists(gptmainPath))
-                    {
-                        gptFilePath = gptmainPath;
-                        gptFilename = $"gptmain{lun}.bin";
-                    }
-                    else
-                    {
-                        var origPath = Path.Combine(searchPath, partition.filename);
-                        if (File.Exists(origPath))
-                        {
-                            gptFilePath = origPath;
-                            gptFilename = partition.filename;
-                        }
-                        else
-                        {
-                            onLine?.Invoke($"[Skip] GPT file not found for LUN {lun}");
-                            continue;
-                        }
-                    }
-                }
-                
-                onLine?.Invoke($"Flashing GPT: {partition.label} LUN{lun} ({gptFilename})");
-                
-                string spoofFilename;
-                string spoofLabel;
-                
-                if (mode == OplusRwMode.GptBackup)
-                {
-                    spoofFilename = $"gpt_backup{lun}.bin";
-                    spoofLabel = "BackupGPT";
-                }
-                else
-                {
-                    spoofFilename = $"gptmain{lun}.bin";
-                    spoofLabel = "PrimaryGPT";
-                }
-                
-                var spoofFilePath = Path.Combine(workDir, spoofFilename);
-                try
-                {
-                    File.Copy(gptFilePath, spoofFilePath, true);
-                }
-                catch (Exception ex)
-                {
-                    onLine?.Invoke($"[Error] Failed to copy GPT file: {ex.Message}");
-                    return false;
-                }
-                
-                var fileSize = new FileInfo(gptFilePath).Length;
-                var numSectors = (fileSize + sectorSize - 1) / sectorSize;
-                
-                var xmlContent = $"<?xml version=\"1.0\" ?><data>" +
-                    $"<program SECTOR_SIZE_IN_BYTES=\"{sectorSize}\" " +
-                    $"filename=\"{spoofFilename}\" " +
-                    $"label=\"{spoofLabel}\" " +
-                    $"num_partition_sectors=\"{numSectors}\" " +
-                    $"physical_partition_number=\"{lun}\" " +
-                    $"sparse=\"false\" " +
-                    $"start_sector=\"{partition.startSector}\" />" +
-                    $"</data>";
-                
-                var tempXmlPath = Path.Combine(workDir, $"gpt_{lun}_{Guid.NewGuid():N}.xml");
-                await File.WriteAllTextAsync(tempXmlPath, xmlContent, cancellationToken);
-                
-                var rwmodeArg = string.IsNullOrEmpty(rwmodeParam) ? "" : $"--special_rw_mode={rwmodeParam}";
-                var args = $"--port=\"{device}\" --memoryname={StorageType} " +
-                    $"--search_path=\"{workDir}\" " +
-                    $"--sendxml=\"{tempXmlPath}\" " +
-                    $"--mainoutputdir=\"{workDir}\" " +
-                    $"--skip_configure --showpercentagecomplete {rwmodeArg} --noprompt";
-                
-                var res = await ProcessRunner.RunAsync(fhLoader, args, workDir, onLine, onPercent,
-                    cancellationToken: cancellationToken);
-
-                try { File.Delete(tempXmlPath); } catch { }
-                try { File.Delete(spoofFilePath); } catch { }
-                
-                if (res.Item1 != 0)
-                {
-                    onLine?.Invoke($"[Error] Failed to flash GPT LUN{lun}");
-                    return false;
-                }
-            }
-            
-            return true;
-        }
-
-        private async Task<bool> FlashSliceAsync(
-            string fhLoader,
-            string device,
-            string workDir,
-            string searchPath,
-            string sourceFilePath,
-            PartitionSlice slice,
-            int sectorSize,
-            string rwmodeParam,
-            CancellationToken cancellationToken)
-        {
-            var spoofFilePath = Path.Combine(workDir, slice.Filename);
-            long remaining = slice.ByteSize;
-            
-            try
-            {
-                using (var sourceStream = new FileStream(sourceFilePath, FileMode.Open, FileAccess.Read, FileShare.Read))
-                using (var destStream = new FileStream(spoofFilePath, FileMode.Create, FileAccess.Write))
-                {
-                    sourceStream.Seek(slice.FileOffset, SeekOrigin.Begin);
-                    var buffer = new byte[1024 * 1024]; 
-                    while (remaining > 0)
-                    {
-                        var toRead = (int)Math.Min(buffer.Length, remaining);
-                        var read = await sourceStream.ReadAsync(buffer, 0, toRead, cancellationToken);
-                        if (read == 0) break;
-                        await destStream.WriteAsync(buffer, 0, read, cancellationToken);
-                        remaining -= read;
-                    }
-                }
-
-                if (remaining > 0)
-                {
-                    onLine?.Invoke($"[Error] Source truncated for slice {slice.Label}: expected {slice.ByteSize} bytes, read {slice.ByteSize - remaining}.");
-                    if (File.Exists(spoofFilePath)) File.Delete(spoofFilePath);
-                    return false;
-                }
-            }
-            catch (Exception ex)
-            {
-                onLine?.Invoke($"[Error] Failed to extract slice: {ex.Message}");
-                return false;
-            }
-            
-            var xmlContent = $"<?xml version=\"1.0\" ?><data>" +
-                $"<program SECTOR_SIZE_IN_BYTES=\"{sectorSize}\" " +
-                $"filename=\"{slice.Filename}\" " +
-                $"label=\"{slice.Label}\" " +
-                $"num_partition_sectors=\"{slice.NumSectors}\" " +
-                $"physical_partition_number=\"{slice.PhysicalPartitionNumber}\" " +
-                $"sparse=\"false\" " +
-                $"start_sector=\"{slice.StartSector}\" />" +
-                $"</data>";
-            
-            var xmlPath = Path.Combine(workDir, $"slice_{slice.StartSector}_{Guid.NewGuid():N}.xml");
-            await File.WriteAllTextAsync(xmlPath, xmlContent, cancellationToken);
-            
-            var rwmodeArg = string.IsNullOrEmpty(rwmodeParam) ? "" : $"--special_rw_mode={rwmodeParam}";
-            var args = $"--port=\"{device}\" --memoryname={StorageType} " +
-                $"--search_path=\"{workDir}\" " +
-                $"--sendxml=\"{xmlPath}\" " +
-                $"--mainoutputdir=\"{workDir}\" " +
-                $"--skip_configure --showpercentagecomplete {rwmodeArg} --noprompt";
-            
-            var res = await ProcessRunner.RunAsync(fhLoader, args, workDir, onLine, onPercent,
-                cancellationToken: cancellationToken);
-
-            try { File.Delete(xmlPath); } catch { }
-            try { File.Delete(spoofFilePath); } catch { }
-            
-            return res.Item1 == 0;
         }
     }
 }

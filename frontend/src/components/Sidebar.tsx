@@ -12,47 +12,62 @@ import {
   AppWindow,
   Smartphone,
   FileArchive,
+  FileCode2,
   DatabaseBackup,
   Download,
   CloudDownload,
+  ShieldCheck,
   Info,
   ChevronDown,
   Flashlight,
+  KeyRound,
 } from "lucide-react";
 import { useState } from "react";
 import { Button } from "@heroui/react";
+import { useI18n, type I18nKey } from "../i18n";
 
 export interface NavItem {
   key: string;
-  label: string;
+  /** Dictionary key for the visible label; resolved at render so the language switch applies. */
+  labelKey: I18nKey;
   icon: React.ReactNode;
-  group?: string;
+  /** Dictionary key for the section this item belongs to. */
+  groupKey: I18nKey;
 }
 
 export const NAV_ITEMS: NavItem[] = [
-  { key: "home", label: "主页", icon: <Home size={17} />, group: "常用" },
-  { key: "cast", label: "投屏", icon: <MonitorPlay size={17} />, group: "常用" },
-  { key: "ai", label: "Agent接入", icon: <PlugZap size={17} />, group: "常用" },
-  { key: "basic-flash", label: "基本刷入", icon: <Zap size={17} />, group: "刷写功能" },
-  { key: "visual-flash", label: "可视刷写", icon: <Eye size={17} />, group: "刷写功能" },
-  { key: "ouga-flash", label: "欧加线刷", icon: <Wrench size={17} />, group: "刷写功能" },
-  { key: "oplus-edl", label: "欧加EDL", icon: <Cpu size={17} />, group: "刷写功能" },
-  { key: "generic-edl", label: "通用EDL", icon: <Cpu size={17} />, group: "刷写功能" },
-  { key: "coloros", label: "降级助手", icon: <ArrowDownToLine size={17} />, group: "刷写功能" },
-  { key: "module", label: "模块专区", icon: <Flashlight size={17} />, group: "实用功能" },
-  { key: "download", label: "断点续传", icon: <Download size={17} />, group: "实用功能" },
-  { key: "transfer", label: "文件传输", icon: <HardDrive size={17} />, group: "实用功能" },
-  { key: "repair", label: "脱机修补", icon: <RefreshCcw size={17} />, group: "实用功能" },
-  { key: "app-mgr", label: "应用管理", icon: <AppWindow size={17} />, group: "实用功能" },
-  { key: "android", label: "安卓通用", icon: <Smartphone size={17} />, group: "实用功能" },
-  { key: "payload", label: "Payload", icon: <FileArchive size={17} />, group: "实用功能" },
-  { key: "backup", label: "备份助手", icon: <DatabaseBackup size={17} />, group: "实用功能" },
-  { key: "download-zone", label: "下载专区", icon: <Download size={17} />, group: "刷机资源" },
-  { key: "rom", label: "Rom专区", icon: <CloudDownload size={17} />, group: "刷机资源" },
-  { key: "about", label: "关于", icon: <Info size={17} />, group: "关于" },
+  { key: "home", labelKey: "nav.home", icon: <Home size={17} />, groupKey: "nav.group.common" },
+  { key: "cast", labelKey: "nav.cast", icon: <MonitorPlay size={17} />, groupKey: "nav.group.common" },
+  { key: "ai", labelKey: "nav.ai", icon: <PlugZap size={17} />, groupKey: "nav.group.common" },
+  { key: "basic-flash", labelKey: "nav.basicFlash", icon: <Zap size={17} />, groupKey: "nav.group.flash" },
+  { key: "visual-flash", labelKey: "nav.visualFlash", icon: <Eye size={17} />, groupKey: "nav.group.flash" },
+  { key: "ouga-flash", labelKey: "nav.ougaFlash", icon: <Wrench size={17} />, groupKey: "nav.group.flash" },
+  { key: "ouga-tools", labelKey: "nav.ougaTools", icon: <FileCode2 size={17} />, groupKey: "nav.group.flash" },
+  { key: "oplus-edl", labelKey: "nav.oplusEdl", icon: <Cpu size={17} />, groupKey: "nav.group.flash" },
+  { key: "generic-edl", labelKey: "nav.genericEdl", icon: <Cpu size={17} />, groupKey: "nav.group.flash" },
+  { key: "coloros", labelKey: "nav.coloros", icon: <ArrowDownToLine size={17} />, groupKey: "nav.group.flash" },
+  { key: "module", labelKey: "nav.module", icon: <Flashlight size={17} />, groupKey: "nav.group.tools" },
+  { key: "download", labelKey: "nav.download", icon: <Download size={17} />, groupKey: "nav.group.tools" },
+  { key: "transfer", labelKey: "nav.transfer", icon: <HardDrive size={17} />, groupKey: "nav.group.tools" },
+  { key: "repair", labelKey: "nav.repair", icon: <RefreshCcw size={17} />, groupKey: "nav.group.tools" },
+  { key: "root-patch", labelKey: "nav.rootPatch", icon: <KeyRound size={17} />, groupKey: "nav.group.tools" },
+  { key: "avb-tools", labelKey: "nav.avbTools", icon: <ShieldCheck size={17} />, groupKey: "nav.group.tools" },
+  { key: "app-mgr", labelKey: "nav.appMgr", icon: <AppWindow size={17} />, groupKey: "nav.group.tools" },
+  { key: "android", labelKey: "nav.android", icon: <Smartphone size={17} />, groupKey: "nav.group.tools" },
+  { key: "payload", labelKey: "nav.payload", icon: <FileArchive size={17} />, groupKey: "nav.group.tools" },
+  { key: "backup", labelKey: "nav.backup", icon: <DatabaseBackup size={17} />, groupKey: "nav.group.tools" },
+  { key: "download-zone", labelKey: "nav.downloadZone", icon: <Download size={17} />, groupKey: "nav.group.resources" },
+  { key: "rom", labelKey: "nav.rom", icon: <CloudDownload size={17} />, groupKey: "nav.group.resources" },
+  { key: "about", labelKey: "nav.about", icon: <Info size={17} />, groupKey: "nav.group.about" },
 ];
 
-const GROUP_ORDER = ["常用", "刷写功能", "实用功能", "刷机资源", "关于"];
+const GROUP_ORDER: I18nKey[] = [
+  "nav.group.common",
+  "nav.group.flash",
+  "nav.group.tools",
+  "nav.group.resources",
+  "nav.group.about",
+];
 
 export default function Sidebar({
   active,
@@ -61,15 +76,16 @@ export default function Sidebar({
   active: string;
   onSelect: (key: string) => void;
 }) {
+  const { t } = useI18n();
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({
-    刷写功能: false,
-    实用功能: false,
-    刷机资源: false,
+    "nav.group.flash": false,
+    "nav.group.tools": false,
+    "nav.group.resources": false,
   });
 
-  const groups = GROUP_ORDER.map((g) => ({
-    name: g,
-    items: NAV_ITEMS.filter((i) => i.group === g),
+  const groups = GROUP_ORDER.map((groupKey) => ({
+    groupKey,
+    items: NAV_ITEMS.filter((i) => i.groupKey === groupKey),
   }));
 
   const isActive = (key: string) => key === active;
@@ -80,12 +96,12 @@ export default function Sidebar({
         <div className="flex flex-col gap-3">
           {groups.map((g) => {
             const expandable = g.items.length > 0;
-            const isCollapsed = collapsed[g.name];
+            const isCollapsed = collapsed[g.groupKey];
             const showItems = !expandable || !isCollapsed;
             return (
-              <div key={g.name}>
+              <div key={g.groupKey}>
                 <div className="flex items-center justify-between px-2 pb-1.5 pt-1">
-                  <span className="nav-section-title">{g.name}</span>
+                  <span className="nav-section-title">{t(g.groupKey)}</span>
                   {expandable && (
                     <Button
                       isIconOnly
@@ -93,9 +109,13 @@ export default function Sidebar({
                       size="sm"
                       className="h-5 w-5 min-w-0 rounded-md p-0 text-foreground/40 hover:bg-foreground/5 hover:text-foreground"
                       onPress={() =>
-                        setCollapsed((c) => ({ ...c, [g.name]: !c[g.name] }))
+                        setCollapsed((c) => ({ ...c, [g.groupKey]: !c[g.groupKey] }))
                       }
-                      aria-label={isCollapsed ? `展开${g.name}` : `折叠${g.name}`}
+                      aria-label={
+                        isCollapsed
+                          ? t("nav.expand", { group: t(g.groupKey) })
+                          : t("nav.collapse", { group: t(g.groupKey) })
+                      }
                     >
                       <ChevronDown
                         size={13}
@@ -118,7 +138,7 @@ export default function Sidebar({
                         }`}
                       >
                         <span className="nav-item__icon">{item.icon}</span>
-                        <span className="truncate">{item.label}</span>
+                        <span className="truncate">{t(item.labelKey)}</span>
                       </Button>
                     ))}
                   </div>

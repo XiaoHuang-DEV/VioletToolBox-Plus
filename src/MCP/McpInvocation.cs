@@ -59,7 +59,19 @@ internal static class McpInvocation
                 string.Join(", ", filtered.DroppedKeys));
         }
 
-        object? result = await bridge(bridgeMethod, filtered.Arguments);
+        object? result;
+        try
+        {
+            result = await bridge(bridgeMethod, filtered.Arguments);
+        }
+        catch (Exception ex)
+        {
+            // Keep the protocol call successful and surface a sanitized envelope:
+            // the MCP framework otherwise replaces the message with a generic
+            // "An error occurred invoking ..." and the caller cannot act on it.
+            Console.Error.WriteLine($"[mcp] tool '{toolName}' failed: {ex}");
+            return new { ok = false, error = BridgeErrorText.Sanitize(ex.Message) };
+        }
         return result ?? new { ok = true };
     }
 }

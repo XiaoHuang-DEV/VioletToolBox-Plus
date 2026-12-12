@@ -211,6 +211,15 @@ namespace OplusEdlTool.Services
             var outputPath = Path.Combine(imagesDir, "super.img");
             var completed = false;
             Directory.CreateDirectory(rawDir);
+
+            // Keep child tool scratch on the firmware drive: redirect the child's TEMP/TMP/TMPDIR
+            // to the per-run raw directory instead of inheriting the system temp folder.
+            var tempEnv = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["TEMP"] = rawDir,
+                ["TMP"] = rawDir,
+                ["TMPDIR"] = rawDir
+            };
             var partitionsWithPath = config.Partitions.Where(p => !string.IsNullOrEmpty(p.Path)).ToList();
             int totalPartitions = partitionsWithPath.Count;
             int currentIndex = 0;
@@ -246,7 +255,7 @@ namespace OplusEdlTool.Services
                     _onLog?.Invoke($"Converting {imgFileName}...");
                     _onProgress?.Invoke((currentIndex * 50) / totalPartitions);
 
-                    var success = await RunProcessAsync(localSimg2img, new[] { imgPath, rawPath }, rawDir, _cts.Token);
+                    var success = await RunProcessAsync(localSimg2img, new[] { imgPath, rawPath }, rawDir, tempEnv, _cts.Token);
                     
                     if (success && File.Exists(rawPath) && new FileInfo(rawPath).Length > 0)
                     {
@@ -283,7 +292,7 @@ namespace OplusEdlTool.Services
                 var lpmakeArgs = BuildLpmakeArgs(config, rawByName, outputPath);
 
                 _onLog?.Invoke($"Running lpmake with {rawByName.Count} partitions...");
-                var mergeSuccess = await RunProcessAsync(localLpmake, lpmakeArgs, imagesDir, _cts.Token);
+                var mergeSuccess = await RunProcessAsync(localLpmake, lpmakeArgs, imagesDir, tempEnv, _cts.Token);
 
                 if (mergeSuccess && File.Exists(outputPath) && new FileInfo(outputPath).Length > 0)
                 {
@@ -465,6 +474,7 @@ namespace OplusEdlTool.Services
         }
 
         private async Task<bool> RunProcessAsync(string fileName, IReadOnlyList<string> arguments, string workingDir,
+            IReadOnlyDictionary<string, string>? envOverrides = null,
             CancellationToken cancellationToken = default)
         {
             try
@@ -476,6 +486,7 @@ namespace OplusEdlTool.Services
                         if (ProcessRunner.VerboseLogging)
                             _onLog?.Invoke($"[tool] {line}");
                     },
+                    envOverrides: envOverrides,
                     cancellationToken: cancellationToken);
                 return exitCode == 0;
             }

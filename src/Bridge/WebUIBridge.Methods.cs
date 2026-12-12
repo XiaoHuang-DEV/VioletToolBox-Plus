@@ -14,9 +14,12 @@ using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using OplusEdlTool.Services;
+using Payload_Dumper_C_.Core;
 using SmartTool;
 using VioletToolBox.Core;
 using VioletToolBox.Edl;
+using WpfApp1.Rom;
+using WpfApp1.Ouga;
 
 namespace WpfApp1
 {
@@ -82,6 +85,13 @@ namespace WpfApp1
         private CancellationTokenSource? _mirrorCts;
         private readonly object _mirrorGate = new();
         private Process? _mirrorProcess;
+        // Auto-reconnect watchdog: when enabled, a 2-second tick checks the tracked
+        // scrcpy process and relaunches it with the stored arguments after exit.
+        private readonly object _mirrorAutoGate = new();
+        private System.Threading.Timer? _mirrorAutoTimer;
+        private bool _mirrorAutoEnabled;
+        private List<string>? _mirrorAutoArgs;
+        private static readonly char[] WindowTitleForbiddenChars = { '"', '\r', '\n' };
         private static readonly AsyncLocal<CancellationToken> EdlCurrentToken = new();
 
         private static long _longOperationSequence;
@@ -151,7 +161,10 @@ namespace WpfApp1
         }
 
         private void LogEvent(string channel, string level, string message)
-            => PushEventSafe("log", new { channel, level, message });
+        {
+            SessionLogBuffer.RecordUi(channel, level, message);
+            PushEventSafe("log", new { channel, level, message });
+        }
 
         private static string Str(JsonElement args, string name, string def = "")
             => args.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() ?? def : def;
@@ -182,7 +195,22 @@ namespace WpfApp1
         private object GetToolPaths()
         {
             var fastboot = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "platform-tools", "fastboot.exe");
-            return new { adb = _adbExe, fastboot, toolsDir = FindToolsDir() };
+            // scrcpy ships with platform-tools but is probed separately: the mirror page must
+            // not infer its presence from the EDL Tools folder, which is now user-supplied.
+            return new { adb = _adbExe, fastboot, scrcpy = ResolveScrcpy(), toolsDir = FindToolsDir() };
+        }
+
+        /// <summary>First existing scrcpy.exe among the supported layouts; null when absent.</summary>
+        private static string? ResolveScrcpy()
+        {
+            var baseDir = AppDomain.CurrentDomain.BaseDirectory;
+            return new[]
+                {
+                    Path.Combine(baseDir, "platform-tools", "scrcpy.exe"),
+                    Path.Combine(baseDir, "scrcpy", "scrcpy.exe"),
+                    Path.Combine(baseDir, "scrcpy.exe"),
+                    Path.Combine(baseDir, "exe", "scrcpy", "scrcpy.exe")
+                }.FirstOrDefault(File.Exists);
         }
 
         private object OpenExternal(JsonElement args)
@@ -197,6 +225,30 @@ namespace WpfApp1
                 FileName = uri.AbsoluteUri,
                 UseShellExecute = true
             });
+            return new { ok = true };
+        }
+
+        private async Task<object> OpenCmdConsoleAsync()
+        {
+            var bat = ShellLaunch.ResolveCmdConsolePath(AppDomain.CurrentDomain.BaseDirectory);
+            if (string.IsNullOrEmpty(bat)) throw new InvalidOperationException("未找到随包 CMD.bat 文件");
+            // UseShellExecute hands off to the shell and can block for hundreds of
+            // milliseconds; keep it off the UI thread so the title-bar button stays responsive.
+            await Task.Run(() => Process.Start(ShellLaunch.CreateCmdConsoleStartInfo(bat)));
+            return new { ok = true };
+        }
+
+        private object OpenDeviceManager()
+        {
+            try
+            {
+                Process.Start(ShellLaunch.CreateDeviceManagerStartInfo(elevated: true));
+            }
+            catch
+            {
+                // Elevation was declined or is unsupported; retry without admin rights.
+                Process.Start(ShellLaunch.CreateDeviceManagerStartInfo(elevated: false));
+            }
             return new { ok = true };
         }
 
@@ -218,6 +270,7 @@ namespace WpfApp1
             var packageType = forceAfterSales ? "afterSales" : Str(args, "packageType", "full");
             var brand = Str(args, "brand");
             var series = Str(args, "series");
+            RomBrandPolicy.RequireKnown(packageType, brand);
             var path = $"/{endpoint}?packageType={Esc(packageType)}&brand={Esc(brand)}";
             if (includeSeries) path += $"&series={Esc(series)}";
             var json = await GetBoundedStringAsync(BridgeHttp, RomApiBase + path);
@@ -240,6 +293,7 @@ namespace WpfApp1
             var brand = Str(args, "brand");
             var series = Str(args, "series");
             var device = Str(args, "device");
+            RomBrandPolicy.RequireKnown(packageType, brand);
             var path = $"/versions?packageType={Esc(packageType)}&brand={Esc(brand)}&series={Esc(series)}&device={Esc(device)}";
             var json = await GetBoundedStringAsync(BridgeHttp, RomApiBase + path);
             using var doc = JsonDocument.Parse(json);
@@ -257,27 +311,9 @@ namespace WpfApp1
 
         private async Task<object> RomDownloadLinkAsync(JsonElement args)
         {
-            var req = new
-            {
-                packageType = Str(args, "packageType", "full"),
-                brand = Str(args, "brand"),
-                series = Str(args, "series"),
-                device = Str(args, "device"),
-                version = Str(args, "version")
-            };
-            using var content = new StringContent(JsonSerializer.Serialize(req), Encoding.UTF8, "application/json");
-            using var resp = await BridgeHttp.PostAsync(RomApiBase + "/download-link", content);
-            var body = await ReadBoundedStringAsync(resp);
-            if (!resp.IsSuccessStatusCode)
-                throw new InvalidOperationException($"HTTP {(int)resp.StatusCode}：{TruncateBridge(body, 300)}");
-            using var doc = JsonDocument.Parse(body);
-            var links = new List<string>();
-            if (doc.RootElement.TryGetProperty("links", out var la) && la.ValueKind == JsonValueKind.Array)
-                foreach (var l in la.EnumerateArray()) links.Add(l.GetString() ?? "");
-            var headers = new Dictionary<string, string>();
-            if (doc.RootElement.TryGetProperty("requestHeaders", out var ha) && ha.ValueKind == JsonValueKind.Object)
-                foreach (var p in ha.EnumerateObject()) headers[p.Name] = p.Value.GetString() ?? "";
-            var resolveRoute = doc.RootElement.TryGetProperty("resolveRoute", out var ra) ? ra.GetString() ?? "" : "";
+            var (links, headers, resolveRoute, linkOptions) = await FetchRomLinkCandidatesAsync(
+                Str(args, "packageType", "full"), Str(args, "brand"), Str(args, "series"),
+                Str(args, "device"), Str(args, "version"), CancellationToken.None);
 
             // ── Follow 302 redirects on Meizu entry links to resolve direct URLs; C16 dynamic direct links via local service ──
             var enhanced = new List<string>();
@@ -286,7 +322,63 @@ namespace WpfApp1
                 var resolved = await ResolveRomDownloadLinkBridgeAsync(link, headers);
                 enhanced.Add(resolved);
             }
-            return new { links = enhanced.ToArray(), requestHeaders = headers, resolveRoute };
+
+            // ROM-03: for Meizu, prefer a direct link that is neither the flyme entry page
+            // nor an unsigned firmware-res link; the preferred candidate moves to the front.
+            if (string.Equals(Str(args, "brand"), "魅族", StringComparison.OrdinalIgnoreCase))
+            {
+                var preferred = RomLinkClassifier.PreferMeizuDirectLink(enhanced);
+                if (!string.IsNullOrWhiteSpace(preferred))
+                {
+                    enhanced.RemoveAll(x => string.Equals(x, preferred, StringComparison.OrdinalIgnoreCase));
+                    enhanced.Insert(0, preferred);
+                }
+            }
+
+            return new { links = enhanced.ToArray(), requestHeaders = headers, resolveRoute, linkOptions = linkOptions.ToArray() };
+        }
+
+        /// <summary>
+        /// Fetches the raw <c>/download-link</c> candidates (links, requestHeaders,
+        /// resolveRoute, linkOptions) without redirect resolution. Shared by the link
+        /// panel and the remote partition extraction entry.
+        /// </summary>
+        private async Task<(List<string> Links, Dictionary<string, string> Headers, string ResolveRoute, List<object> LinkOptions)>
+            FetchRomLinkCandidatesAsync(string packageType, string brand, string series, string device, string version, CancellationToken ct)
+        {
+            RomBrandPolicy.RequireKnown(packageType, brand);
+            var req = new { packageType, brand, series, device, version };
+            using var content = new StringContent(JsonSerializer.Serialize(req), Encoding.UTF8, "application/json");
+            using var resp = await BridgeHttp.PostAsync(RomApiBase + "/download-link", content, ct);
+            var body = await ReadBoundedStringAsync(resp);
+            if (!resp.IsSuccessStatusCode)
+                throw new InvalidOperationException($"HTTP {(int)resp.StatusCode}：{TruncateBridge(body, 300)}");
+            using var doc = JsonDocument.Parse(body);
+            var links = new List<string>();
+            if (doc.RootElement.TryGetProperty("links", out var la) && la.ValueKind == JsonValueKind.Array)
+                foreach (var l in la.EnumerateArray()) links.Add(l.GetString() ?? "");
+            var headers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            if (doc.RootElement.TryGetProperty("requestHeaders", out var ha) && ha.ValueKind == JsonValueKind.Object)
+                foreach (var p in ha.EnumerateObject()) headers[p.Name] = p.Value.GetString() ?? "";
+            var resolveRoute = doc.RootElement.TryGetProperty("resolveRoute", out var ra) ? ra.GetString() ?? "" : "";
+
+            var linkOptions = new List<object>();
+            if (doc.RootElement.TryGetProperty("linkOptions", out var lo) && lo.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var opt in lo.EnumerateArray())
+                {
+                    if (opt.ValueKind != JsonValueKind.Object) continue;
+                    var label = opt.TryGetProperty("label", out var lb) ? lb.GetString()
+                        : opt.TryGetProperty("Label", out var lb2) ? lb2.GetString() : null;
+                    var url = opt.TryGetProperty("url", out var u) ? u.GetString()
+                        : opt.TryGetProperty("Url", out var u2) ? u2.GetString() : null;
+                    var isPrimary = (opt.TryGetProperty("isPrimary", out var ip) && ip.ValueKind == JsonValueKind.True)
+                        || (opt.TryGetProperty("IsPrimary", out var ip2) && ip2.ValueKind == JsonValueKind.True);
+                    linkOptions.Add(new { label = label ?? "", url = url ?? "", isPrimary });
+                }
+            }
+
+            return (links, headers, resolveRoute, linkOptions);
         }
 
         /// <summary>Resolve the 302 redirect of the Meizu flyme.com/zh/download?key= entry; C16 downloadCheck links go through the local resolution service.</summary>
@@ -377,7 +469,11 @@ namespace WpfApp1
             if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) ||
                 (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps))
                 throw new InvalidOperationException("下载链接仅支持 http/https 协议");
-            if (string.IsNullOrWhiteSpace(outputDir)) throw new InvalidOperationException("缺少保存目录");
+            var explicitPath = args.TryGetProperty("outputPath", out var opEl) && opEl.ValueKind == JsonValueKind.String
+                ? opEl.GetString()?.Trim() ?? ""
+                : "";
+            if (string.IsNullOrWhiteSpace(outputDir) && string.IsNullOrWhiteSpace(explicitPath))
+                throw new InvalidOperationException("缺少保存目录");
             if (string.IsNullOrWhiteSpace(expectedSha256) ||
                 !Regex.IsMatch(expectedSha256, "^[0-9a-fA-F]{64}$"))
                 throw new InvalidOperationException("缺少或非法的 SHA-256：下载必须提供 64 位十六进制哈希");
@@ -386,14 +482,37 @@ namespace WpfApp1
             var aria2 = Aria2DownloadService.ResolveExecutablePath();
             if (aria2 == null) return new { ok = false, error = "未找到 aria2c.exe" };
 
-            outputDir = SafePath.ValidateUserOutputDirectory(outputDir, "outputDir");
             var headers = new List<string>();
             if (args.TryGetProperty("headers", out var ha) && ha.ValueKind == JsonValueKind.Array)
                 foreach (var h in ha.EnumerateArray()) { var s = h.GetString(); if (!string.IsNullOrWhiteSpace(s)) headers.Add(s); }
 
-            // Infer the file name from the URL path and confine it to the output directory.
-            var fileName = Path.GetFileName(uri.AbsolutePath);
-            if (string.IsNullOrWhiteSpace(fileName)) fileName = "download.bin";
+            // ROM-38: the save location may be a directory or a full file path with an
+            // explicit output name. Directory mode infers the name from the URL path;
+            // the fixed download.bin fallback only remains when the URL carries no name.
+            string fileName;
+            if (!string.IsNullOrWhiteSpace(explicitPath))
+            {
+                var fullExplicit = Path.GetFullPath(explicitPath);
+                if (RomOutputPath.EndsWithDirectorySeparator(explicitPath) || Directory.Exists(fullExplicit))
+                {
+                    outputDir = SafePath.ValidateUserOutputDirectory(fullExplicit, "outputPath");
+                    fileName = RomOutputPath.GuessFileNameFromUrl(uri.AbsolutePath);
+                    if (string.IsNullOrWhiteSpace(fileName)) fileName = "download.bin";
+                }
+                else
+                {
+                    RomOutputPath.SplitDirectoryAndFile(fullExplicit, out var parentDir, out var explicitName);
+                    outputDir = SafePath.ValidateUserOutputDirectory(parentDir, "outputPath");
+                    fileName = SafePath.GetSafeFileName(explicitName);
+                }
+            }
+            else
+            {
+                outputDir = SafePath.ValidateUserOutputDirectory(outputDir, "outputDir");
+                fileName = RomOutputPath.GuessFileNameFromUrl(uri.AbsolutePath);
+                if (string.IsNullOrWhiteSpace(fileName)) fileName = "download.bin";
+            }
+
             fileName = SafePath.GetSafeFileName(fileName);
             var outputPath = SafePath.CombineUnderRoot(outputDir, fileName);
 
@@ -416,16 +535,7 @@ namespace WpfApp1
 
             var arguments = Aria2DownloadService.BuildArguments(url, outputDir, fileName, split, headers);
 
-            var psi = new ProcessStartInfo
-            {
-                FileName = aria2,
-                Arguments = arguments,
-                UseShellExecute = false,
-                RedirectStandardOutput = true,
-                RedirectStandardError = true,
-                CreateNoWindow = true,
-                WorkingDirectory = outputDir
-            };
+            var psi = Aria2DownloadService.BuildStartInfo(aria2, arguments, outputDir);
             var process = new Process { StartInfo = psi, EnableRaisingEvents = false };
             Guid downloadId = Guid.NewGuid();
 
@@ -665,46 +775,60 @@ namespace WpfApp1
             if (!DownloadZoneSources.TryGetValue(category, out var source))
                 return new { ok = false, items = Array.Empty<object>(), error = $"未知分类: {category}" };
 
-            using var req = new HttpRequestMessage(HttpMethod.Get, source);
-            req.Headers.TryAddWithoutValidation("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) SmartTool");
-            using var resp = await BridgeHttp.SendAsync(req);
-            var text = await ReadBoundedStringAsync(resp);
-            if (!resp.IsSuccessStatusCode)
-                return new { ok = false, items = Array.Empty<object>(), error = $"HTTP {(int)resp.StatusCode}" };
+            // ROM-28: Gitee blob/raw dual-source fallback; HTML / human-verification pages
+            // are skipped instead of being parsed as an empty list.
+            var candidates = DriverListParser.BuildSourceCandidates(source);
+            List<DriverFileItem>? parsed = null;
+            string? lastBlockedText = null;
 
-            var items = new List<object>();
-            try
+            foreach (var url in candidates)
             {
-                using var doc = JsonDocument.Parse(text);
-                var root = doc.RootElement;
-                if (root.ValueKind == JsonValueKind.Object)
+                try
                 {
-                    foreach (var key in new[] { "files", "items", "drivers", "list", "data" })
+                    using var req = new HttpRequestMessage(HttpMethod.Get, url);
+                    req.Headers.TryAddWithoutValidation("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) SmartTool");
+                    req.Headers.TryAddWithoutValidation("Accept", "application/json,text/plain,*/*");
+                    using var resp = await BridgeHttp.SendAsync(req);
+                    var text = await ReadBoundedStringAsync(resp);
+                    if (!resp.IsSuccessStatusCode || string.IsNullOrWhiteSpace(text)) continue;
+
+                    if (text.Contains("<html", StringComparison.OrdinalIgnoreCase))
                     {
-                        if (root.TryGetProperty(key, out var arr) && arr.ValueKind == JsonValueKind.Array) { root = arr; break; }
+                        lastBlockedText = text;
+                        continue;
+                    }
+
+                    var items = DriverListParser.Parse(text);
+                    if (items.Count > 0)
+                    {
+                        parsed = items;
+                        break;
                     }
                 }
-                if (root.ValueKind == JsonValueKind.Array)
+                catch (Exception ex)
                 {
-                    foreach (var it in root.EnumerateArray())
-                    {
-                        if (it.ValueKind != JsonValueKind.Object) continue;
-                        var name = it.TryGetProperty("name", out var n) ? n.GetString()
-                            : it.TryGetProperty("title", out var t) ? t.GetString()
-                            : it.TryGetProperty("fileName", out var fn) ? fn.GetString() : null;
-                        var url2 = it.TryGetProperty("url", out var u) ? u.GetString()
-                            : it.TryGetProperty("downloadUrl", out var du) ? du.GetString()
-                            : it.TryGetProperty("link", out var lk) ? lk.GetString() : null;
-                        if (!string.IsNullOrWhiteSpace(name))
-                            items.Add(new { name, url = url2 ?? "" });
-                    }
+                    LogEvent("downloadZone", "warn", $"列表源 {url} 读取失败: {BridgeErrorText.Sanitize(ex.Message)}");
                 }
             }
-            catch (Exception ex)
+
+            if (parsed == null)
             {
-                return new { ok = false, items = Array.Empty<object>(), error = "列表解析失败: " + BridgeErrorText.Sanitize(ex.Message) };
+                var blocked = lastBlockedText != null && (
+                    lastBlockedText.Contains("无法连接", StringComparison.OrdinalIgnoreCase) ||
+                    lastBlockedText.Contains("人机验证", StringComparison.OrdinalIgnoreCase) ||
+                    lastBlockedText.Contains("Failed to fetch", StringComparison.OrdinalIgnoreCase));
+                return new
+                {
+                    ok = false,
+                    items = Array.Empty<object>(),
+                    error = blocked
+                        ? "列表源返回了人机验证/网络错误提示，暂时无法解析"
+                        : "列表解析失败：严格 JSON / 宽松 JSON / 键值文本均未解析到条目"
+                };
             }
-            return new { ok = true, items = items.ToArray(), error = (string?)null };
+
+            var zoneItems = parsed.Select(p => new { name = p.Name, url = p.Url }).ToArray();
+            return new { ok = true, items = zoneItems, error = (string?)null };
         }
 
         private object DownloadZoneLaunchExe(JsonElement args)
@@ -716,7 +840,12 @@ namespace WpfApp1
                 : new[] { Path.Combine(baseDir, "NDM.exe"), Path.Combine(baseDir, "exe", "NDM.exe") };
             var exe = candidates.FirstOrDefault(File.Exists);
             if (exe == null)
-                return new { ok = false, error = $"未找到 {name.ToUpperInvariant()}.exe，已尝试: {string.Join("; ", candidates)}" };
+                return new
+                {
+                    ok = false,
+                    error = ProprietaryTools.DownloaderMissingMessage(
+                        name == "neko" ? "Neko.exe" : "NDM.exe", candidates)
+                };
             Process.Start(new ProcessStartInfo { FileName = exe, UseShellExecute = false });
             return new { ok = true };
         }
@@ -725,14 +854,7 @@ namespace WpfApp1
         // ════════════════════════ Screen mirroring (scrcpy) ════════════════════════
         private object MirrorStart(JsonElement args)
         {
-            var baseDir = AppDomain.CurrentDomain.BaseDirectory;
-            var scrcpy = new[]
-                {
-                    Path.Combine(baseDir, "platform-tools", "scrcpy.exe"),
-                    Path.Combine(baseDir, "scrcpy", "scrcpy.exe"),
-                    Path.Combine(baseDir, "scrcpy.exe"),
-                    Path.Combine(baseDir, "exe", "scrcpy", "scrcpy.exe")
-                }.FirstOrDefault(File.Exists);
+            var scrcpy = ResolveScrcpy();
             if (scrcpy == null)
                 return new { ok = false, error = "未找到 scrcpy.exe" };
 
@@ -762,46 +884,101 @@ namespace WpfApp1
                 if (windowHeight != 0 && windowHeight is < 160 or > 7680) return new { ok = false, error = "窗口高度需为 0 或 160–7680" };
             }
 
+            var targetArgs = BuildMirrorArguments(args, serial, bitrate, maxFps, maxSize, windowWidth, windowHeight, captureOrientation);
+            var windowTitle = BuildMirrorWindowTitle(args);
+            if (!string.IsNullOrWhiteSpace(windowTitle))
+            {
+                targetArgs.Add("--window-title");
+                targetArgs.Add(windowTitle);
+            }
+
             StopMirrorProcess();
             var cts = RegisterLongTaskCts(ref _mirrorCts);
+
+            if (Bool(args, "autoReconnect", false))
+            {
+                lock (_mirrorAutoGate)
+                {
+                    _mirrorAutoEnabled = true;
+                    _mirrorAutoArgs = targetArgs;
+                    StartMirrorAutoTimer();
+                }
+            }
+
+            return LaunchScrcpy(scrcpy, targetArgs, cts);
+        }
+
+        /// <summary>Builds the scrcpy argument list from the validated start parameters.</summary>
+        private static List<string> BuildMirrorArguments(JsonElement args, string serial, int bitrate, int maxFps, int maxSize, int windowWidth, int windowHeight, int captureOrientation)
+        {
+            var targetArgs = new List<string>();
+            if (!string.IsNullOrEmpty(serial))
+            {
+                targetArgs.Add("-s");
+                targetArgs.Add(serial);
+            }
+            targetArgs.Add("--video-bit-rate");
+            targetArgs.Add($"{bitrate}M");
+            targetArgs.Add("--max-fps");
+            targetArgs.Add(maxFps.ToString());
+            if (maxSize > 0)
+            {
+                targetArgs.Add("--max-size");
+                targetArgs.Add(maxSize.ToString());
+            }
+            if (windowWidth > 0)
+            {
+                targetArgs.Add("--window-width");
+                targetArgs.Add(windowWidth.ToString());
+            }
+            if (windowHeight > 0)
+            {
+                targetArgs.Add("--window-height");
+                targetArgs.Add(windowHeight.ToString());
+            }
+            if (!Bool(args, "clipboardSync", true)) targetArgs.Add("--no-clipboard-autosync");
+            if (Bool(args, "stayAwake")) targetArgs.Add("--stay-awake");
+            if (Bool(args, "fullscreen")) targetArgs.Add("--fullscreen");
+            if (Bool(args, "topmost")) targetArgs.Add("--always-on-top");
+            if (captureOrientation != 0)
+            {
+                targetArgs.Add("--capture-orientation");
+                targetArgs.Add(captureOrientation.ToString());
+            }
+            return targetArgs;
+        }
+
+        /// <summary>
+        /// Assembles the custom window title from the selected device-info fields
+        /// (titleFields: [{key, value}]). Missing values are dropped by
+        /// <see cref="MirrorTitleBuilder"/>; an empty selection yields no title flag.
+        /// </summary>
+        private static string BuildMirrorWindowTitle(JsonElement args)
+        {
+            var parts = new Dictionary<string, string?>(StringComparer.Ordinal);
+            if (args.TryGetProperty("titleFields", out var fields) && fields.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var field in fields.EnumerateArray())
+                {
+                    if (field.ValueKind != JsonValueKind.Object) continue;
+                    var key = field.TryGetProperty("key", out var k) ? k.GetString() : null;
+                    var value = field.TryGetProperty("value", out var v) ? v.GetString() : null;
+                    if (!string.IsNullOrWhiteSpace(key)) parts[key] = value;
+                }
+            }
+            if (parts.Count == 0) return "";
+            var title = MirrorTitleBuilder.Build(parts);
+            if (title.Length > 200 || title.IndexOfAny(WindowTitleForbiddenChars) >= 0)
+                throw new InvalidOperationException("窗口标题过长或包含非法字符，已拒绝");
+            return title;
+        }
+
+        /// <summary>Starts scrcpy with the prepared argument list and tracks the process.</summary>
+        private object LaunchScrcpy(string scrcpy, List<string> targetArgs, CancellationTokenSource cts)
+        {
             Process? process = null;
             try
             {
-                var targetArgs = new List<string>();
-                if (!string.IsNullOrEmpty(serial))
-                {
-                    targetArgs.Add("-s");
-                    targetArgs.Add(serial);
-                }
-                targetArgs.Add("--video-bit-rate");
-                targetArgs.Add($"{bitrate}M");
-                targetArgs.Add("--max-fps");
-                targetArgs.Add(maxFps.ToString());
-                if (maxSize > 0)
-                {
-                    targetArgs.Add("--max-size");
-                    targetArgs.Add(maxSize.ToString());
-                }
-                if (windowWidth > 0)
-                {
-                    targetArgs.Add("--window-width");
-                    targetArgs.Add(windowWidth.ToString());
-                }
-                if (windowHeight > 0)
-                {
-                    targetArgs.Add("--window-height");
-                    targetArgs.Add(windowHeight.ToString());
-                }
-                if (!Bool(args, "clipboardSync", true)) targetArgs.Add("--no-clipboard-autosync");
-                if (Bool(args, "stayAwake")) targetArgs.Add("--stay-awake");
-                if (Bool(args, "fullscreen")) targetArgs.Add("--fullscreen");
-                if (Bool(args, "topmost")) targetArgs.Add("--always-on-top");
-                if (captureOrientation != 0)
-                {
-                    targetArgs.Add("--capture-orientation");
-                    targetArgs.Add(captureOrientation.ToString());
-                }
-
                 process = new Process
                 {
                     StartInfo = new ProcessStartInfo
@@ -840,6 +1017,98 @@ namespace WpfApp1
             }
         }
 
+        // ── mirror.keyEvent: whitelisted virtual navigation keys ──
+        private async Task<object> MirrorKeyEventImpl(JsonElement args)
+        {
+            var keycode = Int(args, "keycode", 0);
+            if (!MirrorKeycode.IsAllowed(keycode))
+                throw new InvalidOperationException("仅允许发送主页(3)/返回(4)/多任务(187)按键");
+            var serial = await RequireSingleAdbSerialAsync();
+            var (code, out_, err) = await RunProcessAsync(_adbExe,
+                $"-s {serial} shell input keyevent {keycode}", timeoutSeconds: 10);
+            if (code != 0)
+                throw new InvalidOperationException($"按键发送失败: {BridgeErrorText.Sanitize((out_ + err).Trim())}");
+            LogEvent("cast", "success", $"已发送{MirrorKeycode.Label(keycode)}");
+            return new { ok = true, keycode, label = MirrorKeycode.Label(keycode) };
+        }
+
+        // ── mirror.autoReconnect: watchdog start/stop around the tracked process ──
+        private object MirrorAutoReconnect(JsonElement args)
+        {
+            var enabled = Bool(args, "enabled", false);
+            lock (_mirrorAutoGate)
+            {
+                _mirrorAutoEnabled = enabled;
+                if (enabled)
+                {
+                    if (args.TryGetProperty("params", out var p) && p.ValueKind == JsonValueKind.Object)
+                    {
+                        var stored = BuildMirrorArguments(p, Str(p, "serial"), Int(p, "bitrateMbps", 8),
+                            Int(p, "maxFps", 30), Int(p, "maxSize", 0),
+                            p.TryGetProperty("windowWidth", out var wv) && wv.ValueKind == JsonValueKind.Number ? wv.GetInt32() : 0,
+                            p.TryGetProperty("windowHeight", out var hv) && hv.ValueKind == JsonValueKind.Number ? hv.GetInt32() : 0,
+                            Int(p, "captureOrientation", 0));
+                        var title = BuildMirrorWindowTitle(p);
+                        if (!string.IsNullOrWhiteSpace(title))
+                        {
+                            stored.Add("--window-title");
+                            stored.Add(title);
+                        }
+                        if (stored.Count > 0) _mirrorAutoArgs = stored;
+                    }
+                    StartMirrorAutoTimer();
+                }
+                else
+                {
+                    StopMirrorAutoTimer();
+                }
+            }
+            return new { ok = true, enabled };
+        }
+
+        private void StartMirrorAutoTimer()
+        {
+            _mirrorAutoTimer ??= new System.Threading.Timer(_ => MirrorAutoTick(), null,
+                TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(2));
+        }
+
+        private void StopMirrorAutoTimer()
+        {
+            _mirrorAutoTimer?.Dispose();
+            _mirrorAutoTimer = null;
+        }
+
+        private void MirrorAutoTick()
+        {
+            List<string>? args;
+            lock (_mirrorAutoGate)
+            {
+                if (!_mirrorAutoEnabled || _mirrorAutoTimer == null) return;
+                args = _mirrorAutoArgs;
+            }
+            if (args == null || args.Count == 0) return;
+            Process? current;
+            lock (_mirrorGate) { current = _mirrorProcess; }
+            if (current != null && !current.HasExited) return;
+
+            PushEventSafe("log", new { channel = "cast", level = "info", message = "自动重连：scrcpy 已退出，按原参数重启" });
+            var cts = RegisterLongTaskCts(ref _mirrorCts);
+            var scrcpy = new[]
+            {
+                Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "platform-tools", "scrcpy.exe"),
+                Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "scrcpy", "scrcpy.exe"),
+                Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "scrcpy.exe"),
+                Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "exe", "scrcpy", "scrcpy.exe")
+            }.FirstOrDefault(File.Exists);
+            if (scrcpy == null)
+            {
+                ReleaseLongTaskCts(ref _mirrorCts, cts);
+                PushEventSafe("log", new { channel = "cast", level = "error", message = "自动重连失败：未找到 scrcpy.exe" });
+                return;
+            }
+            LaunchScrcpy(scrcpy, args, cts);
+        }
+
         private void ReleaseMirrorProcess(Process? process, CancellationTokenSource cts)
         {
             if (process != null)
@@ -860,6 +1129,13 @@ namespace WpfApp1
 
         private object MirrorStop(JsonElement args)
         {
+            // A manual stop also disengages the watchdog: otherwise the tick would
+            // relaunch the process the user just asked to quit.
+            lock (_mirrorAutoGate)
+            {
+                _mirrorAutoEnabled = false;
+                StopMirrorAutoTimer();
+            }
             StopMirrorProcess();
             lock (_longTaskCtsGate)
             {
@@ -928,21 +1204,20 @@ namespace WpfApp1
             var dir = Str(args, "dir");
             if (string.IsNullOrEmpty(dir) || !Directory.Exists(dir))
                 throw new InvalidOperationException("目录不存在");
-            var partitions = new List<object>();
-            foreach (var f in Directory.EnumerateFiles(dir, "*.*", SearchOption.TopDirectoryOnly))
+            // OUGA-14: recursive hierarchy parse. IMAGES/ and RADIO/ win over the special
+            // my_* / oplus_engineering carrier subdirectories, which win over the root;
+            // config/marker files are excluded so subdirectory partitions are never missed.
+            var root = Path.GetFullPath(dir);
+            var files = Directory.EnumerateFiles(root, "*.*", SearchOption.AllDirectories);
+            var catalog = AfterSalesImageCatalog.Collect(root, files);
+            var partitions = catalog.Select(entry => new
             {
-                var ext = Path.GetExtension(f).ToLowerInvariant();
-                if (ext != ".img" && ext != ".bin" && ext != ".raw") continue;
-                var size = 0L;
-                try { size = new FileInfo(f).Length; } catch { }
-                partitions.Add(new
-                {
-                    name = Path.GetFileNameWithoutExtension(f),
-                    file = f,
-                    size,
-                    selected = true
-                });
-            }
+                name = entry.Partition,
+                file = entry.FilePath,
+                size = entry.Size,
+                dir = entry.RelativeDir,
+                selected = true
+            }).ToList();
             return new { partitions = partitions.ToArray() };
         }
 
@@ -989,7 +1264,7 @@ namespace WpfApp1
                 await DeviceOperationGate.WaitAsync(ct);
                 gateAcquired = true;
                 var svc = new EdlService(
-                    line => LogEvent("edl", "info", line),
+                    line => { SessionLogBuffer.RecordComm(line); LogEvent("edl", "info", line); },
                     percent => PushEventSafe("progress", new { percent }));
                 svc.StorageType = storage;
                 if (!await svc.ConfigureAsync(port, ct))
@@ -1188,6 +1463,39 @@ namespace WpfApp1
             return candidate;
         }
 
+        /// <summary>
+        /// Fail before the package GPT is replaced when any explicitly selected image is
+        /// missing, empty, or larger than the partition it targets. The package-GPT writer
+        /// validates the rawprogram rows, but the selected rows are resolved here first;
+        /// otherwise an oversized or missing file would only fail after the new table was
+        /// already written to the device.
+        /// </summary>
+        private static void ValidateSelectedImagesBeforeWrite(
+            IReadOnlyList<PartitionEntry> parts,
+            Dictionary<string, string> files,
+            string imagesPath)
+        {
+            foreach (var part in parts)
+            {
+                if (!files.TryGetValue(part.Name, out var file) || string.IsNullOrWhiteSpace(file))
+                    throw new InvalidOperationException(
+                        $"分区 {part.Name} 缺少镜像文件，已在写入 GPT 前拒绝。");
+
+                var resolved = ResolvePartitionFilePath(file, imagesPath)
+                    ?? throw new InvalidOperationException(
+                        $"分区 {part.Name} 的镜像文件不存在或不是常规文件：{file}，已在写入 GPT 前拒绝。");
+
+                var length = new FileInfo(resolved).Length;
+                if (length <= 0)
+                    throw new InvalidOperationException(
+                        $"分区 {part.Name} 的镜像为空：{resolved}，已在写入 GPT 前拒绝。");
+
+                if (part.SizeBytes > 0 && (ulong)length > part.SizeBytes)
+                    throw new InvalidOperationException(
+                        $"镜像超出分区容量：{part.Name} 分区 {part.SizeBytes:N0} bytes，镜像 {length:N0} bytes，已在写入 GPT 前拒绝。");
+            }
+        }
+
         private static Dictionary<string, string> ParsePartitionFiles(JsonElement args)
         {
             var map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
@@ -1236,7 +1544,7 @@ namespace WpfApp1
                     await DeviceOperationGate.WaitAsync(ct);
                     gateAcquired = true;
                     var svc = new EdlService(
-                        line => LogEvent("edl", "info", line),
+                        line => { SessionLogBuffer.RecordComm(line); LogEvent("edl", "info", line); },
                         percent => PushEventSafe("progress", new { percent, operationId }));
                     svc.StorageType = storage;
                     if (!await svc.ConfigureAsync(port, ct))
@@ -1358,6 +1666,7 @@ namespace WpfApp1
             var port = await ResolveEdlPortAsync(Str(args, "port"));
             var protectLun5 = BoolArgOrOptions(args, "protectLun5", false);
             var autoReboot = BoolArgOrOptions(args, "autoReboot", false);
+            var formatDataAfter = BoolArgOrOptions(args, "formatDataAfter", false);
             var imagesPath = Str(args, "imagesPath", "");
             var storage = StorageArg(args);
             var expectedProduct = Str(args, "expectedProduct", "");
@@ -1375,7 +1684,14 @@ namespace WpfApp1
             if (!string.IsNullOrWhiteSpace(selectedPackageRoot) &&
                 FirmwareIntegrityVerifier.HasManifest(selectedPackageRoot))
                 VerifyPackageIntegrity(selectedPackageRoot);
-            RequireConfirm(args, "FLASH-BOOT");
+            ValidateFlashSelectedConfirm(Str(args, "confirm"), formatDataAfter);
+            if (formatDataAfter)
+            {
+                // Post-flash data wipe reuses the factory-reset erase channel: the same
+                // GuardPartitionErase allow-list (userdata/metadata/frp) plus the ERASE word.
+                foreach (var target in new[] { "userdata", "metadata", "frp" })
+                    GuardPartitionErase(target);
+            }
             var operationId = EdlLongTaskAsync(port, async (svc, rwmode, ct) =>
             {
                 var table = await svc.ReadPartitionTableAsync(port, rwmode, ct);
@@ -1452,6 +1768,22 @@ namespace WpfApp1
                     throw new InvalidOperationException("所有选定分区都被保护规则跳过，未执行刷写。");
                 if (flashed == 0 || failed > 0)
                     throw new InvalidOperationException($"刷写未全部成功：成功 {flashed}，失败 {failed}。");
+                if (formatDataAfter)
+                {
+                    foreach (var name in new[] { "userdata", "metadata", "frp" })
+                    {
+                        ctCheck();
+                        var part = table.FirstOrDefault(p => string.Equals(p.Name, name, StringComparison.OrdinalIgnoreCase));
+                        if (part == null)
+                        {
+                            LogEvent("edl", "warn", $"刷后格式化：分区 {name} 未在分区表中找到，跳过");
+                            continue;
+                        }
+                        LogEvent("edl", "warn", $"刷后格式化：擦除 {name} ...");
+                        if (!await svc.ErasePartitionAsync(port, rwmode, part, ct))
+                            throw new InvalidOperationException($"刷后格式化 {name} 失败，已中止。");
+                    }
+                }
                 if (autoReboot)
                 {
                     LogEvent("edl", "info", "刷后自动重启设备...");
@@ -1496,6 +1828,13 @@ namespace WpfApp1
         {
             EdlCurrentToken.Value.ThrowIfCancellationRequested();
         }
+
+        /// <summary>
+        /// Combined confirm grammar for edl.flashSelected: the mandatory FLASH-BOOT base token,
+        /// plus ERASE only when the post-flash format option is requested. Unknown tokens reject.
+        /// </summary>
+        private static void ValidateFlashSelectedConfirm(string confirm, bool formatDataAfter)
+            => VfConfirmGrammar.ValidateFlashSelected(confirm, formatDataAfter);
 
         private void VerifyPackageIntegrity(string packageRoot)
         {
@@ -1572,6 +1911,10 @@ namespace WpfApp1
                 : Path.GetDirectoryName(devprg) ?? string.Empty;
             if (FirmwareIntegrityVerifier.HasManifest(packageRoot))
                 VerifyPackageIntegrity(packageRoot);
+
+            // Resolve every selected image before any Firehose or GPT write. This is the
+            // preflight that must run before WritePackageGptAsync, not inside the flash loop.
+            ValidateSelectedImagesBeforeWrite(parts, files, imagesPath);
 
             // Validate rawprogram XML ranges against the live GPT before writing; otherwise the
             // XML-only path could still bypass the explicit partition validation below.
@@ -1700,7 +2043,7 @@ namespace WpfApp1
                     var port = await ResolveEdlPortAsync(Str(args, "port", ""));
 
                     var svc = new EdlService(
-                        line => LogEvent("edl", "info", line),
+                        line => { SessionLogBuffer.RecordComm(line); LogEvent("edl", "info", line); },
                         percent => PushEventSafe("progress", new { percent, operationId }));
                     svc.StorageType = storage;
 
@@ -2001,6 +2344,55 @@ namespace WpfApp1
                 cancelled,
                 message = cancelled ? "已发送取消信号" : "没有正在执行的降级任务"
             };
+        }
+
+        /// <summary>
+        /// Read-only pre-download metadata inspection for a cloud downgrade package: opens the
+        /// remote URL (Meizu entry links resolve through the Referer header chain), reads the
+        /// OTA metadata text and fills the display name from the device-code table when the
+        /// package omits the model. Failures return ok=false with a sanitized reason instead of
+        /// throwing, so the caller can keep downloading without blocking.
+        /// </summary>
+        private async Task<object> DowngradePackageMetadataImpl(JsonElement args)
+        {
+            var url = Str(args, "url");
+            if (string.IsNullOrWhiteSpace(url))
+                return new { ok = false, error = "缺少 url" };
+
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+            try
+            {
+                var (sourceUrl, headers, needsResolve) = MeizuPayloadSource.PrepareRemoteSource(url);
+                if (needsResolve)
+                {
+                    var resolved = await MeizuPayloadSource.ResolveEntryAsync(sourceUrl, headers, cts.Token);
+                    if (!string.IsNullOrWhiteSpace(resolved))
+                        sourceUrl = MeizuPayloadSource.NormalizeUrlForRequest(resolved);
+                }
+
+                await using IRandomAccessReader source =
+                    await PayloadProcessing.OpenSourceAsync(sourceUrl, cts.Token, headers);
+                var text = await PayloadProcessing.ReadAndroidMetadataTextAsync(source, cts.Token);
+                var meta = FillModelFromDeviceCode(ParseAndroidMetadataText(text));
+
+                return new
+                {
+                    ok = true,
+                    resolvedUrl = sourceUrl,
+                    metadata = new
+                    {
+                        model = meta.Model,
+                        productName = meta.ProductName,
+                        androidVersion = meta.AndroidVersion,
+                        versionName = meta.VersionName,
+                        securityPatch = meta.SecurityPatch
+                    }
+                };
+            }
+            catch (Exception ex)
+            {
+                return new { ok = false, error = BridgeErrorText.Sanitize(ex.Message) };
+            }
         }
     }
 }

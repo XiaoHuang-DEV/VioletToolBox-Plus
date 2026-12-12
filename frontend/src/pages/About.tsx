@@ -1,5 +1,6 @@
 import { Button, Card, Chip } from "@heroui/react";
 import { api } from "../lib/api";
+import { useI18n } from "../i18n";
 import {
   Code2,
   Crown,
@@ -14,7 +15,8 @@ import {
 } from "lucide-react";
 
 // Contributors (carried over from the legacy AboutToolView roster, sorted by join date; one garbled name in the source could not be recovered and is omitted).
-const CONTRIBUTORS = ["KuroNeko", "昔日", "皓皓的小月", "仁济", "王听", "月饼"];
+// i18n-ignore: contributor names stay verbatim as proper nouns.
+const CONTRIBUTORS = ["KuroNeko", "昔日", "皓皓的小月", "仁济", "王听", "月饼"]; // i18n-ignore: contributor names stay verbatim
 
 // Core toolchain tags (legacy AboutToolView labels).
 const TECH_TAGS = ["C#", ".NET 10", "WPF", "WebView2", "React 19", "HeroUI v3"];
@@ -40,32 +42,37 @@ const OPEN_SOURCE_TAGS = [
   "SharpVectors",
   "SukiSU Ultra",
   "ZstdSharp",
-  "高通工具箱",
+  "高通工具箱", // i18n-ignore: upstream tool name stays verbatim
 ];
 
-// Donors (legacy AboutToolView labels).
+// Donors (legacy AboutToolView labels); nicknames stay verbatim as proper nouns.
 const DONORS = [
-  "白纸",
-  "波仔",
+  "白纸", // i18n-ignore
+  "波仔", // i18n-ignore
   "𝗛𝗬𝗣𝗘𝗥",
   "kh",
-  "老板来十斤爱情回家喂猪",
-  "林夕",
-  "落魄鱼",
-  "萌混果宫",
-  "匿名网友子旋",
-  "王小桃",
-  "小洺",
-  "云",
-  "曜日",
-  "月饼",
+  "老板来十斤爱情回家喂猪", // i18n-ignore
+  "林夕", // i18n-ignore
+  "落魄鱼", // i18n-ignore
+  "萌混果宫", // i18n-ignore
+  "匿名网友子旋", // i18n-ignore
+  "王小桃", // i18n-ignore
+  "小洺", // i18n-ignore
+  "云", // i18n-ignore
+  "曜日", // i18n-ignore
+  "月饼", // i18n-ignore
 ];
+
+// Author display name and channel handle stay verbatim; only surrounding prose is localized.
+const AUTHOR_NAME = "泡菜"; // i18n-ignore: proper noun
+const AUTHOR_PLATFORM = "哔哩哔哩"; // i18n-ignore: platform name
+const AUTHOR_CHANNEL = "泡菜学不会"; // i18n-ignore: channel handle
 
 // Social links (legacy AboutToolView links; SocialMediaButton_Click opens them in the system browser).
 const SOCIALS = [
-  { name: "哔哩哔哩", url: "https://b23.tv/wk4Qp7a", icon: Tv },
-  { name: "酷安", url: "https://www.coolapk.com/u/33872028", icon: Package },
-  { name: "抖音", url: "https://v.douyin.com/QiMp0Hpcx9w/", icon: Music2 },
+  { name: "哔哩哔哩", url: "https://b23.tv/wk4Qp7a", icon: Tv }, // i18n-ignore: platform name
+  { name: "酷安", url: "https://www.coolapk.com/u/33872028", icon: Package }, // i18n-ignore: platform name
+  { name: "抖音", url: "https://v.douyin.com/QiMp0Hpcx9w/", icon: Music2 }, // i18n-ignore: platform name
   { name: "GitHub", url: "https://github.com/Smart-Paocai", icon: Globe },
   { name: "Telegram", url: "https://t.me/violettoolbox", icon: Send },
 ];
@@ -79,37 +86,38 @@ const openSocial = async (url: string) => {
 };
 
 export default function About() {
+  const { t } = useI18n();
   return (
-    <div className="mx-auto max-w-[1000px] px-6 py-6">
+    <div className="mx-auto max-w-[1400px] px-6 py-6">
       {/* Header */}
-      <div className="mb-6 flex items-start justify-between">
+      <div className="mb-4 flex items-start justify-between">
         <div>
-          <h1 className="page-title">关于</h1>
-          <p className="page-subtitle">紫罗兰工具箱 · 开发者与致谢</p>
+          <h1 className="page-title">{t("about.title")}</h1>
+          <p className="page-subtitle">{t("about.subtitle")}</p>
         </div>
       </div>
 
-      <div className="flex flex-col gap-4">
+      <div className="flex flex-col gap-3">
         {/* Project author */}
         <Card>
           <Card.Header>
             <h2 className="card__title flex items-center gap-2 text-[15px]">
-              <UserRound size={16} className="text-accent" /> 项目作者
+              <UserRound size={16} className="text-accent" /> {t("about.card.author")}
             </h2>
           </Card.Header>
-          <Card.Content className="flex items-center gap-4">
+          <Card.Content className="flex flex-row items-center gap-4">
             <div className="flex h-16 w-16 shrink-0 items-center justify-center rounded-full bg-accent/10 text-accent">
               <UserRound size={30} strokeWidth={1.6} />
             </div>
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-2.5">
-                <span className="text-[17px] font-semibold">泡菜</span>
+                <span className="text-[17px] font-semibold">{AUTHOR_NAME}</span>
                 <Chip color="accent" variant="soft" size="sm">
-                  前后端开发 &amp; 核心架构
+                  {t("about.author.role")}
                 </Chip>
               </div>
               <p className="mt-1.5 text-[13px] leading-relaxed text-foreground/55">
-                该项目由哔哩哔哩UP主"泡菜学不会"开发，开发此项目希望能为安卓玩机生态贡献自己的一份力量。
+                {t("about.author.intro", { platform: AUTHOR_PLATFORM, channel: AUTHOR_CHANNEL })}
               </p>
             </div>
           </Card.Content>
@@ -119,15 +127,15 @@ export default function About() {
         <Card>
           <Card.Header>
             <h2 className="card__title flex items-center gap-2 text-[15px]">
-              <Gift size={16} className="text-accent" /> 支持开发者
+              <Gift size={16} className="text-accent" /> {t("about.card.support")}
             </h2>
           </Card.Header>
           <Card.Content className="flex flex-col gap-4 md:flex-row">
             <div className="md:w-[240px] md:shrink-0">
               <div className="grid grid-cols-2 gap-2">
                 {[
-                  { name: "支付宝", img: "zfb.png", sub: "支付宝 Alipay", cls: "text-[#0969DA]" },
-                  { name: "微信", img: "wx.png", sub: "微信 Wechat", cls: "text-[#1A7F37]" },
+                  { name: "支付宝", img: "zfb.png", sub: "支付宝 Alipay", cls: "text-[#0969DA]" }, // i18n-ignore: brand name and bilingual label
+                  { name: "微信", img: "wx.png", sub: "微信 Wechat", cls: "text-[#1A7F37]" }, // i18n-ignore: brand name and bilingual label
                 ].map((q) => (
                   <div
                     key={q.name}
@@ -135,7 +143,7 @@ export default function About() {
                   >
                     <img
                       src={q.img}
-                      alt={`${q.name}收款码`}
+                      alt={t("about.donate.qrAlt", { name: q.name })}
                       className="aspect-square w-full rounded-lg object-contain"
                     />
                     <span className={`text-[11.5px] font-medium ${q.cls}`}>{q.sub}</span>
@@ -145,16 +153,16 @@ export default function About() {
             </div>
             <div className="min-w-0 flex-1">
               <p className="text-[13px] leading-relaxed text-foreground/55">
-                如果您觉得我们的作品还不错，您可以对本程序进行赞赏，1块2块不嫌少，您的支持是对本程序持续免费维护的最大动力，我们会在您的支持下优化得越来越好！
+                {t("about.support.blurb")}
               </p>
-              <div className="mt-3 text-[12.5px] font-medium text-foreground/60">社交媒体</div>
+              <div className="mt-3 text-[12.5px] font-medium text-foreground/60">{t("about.social.title")}</div>
               <div className="mt-2 flex flex-wrap gap-2">
                 {SOCIALS.map((s) => (
                   <Button
                     key={s.name}
                     variant="outline"
                     size="sm"
-                    aria-label={`${s.name}：泡菜学不会`}
+                    aria-label={t("about.social.aria", { name: s.name })}
                     onPress={() => openSocial(s.url)}
                     className="inline-flex h-8 items-center gap-1.5 rounded-xl border border-foreground/10 bg-surface px-3 text-[12.5px] font-medium text-foreground/70 transition-colors hover:bg-foreground/5"
                   >
@@ -171,7 +179,7 @@ export default function About() {
         <Card>
           <Card.Header>
             <h2 className="card__title flex items-center gap-2 text-[15px]">
-              <Crown size={16} className="text-accent" /> 特别鸣谢以下成员对代码的贡献（按加入时间排序）
+              <Crown size={16} className="text-accent" /> {t("about.card.contributors")}
             </h2>
           </Card.Header>
           <Card.Content>
@@ -182,7 +190,7 @@ export default function About() {
                 </Chip>
               ))}
               <Chip variant="soft" size="md" className="text-foreground/40">
-                虚位以待...
+                {t("about.contributors.vacant")}
               </Chip>
             </div>
           </Card.Content>
@@ -192,12 +200,12 @@ export default function About() {
         <Card>
           <Card.Header>
             <h2 className="card__title flex items-center gap-2 text-[15px]">
-              <Code2 size={16} className="text-accent" /> 技术栈与开源致谢
+              <Code2 size={16} className="text-accent" /> {t("about.card.oss")}
             </h2>
           </Card.Header>
           <Card.Content className="flex flex-col gap-4">
             <div>
-              <div className="mb-2 text-[13px] font-semibold">核心开发环境</div>
+              <div className="mb-2 text-[13px] font-semibold">{t("about.env.title")}</div>
               <div className="flex flex-wrap gap-2">
                 {TECH_TAGS.map((t) => (
                   <Chip key={t} variant="soft" size="sm">
@@ -209,7 +217,7 @@ export default function About() {
             <div className="my-1 h-px bg-foreground/10" />
             <div>
               <div className="mb-2 flex items-center gap-1.5 text-[13px] font-semibold">
-                <Heart size={13} className="text-danger" /> 特别鸣谢开源项目（名称按A~Z排序）
+                <Heart size={13} className="text-danger" /> {t("about.oss.title")}
               </div>
               <div className="flex flex-wrap gap-2">
                 {OPEN_SOURCE_TAGS.map((t) => (
@@ -226,12 +234,12 @@ export default function About() {
         <Card>
           <Card.Header>
             <h2 className="card__title flex items-center gap-2 text-[15px]">
-              <Gift size={16} className="text-accent" /> 赞助与支持
+              <Gift size={16} className="text-accent" /> {t("about.card.donate")}
             </h2>
           </Card.Header>
           <Card.Content className="flex flex-col gap-3">
             <p className="text-[13px] text-foreground/55">
-              感谢以下用户的慷慨捐赠，你们的支持是工具持续免费维护的动力！
+              {t("about.donate.thanks")}
             </p>
             <div className="flex flex-wrap gap-2">
               {DONORS.map((d) => (
@@ -241,7 +249,7 @@ export default function About() {
               ))}
             </div>
             <p className="text-center text-[12px] text-foreground/40">
-              以及众多未留名的爱心网友，致以最诚挚的感谢！
+              {t("about.donate.anonymous")}
             </p>
           </Card.Content>
         </Card>

@@ -69,6 +69,22 @@ public sealed class GptSlotTransactionTests
     }
 
     [Fact]
+    public void PlanRestoresPrimaryForTheUnverifiedOutcomeTheWriterReportsOnAbort()
+    {
+        // EdlGptSlotService reports this shape when one LUN aborts mid-write: the primary may
+        // already be on the device, nothing was verified, and no backup stage ran. The
+        // planner must turn that into a primary restore rather than a silent no-op.
+        var outcome = new GptWriteOutcome(true, false, false, false, false, false);
+
+        var result = GptSlotTransaction.Plan(MakeOriginal(), outcome);
+
+        Assert.True(result.NeedsRollback);
+        Assert.True(result.Diverged);
+        var target = Assert.Single(result.Targets);
+        Assert.Equal("primary GPT", target.Role);
+    }
+
+    [Fact]
     public void PlanRestoresBothTablesOnPrimaryCrcMismatch()
     {
         var outcome = new GptWriteOutcome(true, true, false, true);
