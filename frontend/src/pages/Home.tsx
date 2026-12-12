@@ -97,7 +97,7 @@ export default function Home() {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [t]);
 
   // device.list is read-only and independent of the refresh probe; reload it
   // alongside the manual refresh so the inventory stays honest.
@@ -111,7 +111,7 @@ export default function Home() {
     } catch (e) {
       setListError(t("home.error.listFailed", { error: (e as Error).message }));
     }
-  }, []);
+  }, [t]);
 
   useEffect(() => {
     // refresh is shared with the manual retry button; the effect performs the

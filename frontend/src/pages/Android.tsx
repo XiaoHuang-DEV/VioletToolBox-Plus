@@ -100,7 +100,7 @@ export default function Android() {
         pushLog("error", d.error || t("android.twrp.failed"));
       }
     },
-    [pushLog]
+    [pushLog, t]
   );
 
   const onTwrpWatchdogTimeout = useCallback(async () => {
@@ -113,7 +113,7 @@ export default function Android() {
     } catch (e) {
       pushLog("error", t("android.error.stopFailed", { error: (e as Error).message }));
     }
-  }, [pushLog]);
+  }, [pushLog, t]);
 
   const watchTwrp = useCallback(
     (operationId: number, op: TwrpWatchdogOp) => {
@@ -175,7 +175,7 @@ export default function Android() {
         pushLog("warn", t("android.error.toolPathsFailed", { error: (e as Error).message }));
       }
     })();
-  }, [pushLog]);
+  }, [pushLog, t]);
 
   const refreshDevice = useCallback(async () => {
     try {
@@ -212,7 +212,7 @@ export default function Android() {
       }
       setRunning(false);
     },
-    [paths, pushLog]
+    [paths, pushLog, t]
   );
 
   const reboot = async (mode: string, label: string) => {
