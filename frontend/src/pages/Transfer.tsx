@@ -37,6 +37,7 @@ import { api, onHostEvent } from "../lib/api";
 import type { DeviceInfo } from "../lib/api";
 import { useI18n } from "../i18n";
 import { clampPercent } from "../lib/percent";
+import { userMessage } from "../lib/userMessage";
 import { startDoneWatchdog, doneTimeoutMessage, type DoneWatchdog } from "../lib/awaitDone";
 import { validateDeviceRemotePath } from "../lib/devicePath";
 import {
@@ -128,11 +129,11 @@ function PreviewTile({ entry }: { entry: FsEntry }) {
         } else {
           setState({
             status: "error",
-            message: r.reason === "too-large" ? t("transfer.preview.tooLarge") : r.message || t("transfer.preview.failed"),
+            message: r.reason === "too-large" ? t("transfer.preview.tooLarge") : userMessage(r.message) || t("transfer.preview.failed"),
           });
         }
       } catch (e) {
-        if (!cancelled) setState({ status: "error", message: (e as Error).message });
+        if (!cancelled) setState({ status: "error", message: userMessage((e as Error).message) });
       } finally {
         release?.();
       }
@@ -280,7 +281,7 @@ export default function Transfer() {
           setProgress(100);
           if (!d?.report) pushLog("success", t("transfer.log.transferDone"));
         } else {
-          pushLog("error", t("transfer.log.transferFailed", { error: d?.error || t("transfer.log.unknownError") }));
+          pushLog("error", t("transfer.log.transferFailed", { error: userMessage(d?.error) || t("transfer.log.unknownError") }));
         }
       }
       if (ev.method === "log") {
@@ -321,12 +322,12 @@ export default function Transfer() {
       } else {
         setEntries([]);
         setSelectedPath(null);
-        setFsMessage(r.message || t("transfer.msg.dirReadFailed"));
+        setFsMessage(userMessage(r.message) || t("transfer.msg.dirReadFailed"));
       }
     } catch (e) {
       setEntries([]);
       setSelectedPath(null);
-      setFsMessage((e as Error).message);
+      setFsMessage(userMessage((e as Error).message));
     } finally {
       setFsBusy(false);
     }
@@ -389,10 +390,10 @@ export default function Transfer() {
         setCreateState(null);
         void reloadBrowser(fsLocation, fsPath);
       } else {
-        setFsMessage(r.message || t("transfer.msg.createFailed"));
+        setFsMessage(userMessage(r.message) || t("transfer.msg.createFailed"));
       }
     } catch (e) {
-      setFsMessage((e as Error).message);
+      setFsMessage(userMessage((e as Error).message));
     } finally {
       setFsBusy(false);
     }
@@ -406,10 +407,10 @@ export default function Transfer() {
       if (r.ok) {
         void reloadBrowser(fsLocation, fsPath);
       } else {
-        setFsMessage(r.message || t("transfer.msg.deleteFailed"));
+        setFsMessage(userMessage(r.message) || t("transfer.msg.deleteFailed"));
       }
     } catch (e) {
-      setFsMessage((e as Error).message);
+      setFsMessage(userMessage((e as Error).message));
     } finally {
       setFsBusy(false);
     }
@@ -467,13 +468,13 @@ export default function Transfer() {
         const r = await api.transferPushMany(batchFiles, target);
         if (!r?.ok) {
           setBusy(false);
-          pushLog("error", t("transfer.log.batchPushStartFailed", { error: r?.error || t("transfer.log.unknownError") }));
+          pushLog("error", t("transfer.log.batchPushStartFailed", { error: userMessage(r?.error) || t("transfer.log.unknownError") }));
         } else {
           armTransferWatchdog();
         }
       } catch (e) {
         setBusy(false);
-        pushLog("error", t("transfer.log.batchPushError", { error: (e as Error).message }));
+        pushLog("error", t("transfer.log.batchPushError", { error: userMessage((e as Error).message) }));
       }
       return;
     }
@@ -493,13 +494,13 @@ export default function Transfer() {
       const r = await api.transferPush(source, target);
       if (!r?.ok) {
         setBusy(false);
-        pushLog("error", t("transfer.log.pushStartFailed", { error: r?.error || t("transfer.log.unknownError") }));
+        pushLog("error", t("transfer.log.pushStartFailed", { error: userMessage(r?.error) || t("transfer.log.unknownError") }));
       } else {
         armTransferWatchdog();
       }
     } catch (e) {
       setBusy(false);
-      pushLog("error", t("transfer.log.pushError", { error: (e as Error).message }));
+      pushLog("error", t("transfer.log.pushError", { error: userMessage((e as Error).message) }));
     }
   };
 
@@ -524,13 +525,13 @@ export default function Transfer() {
       const r = await api.transferPullMany([...pullSelected], pullLocalDir);
       if (!r?.ok) {
         setBusy(false);
-        pushLog("error", t("transfer.log.batchPullStartFailed", { error: r?.error || t("transfer.log.unknownError") }));
+        pushLog("error", t("transfer.log.batchPullStartFailed", { error: userMessage(r?.error) || t("transfer.log.unknownError") }));
       } else {
         armTransferWatchdog();
       }
     } catch (e) {
       setBusy(false);
-      pushLog("error", t("transfer.log.batchPullError", { error: (e as Error).message }));
+      pushLog("error", t("transfer.log.batchPullError", { error: userMessage((e as Error).message) }));
     }
   };
 
@@ -567,13 +568,13 @@ export default function Transfer() {
       const r = await api.transferPull(source, pullLocalDir);
       if (!r?.ok) {
         setBusy(false);
-        pushLog("error", t("transfer.log.pullStartFailed", { error: r?.error || t("transfer.log.unknownError") }));
+        pushLog("error", t("transfer.log.pullStartFailed", { error: userMessage(r?.error) || t("transfer.log.unknownError") }));
       } else {
         armTransferWatchdog();
       }
     } catch (e) {
       setBusy(false);
-      pushLog("error", t("transfer.log.pullError", { error: (e as Error).message }));
+      pushLog("error", t("transfer.log.pullError", { error: userMessage((e as Error).message) }));
     }
   };
 

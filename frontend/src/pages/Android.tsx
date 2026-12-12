@@ -24,6 +24,7 @@ import {
   Zap,
 } from "lucide-react";
 import { api, onHostEvent, DeviceInfo, EMPTY_DEVICE } from "../lib/api";
+import { userMessage } from "../lib/userMessage";
 import {
   startDoneWatchdogBudget,
   DoneBuffer,
@@ -97,7 +98,7 @@ export default function Android() {
       if (d.ok) {
         pushLog("success", t("android.twrp.done"));
       } else {
-        pushLog("error", d.error || t("android.twrp.failed"));
+        pushLog("error", userMessage(d.error) || t("android.twrp.failed"));
       }
     },
     [pushLog, t]
@@ -111,7 +112,7 @@ export default function Android() {
       await api.basicStop();
       pushLog("warn", t("android.twrp.stopRequested", { message: doneTimeoutMessage() }));
     } catch (e) {
-      pushLog("error", t("android.error.stopFailed", { error: (e as Error).message }));
+      pushLog("error", t("android.error.stopFailed", { error: userMessage((e as Error).message) }));
     }
   }, [pushLog, t]);
 
@@ -172,7 +173,7 @@ export default function Android() {
         setPaths({ adb: r.adb, fastboot: r.fastboot, toolsDir: r.toolsDir ?? null });
       } catch (e) {
         setPaths(null);
-        pushLog("warn", t("android.error.toolPathsFailed", { error: (e as Error).message }));
+        pushLog("warn", t("android.error.toolPathsFailed", { error: userMessage((e as Error).message) }));
       }
     })();
   }, [pushLog, t]);
@@ -208,7 +209,7 @@ export default function Android() {
         if (r.err.trim()) pushLog("warn", r.err.trim());
         pushLog(r.code === 0 ? "success" : "error", t("android.log.exitCode", { label, code: r.code }));
       } catch (e) {
-        pushLog("error", t("android.error.labelFailed", { label, error: (e as Error).message }));
+        pushLog("error", t("android.error.labelFailed", { label, error: userMessage((e as Error).message) }));
       }
       setRunning(false);
     },
@@ -221,7 +222,7 @@ export default function Android() {
       await api.deviceReboot(mode);
       pushLog("success", t("android.log.rebootSent", { label }));
     } catch (e) {
-      pushLog("error", t("android.error.rebootFailed", { error: (e as Error).message }));
+      pushLog("error", t("android.error.rebootFailed", { error: userMessage((e as Error).message) }));
     }
   };
 
@@ -249,7 +250,7 @@ export default function Android() {
       if (w.out.trim()) pushLog("info", w.out.trim());
       pushLog(w.code === 0 ? "success" : "error", t("android.slot.switched", { target, code: w.code }));
     } catch (e) {
-      pushLog("error", t("android.slot.failed", { error: (e as Error).message }));
+      pushLog("error", t("android.slot.failed", { error: userMessage((e as Error).message) }));
     }
     setRunning(false);
   };
@@ -277,7 +278,7 @@ export default function Android() {
           pushLog(ok ? "success" : "error", t("android.log.fastbootExit", { arg, code: r.code }));
         } catch (e) {
           allOk = false;
-          pushLog("error", t("android.error.fastbootArgFailed", { arg, error: (e as Error).message }));
+          pushLog("error", t("android.error.fastbootArgFailed", { arg, error: userMessage((e as Error).message) }));
         }
       }
     } finally {
@@ -319,7 +320,7 @@ export default function Android() {
     try {
       result = await run();
     } catch (e) {
-      pushLog("error", t("android.error.labelFailed", { label, error: (e as Error).message }));
+      pushLog("error", t("android.error.labelFailed", { label, error: userMessage((e as Error).message) }));
       setTwrpBusy(false);
       return;
     }
@@ -346,7 +347,7 @@ export default function Android() {
       setTwrpParts(parts.map((p) => p.name));
       pushLog("success", t("android.twrp.tableCount", { count: parts.length }));
     } catch (e) {
-      pushLog("error", t("android.twrp.tableFailed", { error: (e as Error).message }));
+      pushLog("error", t("android.twrp.tableFailed", { error: userMessage((e as Error).message) }));
     } finally {
       setTwrpBusy(false);
     }

@@ -41,6 +41,7 @@ import { CheckboxOption, RadioOption } from "../components/Choice";
 import { SelectionCheckbox } from "../components/SelectionCheckbox";
 import { api, onHostEvent } from "../lib/api";
 import { clampPercent } from "../lib/percent";
+import { userMessage } from "../lib/userMessage";
 import { startDoneWatchdog, doneTimeoutMessage, type DoneWatchdog } from "../lib/awaitDone";
 import { buildXiaomiFlashConfirmToken } from "../lib/xiaomiFlash";
 import ConfirmDialog, { ConfirmSpec } from "../components/ConfirmDialog";
@@ -160,7 +161,7 @@ export default function BasicFlash() {
           pushLog(e.ok ? "success" : "error",
             e.ok
               ? t("basicFlash.log.xiaomiFlashDone")
-              : t("basicFlash.log.xiaomiFlashFailed", { error: e.error || t("basicFlash.error.unknown") }));
+              : t("basicFlash.log.xiaomiFlashFailed", { error: userMessage(e.error) || t("basicFlash.error.unknown") }));
         }
       }
     });
@@ -182,7 +183,7 @@ export default function BasicFlash() {
         }
       } catch (e) {
         setToolsReady(false);
-        pushLog("error", t("basicFlash.error.toolPathsFailed", { error: (e as Error).message }));
+        pushLog("error", t("basicFlash.error.toolPathsFailed", { error: userMessage((e as Error).message) }));
       }
     })();
   }, [pushLog, t]);
@@ -223,7 +224,7 @@ export default function BasicFlash() {
         pushLog("warn", t("basicFlash.warn.noDevice"));
       }
     } catch (e) {
-      pushLog("error", t("basicFlash.error.detectFailed", { error: (e as Error).message }));
+      pushLog("error", t("basicFlash.error.detectFailed", { error: userMessage((e as Error).message) }));
     }
     setDetecting(false);
   };
@@ -289,7 +290,7 @@ export default function BasicFlash() {
       setSelectedKeys(new Set());
       pushLog("success", t("basicFlash.log.tableReadDone", { count: filtered.length }));
     } catch (e) {
-      pushLog("error", t("basicFlash.error.readTableFailed", { error: (e as Error).message }));
+      pushLog("error", t("basicFlash.error.readTableFailed", { error: userMessage((e as Error).message) }));
     }
     setBusy(false);
   };
@@ -324,7 +325,7 @@ export default function BasicFlash() {
         pushLog("error", out || t("basicFlash.error.flashFailedExit", { code: r.code }));
       }
     } catch (e) {
-      pushLog("error", t("basicFlash.error.flashFailed", { error: (e as Error).message }));
+      pushLog("error", t("basicFlash.error.flashFailed", { error: userMessage((e as Error).message) }));
     } finally {
       setBusy(false);
     }
@@ -364,7 +365,7 @@ export default function BasicFlash() {
       pushLog(ok ? "success" : "error", out || (ok ? t("basicFlash.log.commandDone") : t("basicFlash.error.commandFailedExit", { code: r.code })));
       if (/unlock/i.test(arg)) pushLog("warn", t("basicFlash.warn.unlockPrompt"));
     } catch (e) {
-      pushLog("error", t("basicFlash.error.commandFailed", { error: (e as Error).message }));
+      pushLog("error", t("basicFlash.error.commandFailed", { error: userMessage((e as Error).message) }));
     } finally {
       setBusy(false);
     }
@@ -426,7 +427,7 @@ export default function BasicFlash() {
             if (out) pushLog("error", out.slice(0, 300));
           }
         } catch (e) {
-          pushLog("error", t("basicFlash.error.partitionFlashFailed", { name: p.name, error: (e as Error).message }));
+          pushLog("error", t("basicFlash.error.partitionFlashFailed", { name: p.name, error: userMessage((e as Error).message) }));
         }
       }
     } finally {
@@ -474,7 +475,7 @@ export default function BasicFlash() {
           pushLog(ok ? "success" : "error", ok ? t("basicFlash.log.eraseDone", { name }) : t("basicFlash.log.eraseFailed", { name }));
           if (!ok && out) pushLog("error", out.slice(0, 300));
         } catch (e) {
-          pushLog("error", t("basicFlash.error.eraseFailed", { name, error: (e as Error).message }));
+          pushLog("error", t("basicFlash.error.eraseFailed", { name, error: userMessage((e as Error).message) }));
         }
       }
     } finally {
@@ -518,7 +519,7 @@ export default function BasicFlash() {
       await runFb(["reboot"]);
       pushLog("success", t("basicFlash.log.rebootSent"));
     } catch (e) {
-      pushLog("error", t("basicFlash.error.formatFailed", { error: (e as Error).message }));
+      pushLog("error", t("basicFlash.error.formatFailed", { error: userMessage((e as Error).message) }));
     } finally {
       setBusy(false);
     }
@@ -551,7 +552,7 @@ export default function BasicFlash() {
         await runFb(["reboot"]);
       }
     } catch (e) {
-      pushLog("error", t("basicFlash.error.googleLockFailed", { error: (e as Error).message }));
+      pushLog("error", t("basicFlash.error.googleLockFailed", { error: userMessage((e as Error).message) }));
     } finally {
       setBusy(false);
     }
@@ -583,10 +584,10 @@ export default function BasicFlash() {
     if (!r?.path) return;
     try {
       const res = await api.basicReadPartition(partName, r.path);
-      if (!res.ok) pushLog("error", res.error || t("basicFlash.error.readBackSubmitFailed"));
+      if (!res.ok) pushLog("error", userMessage(res.error) || t("basicFlash.error.readBackSubmitFailed"));
       else pushLog("info", t("basicFlash.log.readBackSubmitted", { partition: partName, dir: r.path }));
     } catch (e) {
-      pushLog("error", t("basicFlash.error.readBackFailed", { error: (e as Error).message }));
+      pushLog("error", t("basicFlash.error.readBackFailed", { error: userMessage((e as Error).message) }));
     }
   };
 
@@ -595,10 +596,10 @@ export default function BasicFlash() {
     if (!r?.path) return;
     try {
       const res = await api.basicBackupGpt(r.path);
-      if (!res.ok) pushLog("error", res.error || t("basicFlash.error.gptSubmitFailed"));
+      if (!res.ok) pushLog("error", userMessage(res.error) || t("basicFlash.error.gptSubmitFailed"));
       else pushLog("info", t("basicFlash.log.gptSubmitted", { dir: r.path }));
     } catch (e) {
-      pushLog("error", t("basicFlash.error.gptBackupFailed", { error: (e as Error).message }));
+      pushLog("error", t("basicFlash.error.gptBackupFailed", { error: userMessage((e as Error).message) }));
     }
   };
 
@@ -607,12 +608,12 @@ export default function BasicFlash() {
       const res = await api.basicStop();
       if (res.ok) {
         setBusy(false);
-        pushLog("warn", res.message || t("basicFlash.log.stopSent"));
+        pushLog("warn", userMessage(res.message) || t("basicFlash.log.stopSent"));
       } else {
-        pushLog("info", res.error || t("basicFlash.log.noActiveTask"));
+        pushLog("info", userMessage(res.error) || t("basicFlash.log.noActiveTask"));
       }
     } catch (e) {
-      pushLog("error", t("basicFlash.error.stopFailed", { error: (e as Error).message }));
+      pushLog("error", t("basicFlash.error.stopFailed", { error: userMessage((e as Error).message) }));
     }
   };
 
@@ -652,7 +653,7 @@ export default function BasicFlash() {
             });
             if (!res.ok) {
               setBusy(false);
-              pushLog("error", res.error || t("basicFlash.error.xiaomiStartFailed"));
+              pushLog("error", userMessage(res.error) || t("basicFlash.error.xiaomiStartFailed"));
             } else {
               armWatchdog();
               const startedDataMode = clearData ? t("basicFlash.log.dataClear") : t("basicFlash.log.dataKeep");
@@ -661,7 +662,7 @@ export default function BasicFlash() {
             }
           } catch (e) {
             setBusy(false);
-            pushLog("error", t("basicFlash.error.xiaomiFlashFailed", { error: (e as Error).message }));
+            pushLog("error", t("basicFlash.error.xiaomiFlashFailed", { error: userMessage((e as Error).message) }));
           }
         })(),
     });
@@ -672,7 +673,7 @@ export default function BasicFlash() {
       const r = await api.basicFixAdb();
       pushLog(r.ok ? "success" : "error", r.out || t("basicFlash.log.adbRestarted"));
     } catch (e) {
-      pushLog("error", t("basicFlash.error.adbFixFailed", { error: (e as Error).message }));
+      pushLog("error", t("basicFlash.error.adbFixFailed", { error: userMessage((e as Error).message) }));
     }
   };
 
@@ -681,7 +682,7 @@ export default function BasicFlash() {
       const r = await api.basicForceUsbSettings(confirm);
       pushLog(r.ok ? "success" : "error", r.out || t("basicFlash.log.usbSettingsDone"));
     } catch (e) {
-      pushLog("error", t("basicFlash.error.forceUsbFailed", { error: (e as Error).message }));
+      pushLog("error", t("basicFlash.error.forceUsbFailed", { error: userMessage((e as Error).message) }));
     }
   };
 
@@ -700,7 +701,7 @@ export default function BasicFlash() {
       const r = await api.basicReadDdr();
       pushLog(r.ok ? "success" : "warn", r.out || t("basicFlash.log.noDdr"));
     } catch (e) {
-      pushLog("error", t("basicFlash.error.ddrReadFailed", { error: (e as Error).message }));
+      pushLog("error", t("basicFlash.error.ddrReadFailed", { error: userMessage((e as Error).message) }));
     }
   };
 
@@ -709,7 +710,7 @@ export default function BasicFlash() {
       const r = await api.basicSwitchMtp(confirm);
       pushLog(r.ok ? "success" : "error", r.out || t("basicFlash.log.mtpSwitched"));
     } catch (e) {
-      pushLog("error", t("basicFlash.error.mtpSwitchFailed", { error: (e as Error).message }));
+      pushLog("error", t("basicFlash.error.mtpSwitchFailed", { error: userMessage((e as Error).message) }));
     }
   };
 
@@ -730,7 +731,7 @@ export default function BasicFlash() {
       const r = await api.basicEnableDiagPort(confirm);
       pushLog(r.ok ? "success" : "error", r.out || t("basicFlash.log.diagDone"));
     } catch (e) {
-      pushLog("error", t("basicFlash.error.diagFailed", { error: (e as Error).message }));
+      pushLog("error", t("basicFlash.error.diagFailed", { error: userMessage((e as Error).message) }));
     }
   };
 

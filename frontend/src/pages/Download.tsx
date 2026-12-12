@@ -33,6 +33,7 @@ import {
 import { PageEmpty } from "../components/PageEmpty";
 import { api, onHostEvent } from "../lib/api";
 import { clampPercent } from "../lib/percent";
+import { userMessage } from "../lib/userMessage";
 import { useI18n } from "../i18n";
 
 interface LogLine {
@@ -114,7 +115,7 @@ export default function Download() {
           pushLog("success", t("download.log.shaOk", { hash: e?.actual ?? "" }));
           toast.success(t("download.toast.shaOk"));
         } else {
-          pushLog("error", t("download.log.shaFailed", { error: e?.error ?? t("download.log.hashMismatch") }));
+          pushLog("error", t("download.log.shaFailed", { error: userMessage(e?.error) || t("download.log.hashMismatch") }));
           toast.danger(t("download.toast.shaFailed"), { description: t("download.toast.shaFailedDesc") });
         }
         return;
@@ -157,7 +158,7 @@ export default function Download() {
     try {
       await api.exec("explorer.exe", [outputDir]);
     } catch (e) {
-      pushLog("error", t("download.log.openDirFailed", { error: (e as Error).message }));
+      pushLog("error", t("download.log.openDirFailed", { error: userMessage((e as Error).message) }));
     }
   };
 
@@ -209,15 +210,15 @@ export default function Download() {
       });
       if (r && !r.ok) {
         setRunning(false);
-        pushLog("error", r.error || t("download.log.startFailed"));
-        toast.danger(r.error || t("download.log.startFailed"));
+        pushLog("error", userMessage(r.error) || t("download.log.startFailed"));
+        toast.danger(userMessage(r.error) || t("download.log.startFailed"));
       } else {
         toast.success(t("download.toast.started"), { description: trimmed });
       }
     } catch (e) {
       setRunning(false);
-      pushLog("error", t("download.log.startFailedDetail", { error: (e as Error).message }));
-      toast.danger(t("download.log.startFailed"), { description: (e as Error).message });
+      pushLog("error", t("download.log.startFailedDetail", { error: userMessage((e as Error).message) }));
+      toast.danger(t("download.log.startFailed"), { description: userMessage((e as Error).message) });
     }
   };
 
@@ -233,7 +234,7 @@ export default function Download() {
       setPaused(true);
       toast.info(t("download.toast.paused"));
     } catch (e) {
-      pushLog("error", t("download.log.pauseFailed", { error: (e as Error).message }));
+      pushLog("error", t("download.log.pauseFailed", { error: userMessage((e as Error).message) }));
     }
   };
 

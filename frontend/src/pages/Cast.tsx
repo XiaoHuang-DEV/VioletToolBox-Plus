@@ -33,6 +33,7 @@ import { PageEmpty } from "../components/PageEmpty";
 import { RadioOption, SwitchOption } from "../components/Choice";
 import { api, onHostEvent } from "../lib/api";
 import type { DeviceInfo } from "../lib/api";
+import { userMessage } from "../lib/userMessage";
 import { useI18n, type I18nKey } from "../i18n";
 
 interface LogLine {
@@ -195,10 +196,10 @@ export default function Cast() {
         setRunning(true);
         pushLog("success", t("cast.log.started"));
       } else {
-        pushLog("error", r?.error || t("cast.log.startFailed"));
+        pushLog("error", userMessage(r?.error) || t("cast.log.startFailed"));
       }
     } catch (e) {
-      pushLog("error", t("cast.log.startMirrorFailed", { error: (e as Error).message }));
+      pushLog("error", t("cast.log.startMirrorFailed", { error: userMessage((e as Error).message) }));
     }
     setStarting(false);
   };
@@ -214,7 +215,7 @@ export default function Cast() {
       if (r?.ok) pushLog("success", t("cast.log.keySent", { key: r.label || label }));
       else pushLog("error", t("cast.log.keyFailed"));
     } catch (e) {
-      pushLog("error", t("cast.log.keyFailedDetail", { error: (e as Error).message }));
+      pushLog("error", t("cast.log.keyFailedDetail", { error: userMessage((e as Error).message) }));
     }
   };
 
@@ -233,7 +234,7 @@ export default function Cast() {
       await api.mirrorAutoReconnect(v);
       pushLog("info", v ? t("cast.log.reconnectOn") : t("cast.log.reconnectOff"));
     } catch (e) {
-      pushLog("error", t("cast.log.reconnectFailed", { error: (e as Error).message }));
+      pushLog("error", t("cast.log.reconnectFailed", { error: userMessage((e as Error).message) }));
     }
   };
 
