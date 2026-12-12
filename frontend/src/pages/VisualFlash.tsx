@@ -153,7 +153,7 @@ export default function VisualFlash() {
     }
     if (event.xmlFiles?.length) {
       setXmlFiles(event.xmlFiles);
-      pushLog("info", t("visualFlash.log.xmlGenerated", { files: event.xmlFiles.map(fileName).join("、") })); // i18n-ignore: CJK list separator joining generated file names; not translatable UI text
+      pushLog("info", t("visualFlash.log.xmlGenerated", { files: event.xmlFiles.map(fileName).join(t("common.listSeparator")) }));
     }
     setProgress(100);
   }, [pushLog, stopWatchdog, t]);
@@ -442,7 +442,7 @@ export default function VisualFlash() {
     const blocked = chosen.filter((step) => step.blocked);
     if (blocked.length > 0) {
       pushLog("error", t("visualFlash.error.blockedSteps", {
-        list: blocked.map((step) => `#${step.index + 1} ${step.reason}`).join("；"), // i18n-ignore: CJK list separator joining gate-rejected step entries; not translatable UI text
+        list: blocked.map((step) => `#${step.index + 1} ${step.reason}`).join(t("common.stepSeparator")), 
       }));
       return;
     }
@@ -531,11 +531,11 @@ export default function VisualFlash() {
     const blocked = targets.filter((part) => !part.writable);
     if (blocked.length > 0) {
       pushLog("error", t("visualFlash.error.keyUnknownWriteBlocked", {
-        list: blocked.map((part) => part.name).join("、"), // i18n-ignore: CJK list separator joining partition names; not translatable UI text
+        list: blocked.map((part) => part.name).join(t("common.listSeparator")), 
       }));
       return;
     }
-    const names = targets.slice(0, 6).map((part) => part.name).join("、"); // i18n-ignore: CJK list separator joining partition names; not translatable UI text
+    const names = targets.slice(0, 6).map((part) => part.name).join(t("common.listSeparator"));
     setConfirmState({
       title: t("visualFlash.dialog.writeTitle", { count: targets.length }),
       description: t("visualFlash.dialog.writeDesc", {
@@ -570,11 +570,11 @@ export default function VisualFlash() {
     const blocked = targets.filter((part) => !part.erasable);
     if (blocked.length > 0) {
       pushLog("error", t("visualFlash.error.keyBootUnknownEraseBlocked", {
-        list: blocked.map((part) => part.name).join("、"), // i18n-ignore: CJK list separator joining partition names; not translatable UI text
+        list: blocked.map((part) => part.name).join(t("common.listSeparator")), 
       }));
       return;
     }
-    const names = targets.slice(0, 6).map((part) => part.name).join("、"); // i18n-ignore: CJK list separator joining partition names; not translatable UI text
+    const names = targets.slice(0, 6).map((part) => part.name).join(t("common.listSeparator"));
     setConfirmState({
       title: t("visualFlash.dialog.eraseTitle", { count: targets.length }),
       description: t("visualFlash.dialog.eraseDesc", {

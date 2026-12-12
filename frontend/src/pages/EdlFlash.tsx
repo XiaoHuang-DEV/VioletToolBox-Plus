@@ -570,7 +570,7 @@ export default function EdlFlashPage({
       })
     );
     if (paths.length > 1) {
-      pushLog("info", paths.map(fileName).join("、")); // i18n-ignore: CJK list separator joining picked file names; not translatable UI text
+      pushLog("info", paths.map(fileName).join(t("common.listSeparator")));
     }
 
     try {
@@ -751,7 +751,7 @@ export default function EdlFlashPage({
             "warn",
             t("edlFlash.log.eraseWarn", {
               count: sel.length,
-              list: sel.slice(0, 5).map((x) => x.name).join("、"), // i18n-ignore: CJK list separator joining partition names; not translatable UI text
+              list: sel.slice(0, 5).map((x) => x.name).join(t("common.listSeparator")), 
               tail: sel.length > 5 ? t("edlFlash.log.andMore") : "",
             })
           );
@@ -1263,7 +1263,7 @@ export default function EdlFlashPage({
                 <div className="mt-1 text-[11px] text-foreground/55">
                   {t("edlFlash.field.selectedFiles", {
                     count: rawXmls.length,
-                    list: rawXmls.map(fileName).join("、"), // i18n-ignore: CJK list separator joining picked file names; not translatable UI text
+                    list: rawXmls.map(fileName).join(t("common.listSeparator")), 
                   })}
                 </div>
               )}

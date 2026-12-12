@@ -273,7 +273,7 @@ export default function Transfer() {
             })
           );
           if (d.report.failedTargets?.length) {
-            pushLog("warn", t("transfer.log.failedItems", { items: d.report.failedTargets.join("、") })); // i18n-ignore: CJK list separator joining backend-provided target names; not translatable UI text
+            pushLog("warn", t("transfer.log.failedItems", { items: d.report.failedTargets.join(t("common.listSeparator")) }));
           }
         }
         if (d?.ok) {

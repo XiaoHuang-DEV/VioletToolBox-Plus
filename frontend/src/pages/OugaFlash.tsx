@@ -554,7 +554,7 @@ export default function OugaFlash() {
       const missing = selectedRows
         .filter((p) => !p.file || p.file.includes("(缺失)")) // i18n-ignore: backend missing-image marker string
         .map((p) => p.name)
-        .join("、"); // i18n-ignore: CJK list separator joining partition names; not translatable UI text
+        .join(t("common.listSeparator"));
       pushLog("warn", t("ougaFlash.warn.skippedMissing", { missing }));
     }
     const partitionNames = valid.map((p) => p.name);

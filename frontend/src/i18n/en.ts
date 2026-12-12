@@ -53,6 +53,8 @@ const en = {
   "common.confirm": "Confirm",
   "common.reload": "Reload",
   "common.pageLoadFailed": "Failed to load page",
+  "common.listSeparator": ", ",
+  "common.stepSeparator": "; ",
 
   "confirm.prompt": "This operation cannot be undone. Type the confirmation phrase “{phrase}” to continue:",
   "confirm.phraseLabel": "Confirmation phrase",

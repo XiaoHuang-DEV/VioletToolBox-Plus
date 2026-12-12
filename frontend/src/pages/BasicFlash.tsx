@@ -444,7 +444,7 @@ export default function BasicFlash() {
       pushLog("error", t("basicFlash.error.pickPartAndImage"));
       return;
     }
-    const writeList = sel.slice(0, 6).map((p) => p.name).join("、") + (sel.length > 6 ? t("basicFlash.list.more") : ""); // i18n-ignore: CJK list separator joining backend-provided partition names
+    const writeList = sel.slice(0, 6).map((p) => p.name).join(t("common.listSeparator")) + (sel.length > 6 ? t("basicFlash.list.more") : "");
     setConfirmState({
       title: t("basicFlash.dialog.writeTitle", { count: sel.length }),
       description: t("basicFlash.dialog.writeDesc", { list: writeList }),
@@ -456,7 +456,7 @@ export default function BasicFlash() {
   // Erase selected (parity with ErasePartitionButton_Click: fastboot erase, includes hard-brick warning).
   const runEraseSelected = async (confirm: string) => {
     const names = partitions.filter((p) => selectedNames().has(p.name)).map((p) => p.name);
-    const eraseList = names.slice(0, 5).join("、"); // i18n-ignore: CJK list separator joining backend-provided partition names
+    const eraseList = names.slice(0, 5).join(t("common.listSeparator"));
     pushLog(
       "warn",
       names.length > 5
@@ -492,7 +492,7 @@ export default function BasicFlash() {
       pushLog("error", t("basicFlash.error.pickEraseFirst"));
       return;
     }
-    const eraseDialogList = names.slice(0, 6).join("、") + (names.length > 6 ? t("basicFlash.list.more") : ""); // i18n-ignore: CJK list separator joining backend-provided partition names
+    const eraseDialogList = names.slice(0, 6).join(t("common.listSeparator")) + (names.length > 6 ? t("basicFlash.list.more") : "");
     setConfirmState({
       title: t("basicFlash.dialog.eraseTitle", { count: names.length }),
       description: t("basicFlash.dialog.eraseDesc", { list: eraseDialogList }),
