@@ -805,7 +805,7 @@ export const api = {
   romLaunchDownloader: (name: "neko" | "ndm") =>
     invoke<{ ok: boolean; error?: string } | null>("rom.launchDownloader", { name }),
   romRepairNetwork: (confirm: string) =>
-    invoke<{ ok: boolean; error?: string }>("rom.repairNetwork", { confirm }),
+    invoke<{ ok: boolean; probe?: string | null; error?: string }>("rom.repairNetwork", { confirm }),
 
   // ══ Basic flash extras: ADB maintenance / read-back / GPT backup / Xiaomi flash / OPPO cloud unpack ══
   basicAdbExec: (command: string, opts?: { root?: boolean; confirm?: string }) =>

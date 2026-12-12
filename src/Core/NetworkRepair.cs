@@ -1,6 +1,10 @@
 using System;
 using System.Diagnostics;
+using System.Linq;
+using System.Net;
+using System.Net.Sockets;
 using System.Text;
+using System.Threading.Tasks;
 
 namespace VioletToolBox.Core
 {
@@ -47,6 +51,36 @@ namespace VioletToolBox.Core
         public static string EncodeScript()
         {
             return Convert.ToBase64String(Encoding.Unicode.GetBytes(Script));
+        }
+
+        /// <summary>Domain used to prove the new resolvers actually answer.</summary>
+        public const string ProbeHost = "violettool.top";
+
+        /// <summary>
+        /// Resolves <see cref="ProbeHost"/> through the system resolver now that the
+        /// adapters changed. Null means the lookup failed, timed out, or the machine is
+        /// simply offline; the DNS change itself may still be in place.
+        /// </summary>
+        public static async Task<string?> ProbeAsync(TimeSpan timeout)
+        {
+            var lookup = Dns.GetHostAddressesAsync(ProbeHost);
+            var finished = await Task.WhenAny(lookup, Task.Delay(timeout)).ConfigureAwait(false);
+            if (finished != lookup)
+            {
+                return null;
+            }
+
+            try
+            {
+                var addresses = await lookup.ConfigureAwait(false);
+                return addresses.Length == 0
+                    ? null
+                    : string.Join(", ", addresses.Select(a => a.ToString()).Distinct());
+            }
+            catch (SocketException)
+            {
+                return null;
+            }
         }
 
         /// <summary>Start info for the elevated helper; the UAC prompt is the only visible part.</summary>

@@ -1360,6 +1360,8 @@ const en = {
   "rom.log.networkRepairStart": "Requesting administrator rights and changing DNS…",
   "rom.log.networkRepairDone": "DNS set to 223.5.5.5 / 1.1.1.1, cache flushed",
   "rom.log.networkRepairFailed": "Network repair failed: {error}",
+  "rom.log.networkProbeOk": "Resolver check passed: {host} → {address}",
+  "rom.log.networkProbeFailed": "DNS changed, but {host} still fails to resolve (the network itself may be down)",
   "rom.toast.networkRepairDone": "DNS changed, cache flushed",
   "rom.toast.networkRepairFailed": "Network repair failed: {error}",
   "rom.log.title": "Log",

@@ -2949,7 +2949,8 @@ namespace WpfApp1
                 await process.WaitForExitAsync();
                 if (process.ExitCode == 0)
                 {
-                    return new { ok = true };
+                    var probe = await NetworkRepair.ProbeAsync(TimeSpan.FromSeconds(5));
+                    return new { ok = true, probe };
                 }
 
                 error = "网络修复失败，请检查网卡状态或系统权限";

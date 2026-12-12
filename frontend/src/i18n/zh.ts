@@ -1360,6 +1360,8 @@ export const zh = {
   "rom.log.networkRepairStart": "正在请求管理员权限并修改 DNS…",
   "rom.log.networkRepairDone": "DNS 已改为 223.5.5.5 / 1.1.1.1，缓存已清空",
   "rom.log.networkRepairFailed": "网络修复失败：{error}",
+  "rom.log.networkProbeOk": "解析验证通过：{host} → {address}",
+  "rom.log.networkProbeFailed": "DNS 已修改，但 {host} 仍解析失败（可能是网络本身不通）",
   "rom.toast.networkRepairDone": "DNS 已修改，缓存已清空",
   "rom.toast.networkRepairFailed": "网络修复失败：{error}",
   "rom.log.title": "日志",
