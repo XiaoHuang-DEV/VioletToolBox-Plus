@@ -33,6 +33,7 @@ import {
 } from "../lib/awaitDone";
 import { twrpWatchdogBudget, type TwrpWatchdogOp } from "../lib/twrpWatchdog";
 import ConfirmDialog, { ConfirmSpec } from "../components/ConfirmDialog";
+import { useI18n, type I18nKey } from "../i18n";
 
 interface LogLine {
   level: "info" | "success" | "warn" | "error";
@@ -55,15 +56,16 @@ interface ToolPaths {
 }
 
 // Reboot modes (parity with the legacy ExecuteRebootAsync series: adb first, fall back to fastboot when the output contains found).
-const REBOOT_MODES: { mode: string; label: string; variant: "primary" | "secondary" | "danger" }[] = [
-  { mode: "system", label: "系统", variant: "primary" },
-  { mode: "fastboot", label: "Fastboot", variant: "secondary" },
-  { mode: "fastbootd", label: "FastbootD", variant: "secondary" },
-  { mode: "recovery", label: "Recovery", variant: "secondary" },
-  { mode: "edl", label: "9008 (EDL)", variant: "danger" },
+const REBOOT_MODES: { mode: string; labelKey: I18nKey; variant: "primary" | "secondary" | "danger" }[] = [
+  { mode: "system", labelKey: "android.reboot.system", variant: "primary" },
+  { mode: "fastboot", labelKey: "android.reboot.fastboot", variant: "secondary" },
+  { mode: "fastbootd", labelKey: "android.reboot.fastbootd", variant: "secondary" },
+  { mode: "recovery", labelKey: "android.reboot.recovery", variant: "secondary" },
+  { mode: "edl", labelKey: "android.reboot.edl", variant: "danger" },
 ];
 
 export default function Android() {
+  const { t } = useI18n();
   const [dev, setDev] = useState<DeviceInfo>(EMPTY_DEVICE);
   const [paths, setPaths] = useState<ToolPaths | null>(null);
   const [running, setRunning] = useState(false);
@@ -93,9 +95,9 @@ export default function Android() {
       twrpActiveRef.current = null;
       setTwrpBusy(false);
       if (d.ok) {
-        pushLog("success", "TWRP 操作完成");
+        pushLog("success", t("android.twrp.done"));
       } else {
-        pushLog("error", d.error || "TWRP 操作失败");
+        pushLog("error", d.error || t("android.twrp.failed"));
       }
     },
     [pushLog]
@@ -107,9 +109,9 @@ export default function Android() {
     setTwrpBusy(false);
     try {
       await api.basicStop();
-      pushLog("warn", `已请求停止，完成状态未确认；${DONE_TIMEOUT_MESSAGE}，后台任务可能仍在执行，请在设备侧确认`);
+      pushLog("warn", t("android.twrp.stopRequested", { message: DONE_TIMEOUT_MESSAGE }));
     } catch (e) {
-      pushLog("error", `请求停止失败：${(e as Error).message}`);
+      pushLog("error", t("android.error.stopFailed", { error: (e as Error).message }));
     }
   }, [pushLog]);
 
@@ -170,7 +172,7 @@ export default function Android() {
         setPaths({ adb: r.adb, fastboot: r.fastboot, toolsDir: r.toolsDir ?? null });
       } catch (e) {
         setPaths(null);
-        pushLog("warn", `获取工具路径失败：${(e as Error).message}`);
+        pushLog("warn", t("android.error.toolPathsFailed", { error: (e as Error).message }));
       }
     })();
   }, [pushLog]);
@@ -194,7 +196,7 @@ export default function Android() {
   const run = useCallback(
     async (tool: "adb" | "fastboot", args: string[], label: string, confirm?: string) => {
       if (!paths) {
-        pushLog("warn", "未获取到 adb/fastboot 工具路径");
+        pushLog("warn", t("android.warn.noToolPath"));
         return;
       }
       setRunning(true);
@@ -204,9 +206,9 @@ export default function Android() {
         const r = await api.exec(exe, args, confirm);
         if (r.out.trim()) pushLog("info", r.out.trim());
         if (r.err.trim()) pushLog("warn", r.err.trim());
-        pushLog(r.code === 0 ? "success" : "error", `${label} · 退出码 ${r.code}`);
+        pushLog(r.code === 0 ? "success" : "error", t("android.log.exitCode", { label, code: r.code }));
       } catch (e) {
-        pushLog("error", `${label} 失败：${(e as Error).message}`);
+        pushLog("error", t("android.error.labelFailed", { label, error: (e as Error).message }));
       }
       setRunning(false);
     },
@@ -214,19 +216,19 @@ export default function Android() {
   );
 
   const reboot = async (mode: string, label: string) => {
-    pushLog("info", `执行重启：${label}`);
+    pushLog("info", t("android.log.rebootStart", { label }));
     try {
       await api.deviceReboot(mode);
-      pushLog("success", `重启指令已下发：${label}`);
+      pushLog("success", t("android.log.rebootSent", { label }));
     } catch (e) {
-      pushLog("error", `重启失败：${(e as Error).message}`);
+      pushLog("error", t("android.error.rebootFailed", { error: (e as Error).message }));
     }
   };
 
   // Switch active slot (legacy SwitchSlotButton: read current-slot via getvar, then set_active the other slot).
   const switchSlot = async () => {
     if (!paths) {
-      pushLog("warn", "未获取到 adb/fastboot 工具路径");
+      pushLog("warn", t("android.warn.noToolPath"));
       return;
     }
     setRunning(true);
@@ -237,7 +239,7 @@ export default function Android() {
       if (output) pushLog("info", output);
       const m = output.match(/current-slot:\s*([ab])/i);
       if (!m) {
-        pushLog("warn", "无法解析当前槽位（设备可能为 A/B 槽位或不在 Fastboot 模式）");
+        pushLog("warn", t("android.slot.unparseable"));
         setRunning(false);
         return;
       }
@@ -245,9 +247,9 @@ export default function Android() {
       pushLog("info", `$ fastboot set_active ${target}`);
       const w = await api.exec(paths.fastboot, ["set_active", target], "SWITCH-SLOT");
       if (w.out.trim()) pushLog("info", w.out.trim());
-      pushLog(w.code === 0 ? "success" : "error", `切换活动槽位 → ${target} · 退出码 ${w.code}`);
+      pushLog(w.code === 0 ? "success" : "error", t("android.slot.switched", { target, code: w.code }));
     } catch (e) {
-      pushLog("error", `切换槽位失败：${(e as Error).message}`);
+      pushLog("error", t("android.slot.failed", { error: (e as Error).message }));
     }
     setRunning(false);
   };
@@ -255,7 +257,7 @@ export default function Android() {
   // Wipe data (erase sequence from the legacy StartConvertFlash flow).
   const runWipeData = async (eraseConfirm: string, wipeConfirm: string) => {
     if (!paths) {
-      pushLog("warn", "未获取到 adb/fastboot 工具路径");
+      pushLog("warn", t("android.warn.noToolPath"));
       return;
     }
     const fastboot = paths.fastboot;
@@ -272,41 +274,38 @@ export default function Android() {
           if (r.err.trim()) pushLog("warn", r.err.trim());
           const ok = r.code === 0 && !/FAIL|error/i.test(out);
           if (!ok) allOk = false;
-          pushLog(ok ? "success" : "error", `fastboot ${arg} · 退出码 ${r.code}`);
+          pushLog(ok ? "success" : "error", t("android.log.fastbootExit", { arg, code: r.code }));
         } catch (e) {
           allOk = false;
-          pushLog("error", `fastboot ${arg} 失败：${(e as Error).message}`);
+          pushLog("error", t("android.error.fastbootArgFailed", { arg, error: (e as Error).message }));
         }
       }
     } finally {
       setRunning(false);
     }
-    pushLog(allOk ? "warn" : "error", allOk ? "清除数据完成，设备所有用户数据将被抹除" : "擦除序列已执行，请逐条确认上方输出");
+    pushLog(allOk ? "warn" : "error", allOk ? t("android.wipe.done") : t("android.wipe.ran"));
   };
 
   const wipeData = () => {
     if (!paths) {
-      pushLog("warn", "未获取到 adb/fastboot 工具路径");
+      pushLog("warn", t("android.warn.noToolPath"));
       return;
     }
     setConfirmState({
-      title: "清除设备全部数据",
-      description:
-        "将依次擦除 frp、metadata、userdata，并执行 fastboot -w。\n\n" +
-        "⚠️ 设备上的全部用户数据将被永久抹除，无法恢复。\n" +
-        "请确认已备份重要数据，并确保连接的是正确设备。",
+      title: t("android.wipe.dialogTitle"),
+      description: t("android.wipe.dialogDesc"),
       confirmText: "WIPE-DATA",
-      confirmLabel: "确认清除全部数据",
+      confirmLabel: t("android.wipe.confirmLabel"),
       action: () => void runWipeData("ERASE", "WIPE-DATA"),
     });
   };
 
   // Push flashable zip (legacy PushZipToSdcardButton: pushes to /sdcard/).
   const pushZip = async () => {
-    const r = await api.filePick("选择要推送的卡刷包", "卡刷包 (*.zip)|*.zip|所有文件 (*.*)|*.*");
+    const r = await api.filePick(t("android.pick.zipTitle"), t("android.filter.zip"));
     if (r?.path) {
-      pushLog("info", `$ adb push <卡刷包> /sdcard/`);
-      await run("adb", ["push", r.path, "/sdcard/"], "推送卡刷包", "ADB-TRANSFER");
+      pushLog("info", t("android.log.pushZipCmd"));
+      await run("adb", ["push", r.path, "/sdcard/"], t("android.runLabel.pushZip"), "ADB-TRANSFER");
     }
   };
 
@@ -320,7 +319,7 @@ export default function Android() {
     try {
       result = await run();
     } catch (e) {
-      pushLog("error", `${label} 失败：${(e as Error).message}`);
+      pushLog("error", t("android.error.labelFailed", { label, error: (e as Error).message }));
       setTwrpBusy(false);
       return;
     }
@@ -330,7 +329,7 @@ export default function Android() {
       return;
     }
     if (typeof result.operationId !== "number") {
-      pushLog("error", `${label} 失败：后端未返回任务标识（契约错误），完成状态无法确认`);
+      pushLog("error", t("android.error.noTaskId", { label }));
       setTwrpBusy(false);
       return;
     }
@@ -341,47 +340,43 @@ export default function Android() {
     if (twrpBusy) return;
     setTwrpBusy(true);
     try {
-      pushLog("info", "正在读取 TWRP 分区表（需 ROOT / TWRP 环境）...");
+      pushLog("info", t("android.twrp.readingTable"));
       const r = await api.twrpReadTable();
       const parts = r?.partitions ?? [];
       setTwrpParts(parts.map((p) => p.name));
-      pushLog("success", `读取到 ${parts.length} 个分区`);
+      pushLog("success", t("android.twrp.tableCount", { count: parts.length }));
     } catch (e) {
-      pushLog("error", `读分区表失败：${(e as Error).message}`);
+      pushLog("error", t("android.twrp.tableFailed", { error: (e as Error).message }));
     } finally {
       setTwrpBusy(false);
     }
   };
 
   const backupTwrp = () =>
-    twrpOp("backup", "回读", async () => {
-      const dir = await api.folderPick("选择回读文件保存目录");
+    twrpOp("backup", t("android.twrp.labelBackup"), async () => {
+      const dir = await api.folderPick(t("android.pick.backupDir"));
       if (!dir?.path) return null;
-      pushLog("warn", `正在回读分区 ${twrpPart}（可能耗时较长）...`);
+      pushLog("warn", t("android.twrp.backupStart", { partition: twrpPart }));
       return api.twrpBackupPartition({ partition: twrpPart, destDir: dir.path });
     });
 
   const writeTwrp = () =>
-    twrpOp("write", "写入", async () => {
-      const f = await api.filePick("选择要写入的镜像文件", "镜像文件 (*.img)|*.img|所有文件 (*.*)|*.*");
+    twrpOp("write", t("android.twrp.labelWrite"), async () => {
+      const f = await api.filePick(t("android.pick.writeImage"), t("android.filter.image"));
       if (!f?.path) return;
       const part = twrpPart.trim();
       if (!part) {
-        pushLog("error", "请先输入分区名");
+        pushLog("error", t("android.twrp.pickPartFirst"));
         return;
       }
       // Destructive op: boot/recovery-class writes require FLASH-BOOT (mirrors the backend gate).
       setConfirmState({
-        title: `写入分区 ${part}`,
-        description:
-          `将用所选镜像文件覆盖设备分区「${part}」的全部内容。\n\n` +
-          `⚠️ 若镜像与该分区不匹配（大小/签名/类型错误），设备可能无法开机。\n` +
-          `关键分区（system/super/vendor/GPT/基带等）已被工具锁定拒绝写入。\n\n` +
-          `请确认分区名无误，且已回读备份原分区。`,
+        title: t("android.twrp.writeTitle", { part }),
+        description: t("android.twrp.writeDesc", { part }),
         confirmText: "FLASH-BOOT",
         action: () =>
-          twrpOp("write", "写入", async () => {
-            pushLog("warn", `正在写入分区 ${part}（覆盖原内容，请确认已备份）...`);
+          twrpOp("write", t("android.twrp.labelWrite"), async () => {
+            pushLog("warn", t("android.twrp.writeStart", { part }));
             return api.twrpWritePartition({ partition: part, file: f.path, confirm: "FLASH-BOOT" });
           }),
       });
@@ -390,21 +385,17 @@ export default function Android() {
   const eraseTwrp = () => {
     const part = twrpPart.trim();
     if (!part) {
-      pushLog("error", "请先输入分区名");
+      pushLog("error", t("android.twrp.pickPartFirst"));
       return;
     }
     // Destructive op: the dialog requires typing the partition name (mirrors the backend RequireConfirm gate).
     setConfirmState({
-      title: `整分区擦除 ${part}`,
-      description:
-        `将对设备分区「${part}」执行整分区清零（写入全 0）。\n\n` +
-        `⚠️ 此操作不可恢复，分区内所有数据将永久丢失！\n` +
-        `关键/引导分区（boot/system/super/GPT 等）已被工具锁定拒绝擦除。\n\n` +
-        `请确认分区名无误，且已回读备份。`,
+      title: t("android.twrp.eraseTitle", { part }),
+      description: t("android.twrp.eraseDesc", { part }),
       confirmText: part,
       action: () =>
-        twrpOp("erase", "擦除", async () => {
-          pushLog("warn", `即将整分区擦除 ${part}，数据不可恢复！`);
+        twrpOp("erase", t("android.twrp.labelErase"), async () => {
+          pushLog("warn", t("android.twrp.eraseWarn", { part }));
           return api.twrpErasePartition(part, part);
         }),
     });
@@ -421,21 +412,21 @@ export default function Android() {
       {/* Header: title on the left, status chips and page-level actions on the right */}
       <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h1 className="page-title">安卓通用</h1>
+          <h1 className="page-title">{t("nav.android")}</h1>
           <p className="page-subtitle">
-            ADB 与 Fastboot 常用命令
+            {t("android.subtitle")}
           </p>
         </div>
         <div className="flex flex-wrap items-center justify-end gap-2">
           <Chip color={statusColor} variant="soft" size="md">
-            {dev.connected ? dev.connectionType : "未连接"}
+            {dev.connected ? dev.connectionType : t("android.chip.disconnected")}
           </Chip>
           <Chip color={paths ? "success" : "default"} variant="soft" size="md">
-            {paths ? "工具路径：就绪" : "工具路径：检测中"}
+            {paths ? t("android.chip.ready") : t("android.chip.checking")}
           </Chip>
           <Button variant="secondary" size="md" onPress={refreshDevice}>
             <RefreshCw size={14} />
-            刷新设备
+            {t("android.button.refresh")}
           </Button>
         </div>
       </div>
@@ -445,19 +436,19 @@ export default function Android() {
         <Card>
           <Card.Header>
             <h2 className="card__title flex items-center gap-2 text-[15px]">
-              <Smartphone size={16} className="text-accent" /> 设备与重启
+              <Smartphone size={16} className="text-accent" /> {t("android.card.device")}
             </h2>
           </Card.Header>
           <Card.Content className="flex flex-col gap-3">
             <div className="flex items-center justify-between rounded-xl bg-foreground/[0.03] px-3 py-2">
               <span className="text-[12.5px] text-foreground/60">
-                {dev.connected ? `${dev.deviceName || "已连接"} · ${dev.serial}` : "等待设备连接"}
+                {dev.connected ? `${dev.deviceName || t("android.device.connected")} · ${dev.serial}` : t("android.device.waiting")}
               </span>
             </div>
             <div className="flex flex-wrap gap-2">
               {REBOOT_MODES.map((m) => (
-                <Button key={m.mode} variant={m.variant} size="sm" onPress={() => reboot(m.mode, m.label)}>
-                  {m.label}
+                <Button key={m.mode} variant={m.variant} size="sm" onPress={() => reboot(m.mode, t(m.labelKey))}>
+                  {t(m.labelKey)}
                 </Button>
               ))}
             </div>
@@ -468,33 +459,37 @@ export default function Android() {
         <Card>
           <Card.Header>
             <h2 className="card__title flex items-center gap-2 text-[15px]">
-              <Zap size={16} className="text-accent" /> Fastboot 命令
+              <Zap size={16} className="text-accent" /> {t("android.card.fastboot")}
             </h2>
           </Card.Header>
           <Card.Content className="flex flex-col gap-1.5">
-            {[
+            {([
               {
-                label: "设备检测",
+                label: t("android.cmd.devices"),
                 cmd: "fastboot devices",
-                run: () => run("fastboot", ["devices"], "设备检测"),
+                push: false,
+                run: () => run("fastboot", ["devices"], t("android.cmd.devicesLog")),
               },
               {
-                label: "查询当前槽位",
+                label: t("android.cmd.getvar"),
                 cmd: "fastboot getvar current-slot",
-                run: () => run("fastboot", ["getvar", "current-slot"], "当前槽位"),
+                push: false,
+                run: () => run("fastboot", ["getvar", "current-slot"], t("android.cmd.currentSlot")),
               },
-              { label: "切换活动槽位", cmd: "fastboot set_active a↔b", run: switchSlot },
+              { label: t("android.cmd.switchSlot"), cmd: "fastboot set_active a↔b", push: false, run: switchSlot },
               {
-                label: "查询解锁状态",
+                label: t("android.cmd.unlock"),
                 cmd: "fastboot oem device-info",
-                run: () => run("fastboot", ["oem", "device-info"], "解锁状态"),
+                push: false,
+                run: () => run("fastboot", ["oem", "device-info"], t("android.cmd.unlockStatus")),
               },
               {
-                label: "Fastboot 重启",
+                label: t("android.cmd.reboot"),
                 cmd: "fastboot reboot",
-                run: () => run("fastboot", ["reboot"], "重启设备"),
+                push: false,
+                run: () => run("fastboot", ["reboot"], t("android.cmd.rebootLabel")),
               },
-            ].map((row) => (
+            ] as { label: string; cmd: string; push: boolean; run: () => void }[]).map((row) => (
               <div
                 key={row.label}
                 className="flex items-center justify-between gap-3 rounded-xl border border-foreground/10 px-3 py-2 transition-colors hover:bg-accent/5"
@@ -505,7 +500,7 @@ export default function Android() {
                 </div>
                 <Button variant="outline" size="sm" isDisabled={running} onPress={row.run}>
                   <Play size={13} />
-                  执行
+                  {t("android.button.run")}
                 </Button>
               </div>
             ))}
@@ -515,7 +510,7 @@ export default function Android() {
               <div className="flex items-center justify-between gap-3 rounded-xl border border-danger/20 px-3 py-2">
                 <div className="min-w-0">
                   <div className="flex items-center gap-1.5 text-[13px] font-medium text-danger">
-                    <AlertTriangle size={13} /> 清除数据
+                    <AlertTriangle size={13} /> {t("android.wipe.title")}
                   </div>
                   <div className="truncate font-mono text-[11px] text-foreground/45">
                     erase frp / erase metadata / erase userdata / -w
@@ -523,7 +518,7 @@ export default function Android() {
                 </div>
                 <Button variant="danger" size="sm" isDisabled={running} onPress={wipeData}>
                   <AlertTriangle size={13} />
-                  执行
+                  {t("android.button.run")}
                 </Button>
               </div>
             </div>
@@ -534,27 +529,30 @@ export default function Android() {
         <Card>
           <Card.Header>
             <h2 className="card__title flex items-center gap-2 text-[15px]">
-              <Terminal size={16} className="text-accent" /> ADB 命令
+              <Terminal size={16} className="text-accent" /> {t("android.card.adb")}
             </h2>
           </Card.Header>
           <Card.Content className="flex flex-col gap-1.5">
-            {[
+            {([
               {
-                label: "设备列表",
+                label: t("android.cmd.adbDevices"),
                 cmd: "adb devices",
-                run: () => run("adb", ["devices"], "设备列表"),
+                push: false,
+                run: () => run("adb", ["devices"], t("android.cmd.adbDevicesLog")),
               },
               {
-                label: "读分区表",
+                label: t("android.cmd.listParts"),
                 cmd: "adb shell ls -l /dev/block/by-name/",
-                run: () => run("adb", ["shell", "ls -l /dev/block/by-name/"], "读分区表"),
+                push: false,
+                run: () => run("adb", ["shell", "ls -l /dev/block/by-name/"], t("android.cmd.listPartsLog")),
               },
               {
-                label: "推送卡刷包到 /sdcard/",
+                label: t("android.cmd.pushZip"),
                 cmd: "adb push <zip> /sdcard/",
+                push: true,
                 run: pushZip,
               },
-            ].map((row) => (
+            ] as { label: string; cmd: string; push: boolean; run: () => void }[]).map((row) => (
               <div
                 key={row.label}
                 className="flex items-center justify-between gap-3 rounded-xl border border-foreground/10 px-3 py-2 transition-colors hover:bg-accent/5"
@@ -564,8 +562,8 @@ export default function Android() {
                   <div className="truncate font-mono text-[11px] text-foreground/45">{row.cmd}</div>
                 </div>
                 <Button variant="outline" size="sm" isDisabled={running} onPress={row.run}>
-                  {row.label.includes("推送") ? <FolderOpen size={13} /> : <Play size={13} />}
-                  执行
+                  {row.push ? <FolderOpen size={13} /> : <Play size={13} />}
+                  {t("android.button.run")}
                 </Button>
               </div>
             ))}
@@ -576,20 +574,20 @@ export default function Android() {
         <Card>
           <Card.Header>
             <h2 className="card__title flex items-center gap-2 text-[15px]">
-              <Database size={16} className="text-accent" /> TWRP 分区操作
+              <Database size={16} className="text-accent" /> {t("android.card.twrp")}
             </h2>
           </Card.Header>
           <Card.Content className="flex flex-col gap-3">
             <div className="flex items-center justify-between gap-3 rounded-xl border border-foreground/10 px-3 py-2">
               <div className="min-w-0">
-                <div className="text-[13px] font-medium">读取分区表</div>
+                <div className="text-[13px] font-medium">{t("android.twrp.readTable")}</div>
                 <div className="truncate font-mono text-[11px] text-foreground/45">
-                  su -c &apos;ls /dev/block/by-name 与 bootdevice/by-name&apos;
+                  {t("android.twrp.readTableCmd")}
                 </div>
               </div>
               <Button variant="outline" size="sm" isDisabled={twrpBusy} onPress={loadTwrpTable}>
                 <Database size={13} />
-                读表
+                {t("android.twrp.buttonReadTable")}
               </Button>
             </div>
             {twrpParts.length > 0 && (
@@ -610,25 +608,25 @@ export default function Android() {
             )}
             <div className="flex items-end gap-2">
               <TextField className="flex-1" value={twrpPart} onChange={(v) => setTwrpPart(v)}>
-                <Input placeholder="分区名，如 boot" />
+                <Input placeholder={t("android.twrp.partPlaceholder")} />
               </TextField>
               <div className="flex gap-2">
                 <Button variant="outline" size="sm" isDisabled={twrpBusy} onPress={backupTwrp}>
                   <Save size={13} />
-                  回读
+                  {t("android.twrp.labelBackup")}
                 </Button>
                 <Button variant="outline" size="sm" isDisabled={twrpBusy} onPress={writeTwrp}>
                   <Upload size={13} />
-                  写入
+                  {t("android.twrp.labelWrite")}
                 </Button>
                 <Button variant="danger" size="sm" isDisabled={twrpBusy} onPress={eraseTwrp}>
                   <Eraser size={13} />
-                  擦除
+                  {t("android.twrp.labelErase")}
                 </Button>
               </div>
             </div>
             <p className="text-[11px] text-foreground/40">
-              需在 TWRP Recovery（或已 root 的系统）下使用；擦除为整分区清零，不可恢复，请先回读备份。
+              {t("android.twrp.hint")}
             </p>
           </Card.Content>
         </Card>
@@ -637,24 +635,24 @@ export default function Android() {
         <div className="shrink-0 rounded-2xl border border-foreground/10 bg-surface">
           <div className="flex items-center justify-between border-b border-foreground/10 px-4 py-2.5">
             <span className="flex items-center gap-2 text-[13px] font-medium">
-              <FileText size={15} className="text-accent" /> 命令输出
+              <FileText size={15} className="text-accent" /> {t("android.log.title")}
             </span>
             <Tooltip delay={0}><Button
               variant="ghost"
               size="sm"
               isIconOnly
-              aria-label="清空日志"
+              aria-label={t("android.log.clearAria")}
               onPress={() => setLogs([])}
             >
               <Trash2 size={14} />
-            </Button><Tooltip.Content><p>清空日志</p></Tooltip.Content></Tooltip>
+            </Button><Tooltip.Content><p>{t("android.log.clearTooltip")}</p></Tooltip.Content></Tooltip>
           </div>
           <div
             ref={logRef}
             className="mono-log min-h-24 max-h-48 overflow-y-auto bg-foreground/[0.03] px-4 py-3 text-[11.5px] leading-relaxed"
           >
             {logs.length === 0 ? (
-              <p className="text-foreground/35">命令输出将在此显示</p>
+              <p className="text-foreground/35">{t("android.log.emptyHint")}</p>
             ) : (
               logs.map((l, i) => (
                 <p
