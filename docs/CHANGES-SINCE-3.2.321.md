@@ -207,9 +207,11 @@
 
 - GKI 制作入口尚未提供，Alpha 脱机修补在缺少随包 magiskboot.exe 时无法完成
 - EDL 云端编程器目录尚未提供，仍使用本地文件或内置 loader
-- 多设备并发与统一串口路由尚未提供，当前仍以单设备操作为主
-- ROOT 根目录浏览与 DNS 提权改写未提供
-- 投屏截屏与全自动投屏流程尚未提供
+- 多设备串口路由尚未提供，当前仍以单设备操作为主
+- 全自动投屏未提供，现为手动启动加断线自动重连
+- ROOT 根目录浏览已具备（`root` 预设 + `fs.rootProbe`）
+- DNS 提权改写已具备（`rom.repairNetwork`，确认词 `NETWORK-REPAIR`，改公共解析后 flushdns 并验证解析）
+- 投屏截屏已具备（`mirror.screenshot`，保存到「图片/VioletToolBox」）
 
 ## 版本落点
 
