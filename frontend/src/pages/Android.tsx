@@ -202,11 +202,8 @@ export default function Android() {
       }
       setRunning(true);
       const exe = tool === "adb" ? paths.adb : paths.fastboot;
-      pushLog("info", `$ ${tool} ${args.join(" ")}`);
       try {
         const r = await api.exec(exe, args, confirm);
-        if (r.out.trim()) pushLog("info", r.out.trim());
-        if (r.err.trim()) pushLog("warn", r.err.trim());
         pushLog(r.code === 0 ? "success" : "error", t("android.log.exitCode", { label }));
       } catch (e) {
         pushLog("error", t("android.error.labelFailed", { label, error: userMessage((e as Error).message) }));
@@ -233,11 +230,9 @@ export default function Android() {
       return;
     }
     setRunning(true);
-    pushLog("info", "$ fastboot getvar current-slot");
     try {
       const r = await api.exec(paths.fastboot, ["getvar", "current-slot"]);
       const output = `${r.out}\n${r.err}`.trim();
-      if (output) pushLog("info", output);
       const m = output.match(/current-slot:\s*([ab])/i);
       if (!m) {
         pushLog("warn", t("android.slot.unparseable"));
@@ -245,10 +240,8 @@ export default function Android() {
         return;
       }
       const target = m[1].toLowerCase() === "a" ? "b" : "a";
-      pushLog("info", `$ fastboot set_active ${target}`);
       const w = await api.exec(paths.fastboot, ["set_active", target], "SWITCH-SLOT");
-      if (w.out.trim()) pushLog("info", w.out.trim());
-      pushLog(w.code === 0 ? "success" : "error", t("android.slot.switched", { target, code: w.code }));
+      pushLog(w.code === 0 ? "success" : "error", t("android.slot.switched", { target }));
     } catch (e) {
       pushLog("error", t("android.slot.failed", { error: userMessage((e as Error).message) }));
     }
@@ -266,13 +259,10 @@ export default function Android() {
     let allOk = true;
     try {
       for (const arg of ["erase frp", "erase metadata", "erase userdata", "-w"]) {
-        pushLog("info", `$ fastboot ${arg}`);
         try {
           const confirm = arg === "-w" ? wipeConfirm : eraseConfirm;
           const r = await api.exec(fastboot, arg.split(" "), confirm);
           const out = (r.out + r.err).trim();
-          if (r.out.trim()) pushLog("info", r.out.trim());
-          if (r.err.trim()) pushLog("warn", r.err.trim());
           const ok = r.code === 0 && !/FAIL|error/i.test(out);
           if (!ok) allOk = false;
           pushLog(ok ? "success" : "error", t("android.log.fastbootExit"));

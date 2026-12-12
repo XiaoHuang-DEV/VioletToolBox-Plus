@@ -92,9 +92,9 @@ const CATEGORIES: {
   },
 ];
 
-const LAUNCHERS: { key: "neko" | "ndm"; labelKey: I18nKey; note: string; icon: typeof Download }[] = [
-  { key: "neko", labelKey: "downloadZone.launcher.neko", note: "exe/Neko.exe", icon: Download },
-  { key: "ndm", labelKey: "downloadZone.launcher.ndm", note: "NDM.exe", icon: DownloadCloud },
+const LAUNCHERS: { key: "neko" | "ndm"; labelKey: I18nKey; icon: typeof Download }[] = [
+  { key: "neko", labelKey: "downloadZone.launcher.neko", icon: Download },
+  { key: "ndm", labelKey: "downloadZone.launcher.ndm", icon: DownloadCloud },
 ];
 
 export default function DownloadZone() {
@@ -272,7 +272,6 @@ export default function DownloadZone() {
               <Button key={l.key} variant="outline" size="sm" onPress={() => launchExe(l)}>
                 <Icon size={14} />
                 {t(l.labelKey)}
-                <span className="text-foreground/40">({l.note})</span>
               </Button>
             );
           })}
