@@ -881,6 +881,11 @@ namespace WpfApp1
                 var (pullCode, _, pullErr) = await RunProcessWithArgsAsync(_adbExe, pull, timeoutSeconds: 60);
                 if (pullCode != 0)
                     return new { ok = false, error = BridgeErrorText.Sanitize(pullErr) };
+                if (!File.Exists(local) || new FileInfo(local).Length == 0)
+                {
+                    await RunProcessWithArgsAsync(_adbExe, new List<string>(prefix) { "shell", "rm", "-f", remote }, timeoutSeconds: 15);
+                    return new { ok = false, error = "截图为空或未产出，请重试" };
+                }
 
                 var cleanup = new List<string>(prefix) { "shell", "rm", "-f", remote };
                 await RunProcessWithArgsAsync(_adbExe, cleanup, timeoutSeconds: 15);
