@@ -41,6 +41,7 @@ import { startDoneWatchdog, DoneBuffer, OPERATION } from "../lib/awaitDone";
 import { LongTaskSession } from "../lib/longTaskSession";
 import { ougaRequiresProductBinding, isValidExpectedProduct } from "../lib/ougaProductBinding";
 import ConfirmDialog, { ConfirmSpec } from "../components/ConfirmDialog";
+import { useI18n, type I18nKey } from "../i18n";
 
 interface LogLine {
   level: "info" | "success" | "warn" | "error";
@@ -68,42 +69,50 @@ type PackageMode = "full" | "aftersales";
 type FlashMode = "Normal" | "Force" | "PureFastbootd" | "Ab";
 type AfterSalesMode = "fb" | "fbd" | "brick";
 
+// Raw scheme identifiers are backend contract values sent to ogaExtractPartition;
+// keep them verbatim and localize only the display labels below.
 const EXTRACT_SCHEMES = [
   "boot",
   "init_boot",
-  "高通修复FastbootD关键分区",
-  "联发科修复FastbootD关键分区",
-  "云解包方案-从云端提取线刷文件",
+  "高通修复FastbootD关键分区", // i18n-ignore: backend scheme identifier
+  "联发科修复FastbootD关键分区", // i18n-ignore: backend scheme identifier
+  "云解包方案-从云端提取线刷文件", // i18n-ignore: backend scheme identifier
 ];
+
+const SCHEME_LABELS: Record<string, I18nKey> = {
+  "高通修复FastbootD关键分区": "ougaFlash.scheme.snapdragon", // i18n-ignore: backend scheme identifier key
+  "联发科修复FastbootD关键分区": "ougaFlash.scheme.mediatek", // i18n-ignore: backend scheme identifier key
+  "云解包方案-从云端提取线刷文件": "ougaFlash.scheme.cloud", // i18n-ignore: backend scheme identifier key
+};
 
 const FULL_MODES: {
   value: FlashMode;
-  title: string;
-  desc: string;
+  titleKey: I18nKey;
+  descKey: I18nKey;
   icon: typeof Layers;
 }[] = [
   {
     value: "Normal",
-    title: "常规刷写",
-    desc: "按当前槽位写入所选分区，适合日常升级与回退。",
+    titleKey: "ougaFlash.mode.normal.title",
+    descKey: "ougaFlash.mode.normal.desc",
     icon: Upload,
   },
   {
     value: "Force",
-    title: "强力线刷",
-    desc: "逐分区重建 Super 逻辑分区，写入 A 槽，用于修复无法启动的 Super。",
+    titleKey: "ougaFlash.mode.force.title",
+    descKey: "ougaFlash.mode.force.desc",
     icon: Wrench,
   },
   {
     value: "PureFastbootd",
-    title: "仅 FBD",
-    desc: "只写 FastbootD 可刷分区，并切换到对侧槽位；联发科设备会安全终止。",
+    titleKey: "ougaFlash.mode.fbd.title",
+    descKey: "ougaFlash.mode.fbd.desc",
     icon: Layers,
   },
   {
     value: "Ab",
-    title: "A/B 通刷",
-    desc: "同一镜像同时写入 A/B 两槽，再把指定槽位设为活动槽。",
+    titleKey: "ougaFlash.mode.ab.title",
+    descKey: "ougaFlash.mode.ab.desc",
     icon: RefreshCw,
   },
 ];
@@ -158,7 +167,7 @@ function PathPicker({
   label,
   value,
   placeholder,
-  buttonLabel = "浏览",
+  buttonLabel,
   disabled,
   onPick,
 }: {
@@ -169,6 +178,7 @@ function PathPicker({
   disabled?: boolean;
   onPick: () => void;
 }) {
+  const { t } = useI18n();
   return (
     <div className="min-w-0">
       <Label>{label}</Label>
@@ -178,7 +188,7 @@ function PathPicker({
         </TextField>
         <Button variant="secondary" size="sm" className="shrink-0" onPress={onPick} isDisabled={disabled}>
           <FolderOpen size={14} />
-          {buttonLabel}
+          {buttonLabel ?? t("ougaFlash.button.browse")}
         </Button>
       </div>
     </div>
@@ -186,6 +196,7 @@ function PathPicker({
 }
 
 export default function OugaFlash() {
+  const { t } = useI18n();
   const [packageMode, setPackageMode] = useState<PackageMode>("full");
   const [validation, setValidation] = useState(true);
 
@@ -233,21 +244,21 @@ export default function OugaFlash() {
             }))
           );
           setSelectedKeys(new Set(res.partitions.filter((p) => p.selected).map((p) => p.name)));
-          pushLog("success", `已加载 ${res.partitions.length} 个分区镜像`);
+          pushLog("success", t("ougaFlash.log.loadedPartitions", { count: res.partitions.length }));
         } else {
           setPartitions([]);
           setSelectedKeys(new Set());
-          pushLog("warn", "目录中未识别到分区镜像");
+          pushLog("warn", t("ougaFlash.warn.noImages"));
         }
       } catch (e) {
         setPartitions([]);
         setSelectedKeys(new Set());
-        pushLog("error", `镜像目录加载失败：${(e as Error).message}`);
+        pushLog("error", t("ougaFlash.error.imageDirLoadFailed", { error: (e as Error).message }));
       } finally {
         setBusy(false);
       }
     },
-    [pushLog]
+    [pushLog, t]
   );
 
   const applyOugaDone = useCallback(
@@ -256,32 +267,32 @@ export default function OugaFlash() {
       setBusy(false);
       if (d.ok) {
         setProgress(100);
-        pushLog("success", "操作完成");
+        pushLog("success", t("ougaFlash.log.done"));
         if (d.imagesDir) {
           setImageDir(d.imagesDir);
           void loadImageFolder(d.imagesDir);
         }
       } else {
-        pushLog("error", d.error || "操作失败");
+        pushLog("error", d.error || t("ougaFlash.error.failed"));
       }
     },
-    [loadImageFolder, pushLog, session]
+    [loadImageFolder, pushLog, session, t]
   );
 
   const armCancelFallback = useCallback(() => {
     session.armCancelFallback(60_000, () => {
       session.release();
       setBusy(false);
-      pushLog("warn", "取消未获确认，后台状态未知");
+      pushLog("warn", t("ougaFlash.warn.cancelUnknown"));
     });
-  }, [pushLog, session]);
+  }, [pushLog, session, t]);
 
   const requestOugaCancel = useCallback(async (): Promise<boolean> => {
     try {
       const r = await api.ougaCancel();
       if (r?.ok) {
         session.acceptCancel();
-        pushLog("warn", "已请求取消，等待完成回执");
+        pushLog("warn", t("ougaFlash.info.cancelRequested"));
         armCancelFallback();
         return true;
       }
@@ -290,9 +301,9 @@ export default function OugaFlash() {
     }
     session.rejectCancel();
     setBusy(false);
-    pushLog("warn", "取消未获确认，后台状态未知");
+    pushLog("warn", t("ougaFlash.warn.cancelUnknown"));
     return false;
-  }, [armCancelFallback, pushLog, session]);
+  }, [armCancelFallback, pushLog, session, t]);
 
   const onWatchdogTimeout = useCallback(async () => {
     await requestOugaCancel();
@@ -310,7 +321,7 @@ export default function OugaFlash() {
   const watchOuga = useCallback(
     (operationId?: number) => {
       if (typeof operationId !== "number") {
-        pushLog("error", "后端未返回任务标识，无法确认完成状态");
+        pushLog("error", t("ougaFlash.error.noOpId"));
         setBusy(false);
         return;
       }
@@ -326,7 +337,7 @@ export default function OugaFlash() {
         armWatchdog();
       }
     },
-    [applyOugaDone, armWatchdog, pushLog, session]
+    [applyOugaDone, armWatchdog, pushLog, session, t]
   );
 
   useEffect(() => {
@@ -362,19 +373,19 @@ export default function OugaFlash() {
   }, [applyOugaDone, pushLog, bumpWatchdog, session]);
 
   const detectDevice = async () => {
-    pushLog("info", "正在检测 Fastboot 设备...");
+    pushLog("info", t("ougaFlash.log.detecting"));
     try {
       const r = await api.ougaDetect();
       if (r?.serials?.length) {
         setFbSerial(r.serials[0]);
-        pushLog("success", `已连接 Fastboot 设备：${r.serials[0]}`);
+        pushLog("success", t("ougaFlash.log.fbConnected", { serial: r.serials[0] }));
       } else {
         setFbSerial(null);
-        pushLog("warn", "未检测到 Fastboot 设备");
+        pushLog("warn", t("ougaFlash.warn.noFb"));
       }
     } catch (e) {
       setFbSerial(null);
-      pushLog("error", `检测失败：${(e as Error).message}`);
+      pushLog("error", t("ougaFlash.error.detectFailed", { error: (e as Error).message }));
     }
   };
 
@@ -392,45 +403,45 @@ export default function OugaFlash() {
   };
 
   const pickImageDir = async () => {
-    const r = await api.folderPick("选择解包完成的镜像文件夹");
+    const r = await api.folderPick(t("ougaFlash.pick.imageDir"));
     if (!r?.path) return;
     resetPartitions();
     setImageDir(r.path);
-    pushLog("info", `镜像目录：${r.path}`);
+    pushLog("info", t("ougaFlash.log.imageDir", { path: r.path }));
     await loadImageFolder(r.path);
   };
 
   const extractPartition = async () => {
     const src = binUrl.trim();
     if (!src) {
-      pushLog("warn", "请先输入全量包链接或 Payload.bin 路径");
+      pushLog("warn", t("ougaFlash.warn.pickSource"));
       return;
     }
     session.release();
     setBusy(true);
     setProgress(0);
     try {
-      pushLog("info", `云解包启动：${src}（方案 ${scheme}）`);
+      pushLog("info", t("ougaFlash.log.cloudExtractStart", { src, scheme }));
       const r = await api.ougaExtractPartition({ source: src, scheme });
       if (!r.ok) {
-        pushLog("error", r.error || "提取提交失败");
+        pushLog("error", r.error || t("ougaFlash.error.extractSubmitFailed"));
         setBusy(false);
       } else {
-        pushLog("info", "云解包任务已提交，等待后台完成...");
+        pushLog("info", t("ougaFlash.info.extractSubmitted"));
         watchOuga(r.operationId);
       }
     } catch (e) {
-      pushLog("error", `提取失败：${(e as Error).message}`);
+      pushLog("error", t("ougaFlash.error.extractFailed", { error: (e as Error).message }));
       setBusy(false);
     }
   };
 
   const pickAfterSalesDir = async () => {
-    const r = await api.folderPick("选择售后散包文件夹");
+    const r = await api.folderPick(t("ougaFlash.pick.aftersalesDir"));
     if (!r?.path) return;
     resetPartitions();
     setAfterSalesDir(r.path);
-    pushLog("info", `售后包目录：${r.path}`);
+    pushLog("info", t("ougaFlash.log.aftersalesDir", { path: r.path }));
     setBusy(true);
     try {
       const res = await api.ougaLoadAfterSalesFolder(r.path);
@@ -444,45 +455,48 @@ export default function OugaFlash() {
           }))
         );
         setSelectedKeys(new Set(res.partitions.filter((p) => p.selected).map((p) => p.name)));
-        pushLog("success", `已解析售后包 ${res.partitions.length} 个分区`);
+        pushLog("success", t("ougaFlash.log.aftersalesParsed", { count: res.partitions.length }));
       } else {
-        pushLog("warn", "售后包解析未识别到分区");
+        pushLog("warn", t("ougaFlash.warn.aftersalesNoPartitions"));
       }
     } catch (e) {
-      pushLog("error", `售后包加载失败：${(e as Error).message}`);
+      pushLog("error", t("ougaFlash.error.aftersalesLoadFailed", { error: (e as Error).message }));
     } finally {
       setBusy(false);
     }
   };
 
   const pickPayload = async () => {
-    const r = await api.filePick("选择 Payload.bin 或全量包 Zip", "Payload/Zip (*.bin;*.zip)|*.bin;*.zip|所有文件 (*.*)|*.*");
+    const r = await api.filePick(t("ougaFlash.pick.payload"), t("ougaFlash.filter.payload"));
     if (r?.path) {
       setPayloadFile(r.path);
-      pushLog("info", `刷写文件：${r.path}`);
+      pushLog("info", t("ougaFlash.log.payloadPicked", { path: r.path }));
     }
   };
 
   const unpackPayload = async () => {
     if (!payloadFile) {
-      pushLog("error", "请先选择 Payload.bin 文件或全量包 Zip");
+      pushLog("error", t("ougaFlash.error.pickPayload"));
       return;
     }
     session.release();
     setBusy(true);
     setProgress(0);
-    pushLog("info", `开始解包 ${payloadFile.split(/[\\/]/).pop()}（方案：${scheme}）...`);
+    pushLog(
+      "info",
+      t("ougaFlash.log.unpackStart", { file: payloadFile.split(/[\\/]/).pop(), scheme })
+    );
     try {
       const r = await api.ougaUnpackPayload({ payload: payloadFile, scheme });
       if (!r?.ok) {
-        pushLog("error", r?.error || "解包失败");
+        pushLog("error", r?.error || t("ougaFlash.error.unpackFailed"));
         setBusy(false);
       } else {
-        pushLog("info", "解包任务已提交，等待后台完成...");
+        pushLog("info", t("ougaFlash.info.unpackSubmitted"));
         watchOuga(r.operationId);
       }
     } catch (e) {
-      pushLog("error", `解包失败：${(e as Error).message}`);
+      pushLog("error", t("ougaFlash.error.unpackFailedDetail", { error: (e as Error).message }));
       setBusy(false);
     }
   };
@@ -515,66 +529,74 @@ export default function OugaFlash() {
 
   const startFlash = async () => {
     if (partitions.length === 0) {
-      pushLog("error", "分区表为空，请先加载分区镜像后再开始线刷");
+      pushLog("error", t("ougaFlash.error.emptyTable"));
       return;
     }
     if (selectedRows.length === 0) {
-      pushLog("error", "分区表中没有已勾选的镜像文件，请先勾选需要刷写的分区");
+      pushLog("error", t("ougaFlash.error.noSelection"));
       return;
     }
     if (!currentDir.trim()) {
-      pushLog("error", packageMode === "aftersales" ? "请先选择售后散包文件夹" : "请先选择解包完成的镜像文件夹");
+      pushLog(
+        "error",
+        packageMode === "aftersales"
+          ? t("ougaFlash.error.pickAftersalesDir")
+          : t("ougaFlash.error.pickImageDir")
+      );
       return;
     }
-    const valid = selectedRows.filter((p) => p.file && !p.file.includes("(缺失)"));
+    const valid = selectedRows.filter((p) => p.file && !p.file.includes("(缺失)")); // i18n-ignore: backend missing-image marker string
     if (valid.length === 0) {
-      pushLog("error", "已勾选分区均无有效镜像文件，请重新选择镜像文件夹");
+      pushLog("error", t("ougaFlash.error.noValidImage"));
       return;
     }
     if (selectedRows.length > valid.length) {
       const missing = selectedRows
-        .filter((p) => !p.file || p.file.includes("(缺失)"))
+        .filter((p) => !p.file || p.file.includes("(缺失)")) // i18n-ignore: backend missing-image marker string
         .map((p) => p.name)
-        .join("、");
-      pushLog("warn", `已跳过无有效镜像的分区：${missing}`);
+        .join(t("common.listSeparator"));
+      pushLog("warn", t("ougaFlash.warn.skippedMissing", { missing }));
     }
     const partitionNames = valid.map((p) => p.name);
     const requiresBinding = ougaRequiresProductBinding(partitionNames);
     const productCode = expectedProduct.trim();
     if (requiresBinding) {
       if (!productCode) {
-        pushLog(
-          "error",
-          "所选包含引导链或系统镜像（boot/init_boot/vendor_boot/dtbo/vbmeta/super，以及 abl/xbl/tz 等），必须填写机型代号（expectedProduct），已阻断提交"
-        );
+        pushLog("error", t("ougaFlash.error.bindingRequired"));
         return;
       }
       if (!isValidExpectedProduct(productCode)) {
-        pushLog("error", `机型代号格式非法：仅允许字母、数字、下划线、短横线，长度 1-64（当前：${productCode}）`);
+        pushLog("error", t("ougaFlash.error.bindingInvalid", { code: productCode }));
         return;
       }
     }
     const mode = packageMode === "full" ? flashMode : "Normal";
     const modeLabel =
       packageMode === "full"
-        ? FULL_MODES.find((m) => m.value === flashMode)?.title ?? flashMode
+        ? (() => {
+            const found = FULL_MODES.find((m) => m.value === flashMode);
+            return found ? t(found.titleKey) : flashMode;
+          })()
         : aftersalesMode === "fb"
-          ? "FB 模式"
+          ? t("ougaFlash.aftersales.fb")
           : aftersalesMode === "fbd"
-            ? "FBD 模式"
-            : "自动救砖";
+            ? t("ougaFlash.aftersales.fbd")
+            : t("ougaFlash.aftersales.brick");
     pushLog(
       "info",
-      `线刷模式：${modeLabel}${clearData ? " · 清除数据" : ""}${autoReboot ? " · 自动重启" : ""}`
+      t("ougaFlash.log.modeLine", { modeLabel }) +
+        (clearData ? t("ougaFlash.log.clearDataSuffix") : "") +
+        (autoReboot ? t("ougaFlash.log.autoRebootSuffix") : "")
     );
     setConfirmState({
-      title: "开始欧加线刷",
-      description:
-        `将向设备线刷 ${valid.length} 个分区镜像（${modeLabel}${clearData ? "，且会清除数据" : ""}）。\n\n` +
-        `⚠️ 线刷覆盖关键分区，固件与机型不匹配可能导致设备无法开机；\n` +
-        `刷写过程中请勿断开数据线/断电。`,
+      title: t("ougaFlash.dialog.flashTitle"),
+      description: t("ougaFlash.dialog.flashDesc", {
+        count: valid.length,
+        modeLabel,
+        clearSuffix: clearData ? t("ougaFlash.dialog.clearSuffix") : "",
+      }),
       confirmText: "OUGA-FLASH",
-      confirmLabel: "开始线刷",
+      confirmLabel: t("ougaFlash.dialog.startLabel"),
       action: () =>
         (async () => {
           session.release();
@@ -596,14 +618,14 @@ export default function OugaFlash() {
               confirm: "OUGA-FLASH",
             });
             if (!r?.ok) {
-              pushLog("error", r?.error || "线刷启动失败");
+              pushLog("error", r?.error || t("ougaFlash.error.flashStartFailed"));
               setBusy(false);
             } else {
-              pushLog("info", "线刷任务已提交，等待后台完成...");
+              pushLog("info", t("ougaFlash.info.flashSubmitted"));
               watchOuga(r.operationId);
             }
           } catch (e) {
-            pushLog("error", `线刷失败：${(e as Error).message}`);
+            pushLog("error", t("ougaFlash.error.flashFailed", { error: (e as Error).message }));
             setBusy(false);
           }
         })(),
@@ -616,21 +638,21 @@ export default function OugaFlash() {
     <div className="mx-auto flex min-h-full max-w-[1400px] flex-col px-6 py-6">
       <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0">
-          <h1 className="page-title">欧加线刷</h1>
-          <p className="page-subtitle">一加 / 真我 / OPPO 售后包线刷 · 选包、核对分区、设置方式三步完成</p>
+          <h1 className="page-title">{t("ougaFlash.title")}</h1>
+          <p className="page-subtitle">{t("ougaFlash.subtitle")}</p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <Chip color={fbSerial ? "success" : "default"} variant="soft" size="md">
-            Fastboot：{fbSerial ?? "未检测到"}
+            {fbSerial ? t("ougaFlash.chip.fastboot", { serial: fbSerial }) : t("ougaFlash.chip.fastbootNone")}
           </Chip>
           <Button variant="outline" size="md" onPress={detectDevice} isDisabled={busy}>
             <RefreshCw size={15} />
-            检测设备
+            {t("ougaFlash.button.detect")}
           </Button>
           {busy ? (
             <Button variant="danger" size="md" onPress={() => void requestOugaCancel()}>
               <StopCircle size={15} />
-              取消任务
+              {t("ougaFlash.button.cancelTask")}
             </Button>
           ) : null}
         </div>
@@ -639,20 +661,28 @@ export default function OugaFlash() {
       <div className="mb-3 grid grid-cols-1 gap-2 sm:grid-cols-3">
         <Step
           index="01"
-          title="选择刷写包"
-          hint={packageMode === "full" ? "全量包 / Payload" : "售后散包目录"}
+          title={t("ougaFlash.step.pickPackage.title")}
+          hint={
+            packageMode === "full"
+              ? t("ougaFlash.step.pickPackage.hintFull")
+              : t("ougaFlash.step.pickPackage.hintAftersales")
+          }
           state={step > 1 ? "done" : "active"}
         />
         <Step
           index="02"
-          title="核对分区"
-          hint={partitions.length ? `已加载 ${partitions.length} 个分区` : "加载镜像后勾选刷写项"}
+          title={t("ougaFlash.step.review.title")}
+          hint={
+            partitions.length
+              ? t("ougaFlash.step.review.hintLoaded", { count: partitions.length })
+              : t("ougaFlash.step.review.hintIdle")
+          }
           state={step > 2 ? "done" : step === 2 ? "active" : "idle"}
         />
         <Step
           index="03"
-          title="设置并开始"
-          hint={`已选 ${selectedRows.length} 项 · ${formatSize(selectedBytes)}`}
+          title={t("ougaFlash.step.setup.title")}
+          hint={t("ougaFlash.step.setup.hint", { count: selectedRows.length, size: formatSize(selectedBytes) })}
           state={step === 3 ? "active" : "idle"}
         />
       </div>
@@ -662,12 +692,12 @@ export default function OugaFlash() {
           <div>
             <h2 className="card__title flex items-center gap-2 text-[15px]">
               <span className="grid h-6 w-6 place-items-center rounded-lg bg-accent/10 text-[11px] font-semibold text-accent">01</span>
-              选择刷写包
+              {t("ougaFlash.card.pick.title")}
             </h2>
-            <Card.Description>先确定包类型，再选择云解包或本地镜像目录</Card.Description>
+            <Card.Description>{t("ougaFlash.card.pick.desc")}</Card.Description>
           </div>
           <CheckboxOption isSelected={validation} onChange={setValidation} className="text-[12px] text-foreground/60">
-            校验镜像完整
+            {t("ougaFlash.checkbox.validate")}
           </CheckboxOption>
         </Card.Header>
         <Card.Content className="flex flex-col gap-3">
@@ -675,14 +705,14 @@ export default function OugaFlash() {
             {[
               {
                 id: "full" as const,
-                title: "全量包模式",
-                desc: "从 Payload.bin / 全量包 ZIP 提取镜像",
+                titleKey: "ougaFlash.mode.full.title" as I18nKey,
+                descKey: "ougaFlash.mode.full.desc" as I18nKey,
                 icon: Package,
               },
               {
                 id: "aftersales" as const,
-                title: "售后包模式",
-                desc: "直接读取售后散包目录中的镜像",
+                titleKey: "ougaFlash.mode.aftersales.title" as I18nKey,
+                descKey: "ougaFlash.mode.aftersales.desc" as I18nKey,
                 icon: FolderOpen,
               },
             ].map((item) => {
@@ -708,8 +738,8 @@ export default function OugaFlash() {
                     <Icon size={17} />
                   </span>
                   <span className="min-w-0">
-                    <span className="block text-[13px] font-semibold text-foreground/85">{item.title}</span>
-                    <span className="mt-0.5 block text-[11.5px] leading-relaxed text-foreground/50">{item.desc}</span>
+                    <span className="block text-[13px] font-semibold text-foreground/85">{t(item.titleKey)}</span>
+                    <span className="mt-0.5 block text-[11.5px] leading-relaxed text-foreground/50">{t(item.descKey)}</span>
                   </span>
                 </button>
               );
@@ -720,17 +750,17 @@ export default function OugaFlash() {
             <div className="min-w-0 rounded-xl border border-foreground/10 bg-foreground/[0.015] p-3">
               <div className="flex items-center gap-2">
                 <CloudDownload size={15} className="text-accent" />
-                <span className="text-[13px] font-semibold">快捷云提取</span>
-                <span className="text-[11.5px] text-foreground/40">URL 或本地 Payload</span>
+                <span className="text-[13px] font-semibold">{t("ougaFlash.cloud.title")}</span>
+                <span className="text-[11.5px] text-foreground/40">{t("ougaFlash.cloud.subtitle")}</span>
               </div>
               <TextField value={binUrl} onChange={setBinUrl} className="mt-2.5 w-full">
-                <Input placeholder="全量包链接或 Payload.bin 路径..." />
+                <Input placeholder={t("ougaFlash.cloud.placeholder")} />
               </TextField>
               <div className="mt-2 flex min-w-0 gap-2">
                 <Select
                   value={scheme}
                   onChange={(k) => setScheme(String(k ?? EXTRACT_SCHEMES[0]))}
-                  aria-label="提取方案"
+                  aria-label={t("ougaFlash.cloud.schemeAria")}
                   className="min-w-0 flex-1"
                 >
                   <Select.Trigger>
@@ -740,7 +770,7 @@ export default function OugaFlash() {
                     <ListBox>
                       {EXTRACT_SCHEMES.map((s) => (
                         <ListBox.Item key={s} id={s}>
-                          {s}
+                          {SCHEME_LABELS[s] ? t(SCHEME_LABELS[s]) : s}
                         </ListBox.Item>
                       ))}
                     </ListBox>
@@ -754,46 +784,54 @@ export default function OugaFlash() {
                   isDisabled={busy || !binUrl.trim()}
                 >
                   <CloudDownload size={14} />
-                  提取分区
+                  {t("ougaFlash.button.extract")}
                 </Button>
               </div>
               <div className="mt-2.5 flex flex-col gap-1 rounded-lg border border-dashed border-foreground/10 bg-surface px-2.5 py-2 text-[11px] leading-relaxed text-foreground/45">
                 <span className="flex items-center gap-1.5">
                   <CircleAlert size={12} className="shrink-0" />
-                  支持直链、123 云盘/百度网盘解析链接与本地 Payload 路径。
+                  {t("ougaFlash.cloud.hint1")}
                 </span>
-                <span>提取完成后会自动载入下方分区表，无需再次手动加载。</span>
+                <span>{t("ougaFlash.cloud.hint2")}</span>
               </div>
             </div>
 
             <div className="min-w-0 rounded-xl border border-foreground/10 bg-foreground/[0.015] p-3">
               <div className="flex items-center gap-2">
                 <FolderOpen size={15} className="text-accent" />
-                <span className="text-[13px] font-semibold">{packageMode === "full" ? "本地镜像" : "售后散包"}</span>
+                <span className="text-[13px] font-semibold">
+                  {packageMode === "full"
+                    ? t("ougaFlash.local.titleFull")
+                    : t("ougaFlash.local.titleAftersales")}
+                </span>
                 <span className="text-[11.5px] text-foreground/40">
-                  {packageMode === "full" ? "解包完成后加载" : "含 IMAGES / RADIO"}
+                  {packageMode === "full"
+                    ? t("ougaFlash.local.subtitleFull")
+                    : t("ougaFlash.local.subtitleAftersales")}
                 </span>
               </div>
               {packageMode === "full" ? (
                 <div className="mt-2.5 flex flex-col gap-3">
                   <PathPicker
-                    label="Payload / 全量包"
+                    label={t("ougaFlash.local.payloadLabel")}
                     value={payloadFile}
-                    placeholder="Payload.bin 或全量包 ZIP..."
-                    buttonLabel="选择"
+                    placeholder={t("ougaFlash.local.payloadPlaceholder")}
+                    buttonLabel={t("ougaFlash.button.choose")}
                     onPick={pickPayload}
                   />
                   <div className="flex flex-wrap gap-2">
                     <Button variant="secondary" size="sm" onPress={unpackPayload} isDisabled={busy || !payloadFile}>
                       <Wrench size={13} />
-                      解包 Payload
+                      {t("ougaFlash.button.unpack")}
                     </Button>
-                    <span className="self-center text-[11.5px] text-foreground/40">解包完成后自动载入分区表</span>
+                    <span className="self-center text-[11.5px] text-foreground/40">
+                      {t("ougaFlash.local.unpackHint")}
+                    </span>
                   </div>
                   <PathPicker
-                    label="解包后的镜像文件夹"
+                    label={t("ougaFlash.local.imageDirLabel")}
                     value={imageDir}
-                    placeholder="解包好的镜像文件夹..."
+                    placeholder={t("ougaFlash.local.imageDirPlaceholder")}
                     onPick={pickImageDir}
                     disabled={busy}
                   />
@@ -801,14 +839,14 @@ export default function OugaFlash() {
               ) : (
                 <div className="mt-2.5">
                   <PathPicker
-                    label="售后散包文件夹"
+                    label={t("ougaFlash.local.aftersalesLabel")}
                     value={afterSalesDir}
-                    placeholder="选择包含 IMAGES / RADIO 的散包文件夹..."
+                    placeholder={t("ougaFlash.local.aftersalesPlaceholder")}
                     onPick={pickAfterSalesDir}
                     disabled={busy}
                   />
                   <p className="mt-2 text-[11.5px] leading-relaxed text-foreground/45">
-                    会自动识别分区子目录；若包内存在 super_def*.json，刷写前会先预合并 Super。
+                    {t("ougaFlash.local.aftersalesHint")}
                   </p>
                 </div>
               )}
@@ -822,20 +860,20 @@ export default function OugaFlash() {
           <div className="min-w-0">
             <h2 className="card__title flex items-center gap-2 text-[15px]">
               <span className="grid h-6 w-6 place-items-center rounded-lg bg-accent/10 text-[11px] font-semibold text-accent">02</span>
-              核对刷写分区
+              {t("ougaFlash.card.review.title")}
             </h2>
-            <Card.Description>只刷勾选项；镜像文件必须位于当前包目录内</Card.Description>
+            <Card.Description>{t("ougaFlash.card.review.desc")}</Card.Description>
           </div>
           <div className="flex flex-wrap items-center gap-2">
             {partitions.length > 0 ? (
               <Chip variant="soft" size="sm" color="accent">
-                已选 {selectedRows.length}/{partitions.length}
+                {t("ougaFlash.chip.selected", { count: selectedRows.length, total: partitions.length })}
               </Chip>
             ) : null}
             <div className="relative w-52 max-w-full">
               <Search size={14} className="pointer-events-none absolute left-2.5 top-1/2 z-10 -translate-y-1/2 text-foreground/40" />
-              <TextField value={search} onChange={setSearch} className="h-8 w-full" aria-label="搜索分区名称">
-                <Input placeholder="搜索分区名称" className="h-8 pl-8" />
+              <TextField value={search} onChange={setSearch} className="h-8 w-full" aria-label={t("ougaFlash.search.aria")}>
+                <Input placeholder={t("ougaFlash.search.placeholder")} className="h-8 pl-8" />
               </TextField>
             </div>
           </div>
@@ -844,13 +882,13 @@ export default function OugaFlash() {
           {filtered.length === 0 ? (
             <PageEmpty
               icon={<HardDrive size={22} />}
-              title={partitions.length === 0 ? "未加载分区" : "无匹配分区"}
+              title={partitions.length === 0 ? t("ougaFlash.empty.noPartitions") : t("ougaFlash.empty.noMatch")}
               hint={
                 partitions.length === 0
                   ? packageMode === "full"
-                    ? "先在上方选择解包完成的镜像文件夹，或解包 Payload"
-                    : "先在上方选择售后散包文件夹"
-                  : "换个关键词试试"
+                    ? t("ougaFlash.empty.hintFull")
+                    : t("ougaFlash.empty.hintAftersales")
+                  : t("ougaFlash.empty.hintNoMatch")
               }
               action={
                 partitions.length === 0 ? (
@@ -861,7 +899,9 @@ export default function OugaFlash() {
                     isDisabled={busy}
                   >
                     <FolderOpen size={14} />
-                    {packageMode === "full" ? "选择镜像文件夹" : "选择售后散包"}
+                    {packageMode === "full"
+                      ? t("ougaFlash.button.pickImageDir")
+                      : t("ougaFlash.button.pickAftersales")}
                   </Button>
                 ) : undefined
               }
@@ -870,7 +910,7 @@ export default function OugaFlash() {
             <Table>
               <Table.ScrollContainer>
                 <Table.Content
-                  aria-label="刷写分区表"
+                  aria-label={t("ougaFlash.table.aria")}
                   className="text-[12.5px]"
                   selectionMode="multiple"
                   selectedKeys={selectedKeys}
@@ -878,17 +918,17 @@ export default function OugaFlash() {
                 >
                   <Table.Header>
                     <Table.Column className="w-10 pe-0">
-                      <SelectionCheckbox label="全选" />
+                      <SelectionCheckbox label={t("ougaFlash.table.selectAll")} />
                     </Table.Column>
-                    <Table.Column isRowHeader>分区名称</Table.Column>
-                    <Table.Column>大小</Table.Column>
-                    <Table.Column>镜像文件</Table.Column>
+                    <Table.Column isRowHeader>{t("ougaFlash.table.name")}</Table.Column>
+                    <Table.Column>{t("ougaFlash.table.size")}</Table.Column>
+                    <Table.Column>{t("ougaFlash.table.image")}</Table.Column>
                   </Table.Header>
                   <Table.Body>
                     {filtered.map((p) => (
                       <Table.Row key={p.name} id={p.name}>
                         <Table.Cell className="pe-0">
-                          <SelectionCheckbox label={`选择 ${p.name}`} variant="secondary" />
+                          <SelectionCheckbox label={t("ougaFlash.row.select", { name: p.name })} variant="secondary" />
                         </Table.Cell>
                         <Table.Cell className="font-medium">{p.name}</Table.Cell>
                         <Table.Cell className="whitespace-nowrap text-foreground/60">{p.size}</Table.Cell>
@@ -906,7 +946,7 @@ export default function OugaFlash() {
         {partitions.length > 0 ? (
           <Card.Footer className="flex flex-wrap items-center justify-between gap-2 border-t border-foreground/10">
             <span className="text-[12px] text-foreground/50">
-              合计 {selectedRows.length} 个分区 · {formatSize(selectedBytes)}
+              {t("ougaFlash.footer.total", { count: selectedRows.length, size: formatSize(selectedBytes) })}
             </span>
             <Button
               variant="ghost"
@@ -914,7 +954,7 @@ export default function OugaFlash() {
               onPress={() => setSelectedKeys(new Set())}
               isDisabled={busy || selectedRows.length === 0}
             >
-              清空勾选
+              {t("ougaFlash.button.clearSelection")}
             </Button>
           </Card.Footer>
         ) : null}
@@ -925,19 +965,19 @@ export default function OugaFlash() {
           <div>
             <h2 className="card__title flex items-center gap-2 text-[15px]">
               <span className="grid h-6 w-6 place-items-center rounded-lg bg-accent/10 text-[11px] font-semibold text-accent">03</span>
-              设置并开始
+              {t("ougaFlash.card.setup.title")}
             </h2>
-            <Card.Description>刷写模式为单选项；破坏性操作会在提交前再次确认</Card.Description>
+            <Card.Description>{t("ougaFlash.card.setup.desc")}</Card.Description>
           </div>
           <Chip variant="soft" size="sm" color={fbSerial ? "success" : "warning"}>
-            {fbSerial ? "设备已就绪" : "请先检测设备"}
+            {fbSerial ? t("ougaFlash.chip.ready") : t("ougaFlash.chip.notReady")}
           </Chip>
         </Card.Header>
         <Card.Content className="flex flex-col gap-4">
           {packageMode === "full" ? (
             <div>
-              <Label>刷写模式</Label>
-              <div role="radiogroup" aria-label="刷写模式" className="mt-1.5 grid gap-2 sm:grid-cols-2">
+              <Label>{t("ougaFlash.label.flashMode")}</Label>
+              <div role="radiogroup" aria-label={t("ougaFlash.flashModeAria")} className="mt-1.5 grid gap-2 sm:grid-cols-2">
                 {FULL_MODES.map((mode) => {
                   const Icon = mode.icon;
                   const active = flashMode === mode.value;
@@ -962,8 +1002,8 @@ export default function OugaFlash() {
                         <Icon size={14} />
                       </span>
                       <span className="min-w-0">
-                        <span className="block text-[12.5px] font-semibold text-foreground/85">{mode.title}</span>
-                        <span className="mt-0.5 block text-[11.5px] leading-relaxed text-foreground/50">{mode.desc}</span>
+                        <span className="block text-[12.5px] font-semibold text-foreground/85">{t(mode.titleKey)}</span>
+                        <span className="mt-0.5 block text-[11.5px] leading-relaxed text-foreground/50">{t(mode.descKey)}</span>
                       </span>
                     </button>
                   );
@@ -972,12 +1012,24 @@ export default function OugaFlash() {
             </div>
           ) : (
             <div>
-              <Label>售后包模式</Label>
-              <div role="radiogroup" aria-label="售后包模式" className="mt-1.5 grid gap-2 sm:grid-cols-3">
+              <Label>{t("ougaFlash.label.aftersalesMode")}</Label>
+              <div role="radiogroup" aria-label={t("ougaFlash.aftersalesAria")} className="mt-1.5 grid gap-2 sm:grid-cols-3">
                 {[
-                  { value: "fb" as const, title: "FB 模式", desc: "留在 Bootloader 直刷" },
-                  { value: "fbd" as const, title: "FBD 模式", desc: "重启到 FastbootD 后刷入" },
-                  { value: "brick" as const, title: "自动救砖", desc: "云包下载、解包、刷入全流程" },
+                  {
+                    value: "fb" as const,
+                    titleKey: "ougaFlash.aftersales.fb" as I18nKey,
+                    descKey: "ougaFlash.aftersales.fbDesc" as I18nKey,
+                  },
+                  {
+                    value: "fbd" as const,
+                    titleKey: "ougaFlash.aftersales.fbd" as I18nKey,
+                    descKey: "ougaFlash.aftersales.fbdDesc" as I18nKey,
+                  },
+                  {
+                    value: "brick" as const,
+                    titleKey: "ougaFlash.aftersales.brick" as I18nKey,
+                    descKey: "ougaFlash.aftersales.brickDesc" as I18nKey,
+                  },
                 ].map((mode) => {
                   const active = aftersalesMode === mode.value;
                   return (
@@ -993,8 +1045,8 @@ export default function OugaFlash() {
                           : "border-foreground/10 bg-surface hover:border-accent/25"
                       }`}
                     >
-                      <span className="block text-[12.5px] font-semibold text-foreground/85">{mode.title}</span>
-                      <span className="mt-0.5 block text-[11.5px] text-foreground/50">{mode.desc}</span>
+                      <span className="block text-[12.5px] font-semibold text-foreground/85">{t(mode.titleKey)}</span>
+                      <span className="mt-0.5 block text-[11.5px] text-foreground/50">{t(mode.descKey)}</span>
                     </button>
                   );
                 })}
@@ -1004,40 +1056,46 @@ export default function OugaFlash() {
 
           <div className="grid gap-3 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
             <div className="rounded-xl border border-foreground/10 bg-foreground/[0.015] p-3">
-              <Label>刷写后处理</Label>
+              <Label>{t("ougaFlash.label.postProcess")}</Label>
               <div className="mt-2 flex flex-wrap gap-x-5 gap-y-2">
                 <CheckboxOption isSelected={clearData} onChange={setClearData} className="text-[12.5px] text-foreground/70">
-                  清除数据
+                  {t("ougaFlash.checkbox.clearData")}
                 </CheckboxOption>
                 <CheckboxOption isSelected={autoReboot} onChange={setAutoReboot} className="text-[12.5px] text-foreground/70">
-                  自动重启
+                  {t("ougaFlash.checkbox.autoReboot")}
                 </CheckboxOption>
               </div>
               {clearData ? (
                 <p className="mt-2 flex items-start gap-1.5 text-[11.5px] leading-relaxed text-warning">
                   <CircleAlert size={13} className="mt-0.5 shrink-0" />
-                  将擦除 userdata / metadata / frp，请先备份。
+                  {t("ougaFlash.warn.clearData")}
                 </p>
               ) : null}
             </div>
 
             <div className="rounded-xl border border-foreground/10 bg-foreground/[0.015] p-3">
-              <Label>机型绑定</Label>
+              <Label>{t("ougaFlash.label.productBinding")}</Label>
               <TextField value={expectedProduct} onChange={setExpectedProduct} className="mt-2 w-full">
-                <Input placeholder={selectionRequiresBinding ? "本次选择必须填写机型代号" : "数据分区包可留空"} />
+                <Input
+                  placeholder={
+                    selectionRequiresBinding
+                      ? t("ougaFlash.placeholder.bindingRequired")
+                      : t("ougaFlash.placeholder.bindingOptional")
+                  }
+                />
               </TextField>
               <p className="mt-2 text-[11.5px] leading-relaxed text-foreground/45">
                 {selectionRequiresBinding
-                  ? "所选包含引导/系统分区，必须与设备 fastboot getvar product 一致。"
-                  : "含 boot/vbmeta/super 或 abl/xbl/bootloader 等引导/系统分区时必填，纯用户数据分区包可留空。"}
+                  ? t("ougaFlash.binding.requiredHint")
+                  : t("ougaFlash.binding.optionalHint")}
               </p>
             </div>
           </div>
 
           {packageMode === "full" && flashMode === "Ab" ? (
             <div className="flex flex-wrap items-center gap-3 rounded-xl border border-accent/20 bg-accent/[0.04] px-3 py-2.5">
-              <span className="text-[12.5px] font-medium text-foreground/75">AB 通刷完成后激活槽位</span>
-              <div role="radiogroup" aria-label="目标活动槽位" className="flex gap-1.5">
+              <span className="text-[12.5px] font-medium text-foreground/75">{t("ougaFlash.ab.banner")}</span>
+              <div role="radiogroup" aria-label={t("ougaFlash.ab.aria")} className="flex gap-1.5">
                 {(["a", "b"] as const).map((s) => (
                   <button
                     key={s}
@@ -1051,11 +1109,11 @@ export default function OugaFlash() {
                         : "border-foreground/15 bg-surface text-foreground/60"
                     }`}
                   >
-                    {s.toUpperCase()} 槽
+                    {t("ougaFlash.ab.slotLabel", { slot: s.toUpperCase() })}
                   </button>
                 ))}
               </div>
-              <span className="text-[11.5px] text-foreground/45">两槽都会写入同一镜像，仅活动槽不同。</span>
+              <span className="text-[11.5px] text-foreground/45">{t("ougaFlash.ab.hint")}</span>
             </div>
           ) : null}
 
@@ -1063,13 +1121,13 @@ export default function OugaFlash() {
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="text-[12px] text-foreground/50">
                 {selectedRows.length > 0
-                  ? `准备写入 ${selectedRows.length} 个分区 · ${formatSize(selectedBytes)}`
-                  : "尚未勾选分区"}
+                  ? t("ougaFlash.footer.ready", { count: selectedRows.length, size: formatSize(selectedBytes) })
+                  : t("ougaFlash.footer.none")}
               </span>
               {!fbSerial ? (
                 <span className="flex items-center gap-1.5 text-[12px] text-warning">
                   <CircleAlert size={13} />
-                  先点击右上方「检测设备」
+                  {t("ougaFlash.warn.detectFirst")}
                 </span>
               ) : null}
             </div>
@@ -1084,7 +1142,7 @@ export default function OugaFlash() {
               {({ isPending }) => (
                 <>
                   {isPending ? <Spinner color="current" size="sm" /> : <Upload size={16} />}
-                  {isPending ? "线刷中…" : "开始线刷"}
+                  {isPending ? t("ougaFlash.button.flashing") : t("ougaFlash.button.startFlash")}
                 </>
               )}
             </Button>
@@ -1098,27 +1156,27 @@ export default function OugaFlash() {
       <Card className="mt-3 min-w-0">
         <Card.Header>
           <h2 className="card__title flex items-center gap-2 text-[15px]">
-            <Wrench size={16} className="text-accent" /> 维护与修复
+            <Wrench size={16} className="text-accent" /> {t("ougaFlash.tools.title")}
           </h2>
-          <Card.Description>与线刷同一套环境；独立工具放在对应页面，避免重复入口</Card.Description>
+          <Card.Description>{t("ougaFlash.tools.desc")}</Card.Description>
         </Card.Header>
         <Card.Content className="grid gap-2 sm:grid-cols-3">
           {[
             {
-              title: "修复 FastbootD",
-              desc: "用同版本全量包修复 FBD 引导",
+              titleKey: "ougaFlash.tools.fixFbd.title" as I18nKey,
+              descKey: "ougaFlash.tools.fixFbd.desc" as I18nKey,
               icon: Wrench,
               page: "ouga-tools",
             },
             {
-              title: "ARB 熔断检测",
-              desc: "读取设备或 xbl_config，只读",
+              titleKey: "ougaFlash.tools.arb.title" as I18nKey,
+              descKey: "ougaFlash.tools.arb.desc" as I18nKey,
               icon: ShieldCheck,
               page: "ouga-tools",
             },
             {
-              title: "Super 真死修复",
-              desc: "云端售后包生成空 Super 并刷入",
+              titleKey: "ougaFlash.tools.super.title" as I18nKey,
+              descKey: "ougaFlash.tools.super.desc" as I18nKey,
               icon: HardDrive,
               page: "repair",
             },
@@ -1126,7 +1184,7 @@ export default function OugaFlash() {
             const Icon = item.icon;
             return (
               <button
-                key={item.title}
+                key={item.titleKey}
                 type="button"
                 onClick={() => {
                   window.location.hash = "/" + item.page;
@@ -1137,8 +1195,8 @@ export default function OugaFlash() {
                   <Icon size={15} />
                 </span>
                 <span className="min-w-0 flex-1">
-                  <span className="block text-[12.5px] font-medium text-foreground/80">{item.title}</span>
-                  <span className="mt-0.5 block truncate text-[11.5px] text-foreground/45">{item.desc}</span>
+                  <span className="block text-[12.5px] font-medium text-foreground/80">{t(item.titleKey)}</span>
+                  <span className="mt-0.5 block truncate text-[11.5px] text-foreground/45">{t(item.descKey)}</span>
                 </span>
                 <ArrowRight size={13} className="shrink-0 text-foreground/25 transition group-hover:text-accent" />
               </button>
@@ -1150,25 +1208,25 @@ export default function OugaFlash() {
       <div className="mt-3 flex shrink-0 flex-col rounded-2xl border border-foreground/10 bg-foreground/[0.03]">
         <div className="flex items-center gap-3 border-b border-foreground/10 px-4 py-2">
           <FileText size={15} className="text-accent" />
-          <span className="text-[13px] font-medium">日志</span>
+          <span className="text-[13px] font-medium">{t("ougaFlash.log.title")}</span>
           <div className="flex-1 px-2">
             {busy || progress > 0 ? (
               <ProgressBar value={progress} color={progress >= 100 ? "success" : "accent"} size="md" />
             ) : null}
           </div>
           <span className="text-[12px] font-medium text-foreground/55">
-            {busy ? "执行中" : progress >= 100 ? "完成" : "待机"}
+            {busy ? t("ougaFlash.progress.busy") : progress >= 100 ? t("ougaFlash.progress.done") : t("ougaFlash.progress.idle")}
           </span>
           <Tooltip delay={0}>
-            <Button variant="ghost" size="sm" isIconOnly onPress={() => setLogs([])} aria-label="清空日志">
+            <Button variant="ghost" size="sm" isIconOnly onPress={() => setLogs([])} aria-label={t("ougaFlash.log.clearAria")}>
               <Trash2 size={14} />
             </Button>
-            <Tooltip.Content><p>清空日志</p></Tooltip.Content>
+            <Tooltip.Content><p>{t("ougaFlash.log.clearTooltip")}</p></Tooltip.Content>
           </Tooltip>
         </div>
         <div ref={logRef} className="mono-log min-h-24 max-h-48 overflow-y-auto p-3 text-[11.5px] leading-relaxed">
           {logs.length === 0 ? (
-            <PageEmpty title="暂无日志" hint="操作日志将在此显示" />
+            <PageEmpty title={t("ougaFlash.log.emptyTitle")} hint={t("ougaFlash.log.emptyHint")} />
           ) : (
             logs.map((l, i) => (
               <p

@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { AlertDialog, Button, Input } from "@heroui/react";
 import { TriangleAlert } from "lucide-react";
+import { useI18n } from "../i18n";
 
 export interface ConfirmSpec {
   /** Dialog title */
@@ -27,6 +28,7 @@ interface Props {
  * backend RequireConfirm gate (server-side second check).
  */
 export default function ConfirmDialog({ spec, onClose }: Props) {
+  const { t } = useI18n();
   const [text, setText] = useState("");
   const matched = !!spec && text.trim() === spec.confirmText;
 
@@ -60,22 +62,22 @@ export default function ConfirmDialog({ spec, onClose }: Props) {
               </p>
               <div className="mt-3">
                 <div className="mb-1.5 text-[12.5px] font-medium text-danger">
-                  此操作不可恢复，请输入确认词「{spec?.confirmText ?? ""}」以继续：
+                  {t("confirm.prompt", { phrase: spec?.confirmText ?? "" })}
                 </div>
                 <Input
                   value={text}
                   onChange={(e) => setText(e.target.value)}
                   placeholder={spec?.confirmText ?? ""}
-                  aria-label="确认词"
+                  aria-label={t("confirm.phraseLabel")}
                 />
               </div>
             </AlertDialog.Body>
             <AlertDialog.Footer>
               <Button variant="secondary" onPress={close}>
-                取消
+                {t("common.cancel")}
               </Button>
               <Button variant="danger" onPress={confirm} isDisabled={!matched}>
-                {spec?.confirmLabel ?? "确认执行"}
+                {spec?.confirmLabel ?? t("common.confirm")}
               </Button>
             </AlertDialog.Footer>
           </AlertDialog.Dialog>

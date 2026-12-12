@@ -33,6 +33,7 @@ import { PageEmpty } from "../components/PageEmpty";
 import { RadioOption, SwitchOption } from "../components/Choice";
 import { api, onHostEvent } from "../lib/api";
 import type { DeviceInfo } from "../lib/api";
+import { useI18n, type I18nKey } from "../i18n";
 
 interface LogLine {
   level: "info" | "success" | "warn" | "error";
@@ -40,37 +41,38 @@ interface LogLine {
 }
 
 // Mirror window size tiers: 90%=972 / 80%=864 / 70%=756 / 60%=648.
-const SIZE_OPTIONS: { value: string; label: string; maxSize: number }[] = [
+const SIZE_OPTIONS: { value: string; label?: string; labelKey?: I18nKey; maxSize: number }[] = [
   { value: "972", label: "90% (972)", maxSize: 972 },
   { value: "864", label: "80% (864)", maxSize: 864 },
   { value: "756", label: "70% (756)", maxSize: 756 },
   { value: "648", label: "60% (648)", maxSize: 648 },
-  { value: "custom", label: "自定义尺寸", maxSize: 0 },
+  { value: "custom", labelKey: "cast.size.custom", maxSize: 0 },
 ];
 
-const ORIENTATIONS = [
-  { value: "0", label: "默认竖屏" },
-  { value: "90", label: "旋转 90°" },
-  { value: "180", label: "旋转 180°" },
+const ORIENTATIONS: { value: string; labelKey: I18nKey }[] = [
+  { value: "0", labelKey: "cast.orientation.default" },
+  { value: "90", labelKey: "cast.orientation.rot90" },
+  { value: "180", labelKey: "cast.orientation.rot180" },
 ];
 
 // Custom window-title fields: the backend MirrorTitleBuilder joins selected parts
 // in this fixed order. Battery level has no device source, so its value stays empty
 // and the part is skipped rather than faked.
-const TITLE_FIELDS: { key: string; label: string; value: (d: DeviceInfo) => string }[] = [
-  { key: "deviceCode", label: "设备代号", value: (d) => d.deviceCode },
-  { key: "androidVersion", label: "安卓版本", value: (d) => d.androidVersion },
-  { key: "slot", label: "槽位", value: (d) => d.abPartition },
-  { key: "serial", label: "序列号", value: (d) => d.serial },
-  { key: "deviceName", label: "型号", value: (d) => d.deviceName },
-  { key: "buildInfo", label: "版本信息", value: (d) => d.versionInfo },
-  { key: "unlock", label: "解锁状态", value: (d) => d.unlockStatus },
-  { key: "batteryTemp", label: "电池温度", value: (d) => (d.batteryTemp > 0 ? `${d.batteryTemp}℃` : "") },
-  { key: "batteryLevel", label: "电量", value: () => "" },
-  { key: "storage", label: "存储占用", value: (d) => (d.storageUsedPercent > 0 ? `${d.storageUsedPercent}%` : "") },
+const TITLE_FIELDS: { key: string; labelKey: I18nKey; value: (d: DeviceInfo) => string }[] = [
+  { key: "deviceCode", labelKey: "cast.field.deviceCode", value: (d) => d.deviceCode },
+  { key: "androidVersion", labelKey: "cast.field.androidVersion", value: (d) => d.androidVersion },
+  { key: "slot", labelKey: "cast.field.slot", value: (d) => d.abPartition },
+  { key: "serial", labelKey: "cast.field.serial", value: (d) => d.serial },
+  { key: "deviceName", labelKey: "cast.field.deviceName", value: (d) => d.deviceName },
+  { key: "buildInfo", labelKey: "cast.field.buildInfo", value: (d) => d.versionInfo },
+  { key: "unlock", labelKey: "cast.field.unlock", value: (d) => d.unlockStatus },
+  { key: "batteryTemp", labelKey: "cast.field.batteryTemp", value: (d) => (d.batteryTemp > 0 ? `${d.batteryTemp}℃` : "") },
+  { key: "batteryLevel", labelKey: "cast.field.batteryLevel", value: () => "" },
+  { key: "storage", labelKey: "cast.field.storage", value: (d) => (d.storageUsedPercent > 0 ? `${d.storageUsedPercent}%` : "") },
 ];
 
 export default function Cast() {
+  const { t } = useI18n();
   const [dev, setDev] = useState<DeviceInfo | null>(null);
   const [bitrate, setBitrate] = useState(8); // Legacy default 8 Mbps.
   const [maxFps, setMaxFps] = useState(60); // Legacy default 60 fps.
@@ -105,10 +107,12 @@ export default function Cast() {
     } catch {
       setDev(null);
     }
-    // Probe whether platform-tools / scrcpy.exe exist (reuse tool.paths).
+    // Probe whether platform-tools / scrcpy.exe exist. The EDL Tools folder is a
+    // separate, user-supplied directory, so older hosts without a scrcpy field
+    // fall back to it only as a last resort.
     try {
       const t = await api.toolPaths();
-      setToolsOk(!!t.toolsDir);
+      setToolsOk(t.scrcpy === undefined ? !!t.toolsDir : !!t.scrcpy);
     } catch {
       setToolsOk(null);
     }
@@ -132,10 +136,10 @@ export default function Cast() {
       }
       if (ev.method === "cast.stopped") {
         setRunning(false);
-        pushLog("info", "scrcpy 进程已退出");
+        pushLog("info", t("cast.log.stopped"));
       }
     });
-  }, [pushLog]);
+  }, [pushLog, t]);
 
   // Argument preview equivalent to legacy BuildScrcpyLaunchArgumentsAsync (the actual call goes through the mirror.start bridge).
   const previewArgs = (serial: string) => {
@@ -157,20 +161,20 @@ export default function Cast() {
   const startMirror = async () => {
     if (starting || running) return;
     if (!dev?.connected || !dev.serial) {
-      pushLog("warn", "请先连接设备（ADB）");
+      pushLog("warn", t("cast.log.needDevice"));
       return;
     }
     if (sizeOption === "custom") {
       const w = parseInt(customW, 10);
       const h = parseInt(customH, 10);
       if (!w || !h || w <= 0 || h <= 0) {
-        pushLog("error", "自定义投屏宽度和高度必须是大于 0 的整数");
+        pushLog("error", t("cast.log.customSizeInvalid"));
         return;
       }
     }
     setStarting(true);
-    pushLog("info", `正在启动 scrcpy 投屏... 目标设备: ${dev.serial}`);
-    pushLog("info", `命令预览: scrcpy.exe ${previewArgs(dev.serial)}`);
+    pushLog("info", t("cast.log.starting", { serial: dev.serial }));
+    pushLog("info", t("cast.log.commandPreview", { args: previewArgs(dev.serial) }));
     try {
       const r = await api.mirrorStart({
         serial: dev.serial,
@@ -189,12 +193,12 @@ export default function Cast() {
       });
       if (r?.ok) {
         setRunning(true);
-        pushLog("success", "scrcpy 已启动");
+        pushLog("success", t("cast.log.started"));
       } else {
-        pushLog("error", r?.error || "启动失败");
+        pushLog("error", r?.error || t("cast.log.startFailed"));
       }
     } catch (e) {
-      pushLog("error", `启动投屏失败：${(e as Error).message}`);
+      pushLog("error", t("cast.log.startMirrorFailed", { error: (e as Error).message }));
     }
     setStarting(false);
   };
@@ -202,15 +206,15 @@ export default function Cast() {
   // Virtual navigation keys: dedicated mirror.keyEvent with a backend keycode whitelist.
   const sendKey = async (keycode: number, label: string) => {
     if (!dev?.connected) {
-      pushLog("warn", "请先连接设备");
+      pushLog("warn", t("cast.log.needDeviceSimple"));
       return;
     }
     try {
       const r = await api.mirrorKeyEvent(keycode);
-      if (r?.ok) pushLog("success", `已发送${r.label || label}`);
-      else pushLog("error", "按键发送失败");
+      if (r?.ok) pushLog("success", t("cast.log.keySent", { key: r.label || label }));
+      else pushLog("error", t("cast.log.keyFailed"));
     } catch (e) {
-      pushLog("error", `按键发送失败: ${(e as Error).message}`);
+      pushLog("error", t("cast.log.keyFailedDetail", { error: (e as Error).message }));
     }
   };
 
@@ -227,15 +231,15 @@ export default function Cast() {
     setAutoReconnect(v);
     try {
       await api.mirrorAutoReconnect(v);
-      pushLog("info", v ? "自动重连已开启：scrcpy 退出后将按原参数重启" : "自动重连已关闭");
+      pushLog("info", v ? t("cast.log.reconnectOn") : t("cast.log.reconnectOff"));
     } catch (e) {
-      pushLog("error", `自动重连设置失败: ${(e as Error).message}`);
+      pushLog("error", t("cast.log.reconnectFailed", { error: (e as Error).message }));
     }
   };
 
   // Stop mirrors the legacy StopMirrorButton_Click: taskkill kills scrcpy*.
   const stopMirror = async () => {
-    pushLog("info", "正在停止 scrcpy 投屏...");
+    pushLog("info", t("cast.log.stopping"));
     try {
       await api.mirrorAutoReconnect(false);
     } catch {
@@ -256,7 +260,7 @@ export default function Cast() {
       }
     }
     setRunning(false);
-    pushLog("success", "scrcpy 投屏已停止");
+    pushLog("success", t("cast.log.stoppedOk"));
   };
 
   const serial = dev?.connected ? dev.serial : "";
@@ -266,9 +270,9 @@ export default function Cast() {
       {/* Header */}
       <div className="mb-4 flex items-start justify-between">
         <div>
-          <h1 className="page-title">投屏</h1>
+          <h1 className="page-title">{t("cast.title")}</h1>
           <p className="page-subtitle">
-            基于 scrcpy 的设备屏幕镜像与控制
+            {t("cast.subtitle")}
           </p>
         </div>
         <div className="flex items-center gap-2.5">
@@ -277,15 +281,19 @@ export default function Cast() {
             variant="soft"
             size="md"
           >
-            {running ? "镜像运行中" : serial ? `已连接 ${serial}` : "未连接设备"}
+            {running
+              ? t("cast.chip.running")
+              : serial
+                ? t("cast.chip.connected", { serial })
+                : t("cast.chip.disconnected")}
           </Chip>
           <Button variant="danger" size="sm" onPress={stopMirror} isDisabled={!running}>
             <Square size={14} />
-            停止投屏
+            {t("cast.button.stop")}
           </Button>
           <Button variant="secondary" size="sm" onPress={refresh}>
             <RefreshCw size={14} />
-            刷新设备
+            {t("cast.button.refresh")}
           </Button>
         </div>
       </div>
@@ -296,9 +304,9 @@ export default function Cast() {
             <AlertTriangle size={16} />
           </Alert.Indicator>
           <Alert.Content>
-            <Alert.Title>未检测到 platform-tools / scrcpy.exe</Alert.Title>
+            <Alert.Title>{t("cast.alert.toolsMissingTitle")}</Alert.Title>
             <Alert.Description>
-              请将 platform-tools（含 scrcpy.exe）放入程序目录，否则无法启动投屏。
+              {t("cast.alert.toolsMissingDesc")}
             </Alert.Description>
           </Alert.Content>
         </Alert>
@@ -310,7 +318,7 @@ export default function Cast() {
         <Card className="flex flex-col">
           <Card.Header>
             <h2 className="card__title flex items-center gap-2 text-[15px]">
-              <MonitorUp size={16} className="text-accent" /> 镜像控制
+              <MonitorUp size={16} className="text-accent" /> {t("cast.card.control")}
             </h2>
           </Card.Header>
           <Card.Content className="flex flex-1 flex-col gap-4">
@@ -329,17 +337,17 @@ export default function Cast() {
                 }`}
               >
                 {running
-                  ? `镜像运行中 · 目标设备 ${serial}`
-                  : "未启动镜像"}
+                  ? t("cast.status.running", { serial })
+                  : t("cast.status.idle")}
               </p>
             </div>
 
             <div>
               <div className="mb-1.5 flex items-center gap-1.5 text-[12.5px] text-foreground/60">
-                <Terminal size={13} className="text-foreground/45" /> 启动命令预览
+                <Terminal size={13} className="text-foreground/45" /> {t("cast.label.preview")}
               </div>
               <div className="rounded-xl bg-foreground/[0.03] p-3 font-mono text-[11.5px] leading-relaxed text-foreground/65 break-all">
-                scrcpy.exe {serial ? previewArgs(serial) : "(连接设备后生成)"}
+                scrcpy.exe {serial ? previewArgs(serial) : t("cast.preview.afterConnect")}
               </div>
             </div>
 
@@ -352,32 +360,32 @@ export default function Cast() {
               isDisabled={running || dev?.connectionType !== "ADB"}
             >
               <Play size={15} />
-              启动投屏
+              {t("cast.button.start")}
             </Button>
 
             <div>
-              <div className="mb-1.5 text-[12.5px] text-foreground/60">虚拟按键</div>
+              <div className="mb-1.5 text-[12.5px] text-foreground/60">{t("cast.label.virtualKeys")}</div>
               <div className="flex items-center gap-2">
-                <Button variant="secondary" size="sm" onPress={() => void sendKey(4, "返回键")} isDisabled={!dev?.connected}>
+                <Button variant="secondary" size="sm" onPress={() => void sendKey(4, t("cast.key.backLabel"))} isDisabled={!dev?.connected}>
                   <ArrowLeft size={14} />
-                  返回
+                  {t("cast.key.back")}
                 </Button>
-                <Button variant="secondary" size="sm" onPress={() => void sendKey(3, "主页键")} isDisabled={!dev?.connected}>
+                <Button variant="secondary" size="sm" onPress={() => void sendKey(3, t("cast.key.homeLabel"))} isDisabled={!dev?.connected}>
                   <Home size={14} />
-                  主页
+                  {t("cast.key.home")}
                 </Button>
-                <Button variant="secondary" size="sm" onPress={() => void sendKey(187, "多任务键")} isDisabled={!dev?.connected}>
+                <Button variant="secondary" size="sm" onPress={() => void sendKey(187, t("cast.key.recentsLabel"))} isDisabled={!dev?.connected}>
                   <LayoutGrid size={14} />
-                  多任务
+                  {t("cast.key.recents")}
                 </Button>
               </div>
             </div>
 
             <div className="mt-auto rounded-xl bg-foreground/[0.03] p-3 text-[11.5px] leading-relaxed text-foreground/50">
-              <p className="mb-1 font-medium text-foreground/65">投屏准备</p>
-              <p>· 手机已开启 USB 调试并授权本机</p>
-              <p>· 当前连接方式需为 ADB，Fastboot / EDL 模式无法投屏</p>
-              <p>· 首次启动 scrcpy 可能需要数秒</p>
+              <p className="mb-1 font-medium text-foreground/65">{t("cast.prep.title")}</p>
+              <p>{t("cast.prep.step1")}</p>
+              <p>{t("cast.prep.step2")}</p>
+              <p>{t("cast.prep.step3")}</p>
             </div>
           </Card.Content>
         </Card>
@@ -386,14 +394,14 @@ export default function Cast() {
         <Card>
           <Card.Header>
             <h2 className="card__title flex items-center gap-2 text-[15px]">
-              <SlidersHorizontal size={16} className="text-accent" /> 镜像参数
+              <SlidersHorizontal size={16} className="text-accent" /> {t("cast.card.params")}
             </h2>
           </Card.Header>
           <Card.Content className="flex flex-col gap-5">
             <div>
               <div className="mb-1.5 flex items-center justify-between text-[12.5px]">
                 <span className="flex items-center gap-1.5 text-foreground/70">
-                  <Video size={13} className="text-foreground/45" /> 视频码率
+                  <Video size={13} className="text-foreground/45" /> {t("cast.label.bitrate")}
                 </span>
                 <span className="font-medium">{bitrate} Mbps</span>
               </div>
@@ -403,14 +411,14 @@ export default function Cast() {
                 minValue={1}
                 maxValue={40}
                 step={1}
-                aria-label="视频码率"
+                aria-label={t("cast.label.bitrate")}
               />
             </div>
 
             <div>
               <div className="mb-1.5 flex items-center justify-between text-[12.5px]">
                 <span className="flex items-center gap-1.5 text-foreground/70">
-                  <Gauge size={13} className="text-foreground/45" /> 最大帧率
+                  <Gauge size={13} className="text-foreground/45" /> {t("cast.label.fps")}
                 </span>
                 <span className="font-medium">{maxFps} FPS</span>
               </div>
@@ -420,13 +428,13 @@ export default function Cast() {
                 minValue={15}
                 maxValue={120}
                 step={5}
-                aria-label="最大帧率"
+                aria-label={t("cast.label.fps")}
               />
             </div>
 
             <div>
               <div className="mb-1.5 flex items-center gap-1.5 text-[12.5px] text-foreground/70">
-                <Scaling size={13} className="text-foreground/45" /> 窗口大小
+                <Scaling size={13} className="text-foreground/45" /> {t("cast.label.windowSize")}
               </div>
               <RadioGroup
                 value={sizeOption}
@@ -435,19 +443,19 @@ export default function Cast() {
               >
                 {SIZE_OPTIONS.map((o) => (
                   <RadioOption key={o.value} value={o.value}>
-                    <span className="text-[13px]">{o.label}</span>
+                    <span className="text-[13px]">{o.label ?? t(o.labelKey!)}</span>
                   </RadioOption>
                 ))}
               </RadioGroup>
               {sizeOption === "custom" && (
                 <div className="mt-2 grid grid-cols-2 gap-2">
                   <TextField value={customW} onChange={setCustomW}>
-                    <Label>宽度 px</Label>
-                    <Input placeholder="如 720" inputMode="numeric" />
+                    <Label>{t("cast.label.width")}</Label>
+                    <Input placeholder={t("cast.placeholder.width")} inputMode="numeric" />
                   </TextField>
                   <TextField value={customH} onChange={setCustomH}>
-                    <Label>高度 px</Label>
-                    <Input placeholder="如 1280" inputMode="numeric" />
+                    <Label>{t("cast.label.height")}</Label>
+                    <Input placeholder={t("cast.placeholder.height")} inputMode="numeric" />
                   </TextField>
                 </div>
               )}
@@ -455,12 +463,12 @@ export default function Cast() {
 
             <div>
               <div className="mb-1.5 flex items-center gap-1.5 text-[12.5px] text-foreground/70">
-                <Monitor size={13} className="text-foreground/45" /> 捕获方向
+                <Monitor size={13} className="text-foreground/45" /> {t("cast.label.capture")}
               </div>
               <RadioGroup value={orientation} onChange={setOrientation} orientation="horizontal">
                 {ORIENTATIONS.map((o) => (
                   <RadioOption key={o.value} value={o.value}>
-                    <span className="text-[12.5px]">{o.label}</span>
+                    <span className="text-[12.5px]">{t(o.labelKey)}</span>
                   </RadioOption>
                 ))}
               </RadioGroup>
@@ -468,21 +476,21 @@ export default function Cast() {
 
             <div className="flex flex-col gap-2.5">
               {[
-                { label: "剪贴板同步", v: clipboardSync, set: setClipboardSync },
-                { label: "保持设备常亮 (--stay-awake)", v: stayAwake, set: setStayAwake },
-                { label: "全屏启动 (--fullscreen)", v: fullscreen, set: setFullscreen },
-                { label: "窗口置顶 (--always-on-top)", v: topmost, set: setTopmost },
+                { labelKey: "cast.option.clipboard", v: clipboardSync, set: setClipboardSync },
+                { labelKey: "cast.option.stayAwake", v: stayAwake, set: setStayAwake },
+                { labelKey: "cast.option.fullscreen", v: fullscreen, set: setFullscreen },
+                { labelKey: "cast.option.topmost", v: topmost, set: setTopmost },
               ].map((o) => (
                 <SwitchOption
-                  key={o.label}
-                  label={o.label}
+                  key={o.labelKey}
+                  label={t(o.labelKey as I18nKey)}
                   labelClassName="text-[12.5px] text-foreground/70"
                   isSelected={o.v}
                   onChange={o.set}
                 />
               ))}
               <SwitchOption
-                label="自动重连（退出后按原参数重启）"
+                label={t("cast.option.autoReconnect")}
                 labelClassName="text-[12.5px] text-foreground/70"
                 isSelected={autoReconnect}
                 onChange={(v) => void toggleAutoReconnect(v)}
@@ -490,7 +498,7 @@ export default function Cast() {
             </div>
 
             <div>
-              <div className="mb-1.5 text-[12.5px] text-foreground/60">窗口标题字段（勾选组合 --window-title）</div>
+              <div className="mb-1.5 text-[12.5px] text-foreground/60">{t("cast.label.titleFields")}</div>
               <div className="grid grid-cols-2 gap-1.5">
                 {TITLE_FIELDS.map((f) => (
                   <label key={f.key} className="flex items-center gap-1.5 text-[12.5px] text-foreground/70">
@@ -506,7 +514,7 @@ export default function Cast() {
                         })
                       }
                     />
-                    {f.label}
+                    {t(f.labelKey)}
                   </label>
                 ))}
               </div>
@@ -518,23 +526,23 @@ export default function Cast() {
       {/* Log: full-width bottom bar */}
       <div className="mt-3 shrink-0">
         <div className="mb-1.5 flex items-center justify-between">
-          <span className="text-[12.5px] font-medium text-foreground/60">日志</span>
+          <span className="text-[12.5px] font-medium text-foreground/60">{t("cast.log.title")}</span>
           <Tooltip delay={0}><Button
             variant="ghost"
             size="sm"
             isIconOnly
             onPress={() => setLogs([])}
-            aria-label="清空日志"
+            aria-label={t("cast.log.clearAria")}
           >
             <Trash2 size={13} />
-          </Button><Tooltip.Content><p>清空日志</p></Tooltip.Content></Tooltip>
+          </Button><Tooltip.Content><p>{t("cast.log.clearTooltip")}</p></Tooltip.Content></Tooltip>
         </div>
         <div
           ref={logRef}
           className="mono-log min-h-24 max-h-48 overflow-y-auto rounded-2xl border border-foreground/10 bg-foreground/[0.03] p-3 text-[11.5px] leading-relaxed"
         >
           {logs.length === 0 ? (
-            <PageEmpty title="暂无日志" hint="操作日志将在此显示" />
+            <PageEmpty title={t("cast.log.emptyTitle")} hint={t("cast.log.emptyHint")} />
           ) : (
             logs.map((l, i) => (
               <p

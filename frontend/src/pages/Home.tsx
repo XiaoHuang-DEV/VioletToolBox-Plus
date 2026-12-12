@@ -22,37 +22,39 @@ import { api, DeviceInfo, EMPTY_DEVICE } from "../lib/api";
 import { clampPercent } from "../lib/percent";
 import ConfirmDialog, { ConfirmSpec } from "../components/ConfirmDialog";
 import { oppositeSlot, formatWirelessEndpoint } from "../lib/homeTools";
+import { useI18n, type I18nKey } from "../i18n";
 
-const REBOOT_MODES = [
-  { mode: "system", label: "系统", icon: Power, variant: "primary" as const },
-  { mode: "fastboot", label: "Fastboot", icon: Terminal, variant: "secondary" as const },
-  { mode: "fastbootd", label: "FastbootD", icon: Cable, variant: "secondary" as const },
-  { mode: "recovery", label: "Recovery", icon: Shield, variant: "secondary" as const },
+const REBOOT_MODES: { mode: string; labelKey: I18nKey; icon: typeof Power; variant: "primary" | "secondary" }[] = [
+  { mode: "system", labelKey: "home.reboot.system", icon: Power, variant: "primary" },
+  { mode: "fastboot", labelKey: "home.reboot.fastboot", icon: Terminal, variant: "secondary" },
+  { mode: "fastbootd", labelKey: "home.reboot.fastbootd", icon: Cable, variant: "secondary" },
+  { mode: "recovery", labelKey: "home.reboot.recovery", icon: Shield, variant: "secondary" },
 ];
 
 // Extra reboot-style actions dispatched through the backend whitelist. The two
 // destructive entries carry the confirm word the backend RequireConfirm gate
 // expects; sideload needs no confirmation.
-const EXTRA_REBOOTS = [
-  { key: "sideload", label: "重启到 Sideload 模式", confirm: undefined },
-  { key: "oem-edl", label: "进入 EDL（OEM EDL）", confirm: "OEM-EDL" },
-  { key: "poweroff", label: "关机", confirm: "POWEROFF" },
+const EXTRA_REBOOTS: { key: string; labelKey: I18nKey; confirm?: string }[] = [
+  { key: "sideload", labelKey: "home.extraReboot.sideload", confirm: undefined },
+  { key: "oem-edl", labelKey: "home.extraReboot.oemEdl", confirm: "OEM-EDL" },
+  { key: "poweroff", labelKey: "home.extraReboot.poweroff", confirm: "POWEROFF" },
 ];
 
 // Controlled misc exception (EDL-13/14): the backend writes a fixed 2048-byte
 // bootloader_message image to misc, preceded by a dd backup and followed by a
 // byte-level read-back; any mismatch rolls the original block back. Only ADB +
 // root can reach it, so these entries stay separate from the plain reboot list.
-const MISC_REBOOTS = [
-  { key: "recovery", label: "强制重启到 Recovery（misc 补丁）" },
-  { key: "fastbootd", label: "强制重启到 FastbootD（misc 补丁）" },
-] as const;
+const MISC_REBOOTS: { key: "recovery" | "fastbootd"; labelKey: I18nKey }[] = [
+  { key: "recovery", labelKey: "home.miscReboot.recovery" },
+  { key: "fastbootd", labelKey: "home.miscReboot.fastbootd" },
+];
 
 const TUTORIAL_URL = "https://violettool.top/";
 
 type ToolMessage = { kind: "error" | "success"; text: string };
 
 export default function Home() {
+  const { t } = useI18n();
   const [dev, setDev] = useState<DeviceInfo>(EMPTY_DEVICE);
   const [loading, setLoading] = useState(false);
   const [refreshError, setRefreshError] = useState<string | null>(null);
@@ -91,11 +93,11 @@ export default function Home() {
       setDev(await api.deviceRefresh());
     } catch {
       setDev(EMPTY_DEVICE);
-      setRefreshError("设备状态读取失败，请确认 USB 调试已授权后重试。");
+      setRefreshError(t("home.error.refreshFailed"));
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [t]);
 
   // device.list is read-only and independent of the refresh probe; reload it
   // alongside the manual refresh so the inventory stays honest.
@@ -107,9 +109,9 @@ export default function Home() {
         setDeviceList({ adb: r.adb ?? [], fastboot: r.fastboot ?? [] });
       }
     } catch (e) {
-      setListError(`设备列表读取失败：${(e as Error).message}`);
+      setListError(t("home.error.listFailed", { error: (e as Error).message }));
     }
-  }, []);
+  }, [t]);
 
   useEffect(() => {
     // refresh is shared with the manual retry button; the effect performs the
@@ -124,7 +126,7 @@ export default function Home() {
     try {
       await api.deviceReboot(mode);
     } catch (e) {
-      setRebootError(`重启失败：${(e as Error).message}`);
+      setRebootError(t("home.error.rebootFailed", { error: (e as Error).message }));
     }
   };
 
@@ -133,7 +135,7 @@ export default function Home() {
     try {
       await api.deviceExtraReboot(key, confirm);
     } catch (e) {
-      setRebootError(`指令执行失败：${(e as Error).message}`);
+      setRebootError(t("home.error.commandFailed", { error: (e as Error).message }));
     }
   };
 
@@ -147,12 +149,12 @@ export default function Home() {
           ? await api.edlRebootToRecovery("MISC-REBOOT")
           : await api.edlRebootToFastbootd("MISC-REBOOT");
       if (r?.ok) {
-        setMiscMessage({ kind: "success", text: "misc 已写入并校验通过，设备正在重启" });
+        setMiscMessage({ kind: "success", text: t("home.misc.ok") });
       } else {
-        setMiscMessage({ kind: "error", text: r?.message || r?.reason || "misc 写入失败" });
+        setMiscMessage({ kind: "error", text: r?.message || r?.reason || t("home.misc.failed") });
       }
     } catch (e) {
-      setMiscMessage({ kind: "error", text: `misc 写入失败：${(e as Error).message}` });
+      setMiscMessage({ kind: "error", text: t("home.misc.failedDetail", { error: (e as Error).message }) });
     } finally {
       setMiscBusy(false);
     }
@@ -162,14 +164,12 @@ export default function Home() {
     const entry = MISC_REBOOTS.find((e) => e.key === key);
     if (!entry) return;
     const target = entry.key === "recovery" ? "Recovery" : "FastbootD";
+    const img = entry.key === "recovery" ? "boot-recovery" : "boot-fastboot";
     setConfirmState({
-      title: `强制重启到 ${target}（misc 补丁）`,
-      description:
-        `将向 misc 分区写入内置的 ${entry.key === "recovery" ? "boot-recovery" : "boot-fastboot"} 镜像后重启进入 ${target}。\n\n` +
-        `写前会自动 dd 备份原 misc 并校验大小，写后回读 2048 字节逐字节比对，任一环节失败自动回滚；` +
-        `仅 ADB 连接且已获取 root 时可用。\n\n请输入确认词「MISC-REBOOT」以继续。`,
+      title: t("home.misc.dialogTitle", { target }),
+      description: t("home.misc.dialogDesc", { img, target }),
       confirmText: "MISC-REBOOT",
-      confirmLabel: "确认执行",
+      confirmLabel: t("common.confirm"),
       action: () => void runMiscReboot(entry.key),
     });
   };
@@ -180,13 +180,13 @@ export default function Home() {
     if (!entry) return;
     if (entry.confirm) {
       setConfirmState({
-        title: entry.key === "oem-edl" ? "进入 EDL（OEM EDL）" : "关机",
+        title: entry.key === "oem-edl" ? t("home.extraReboot.oemEdl") : t("home.extraReboot.poweroff"),
         description:
           entry.key === "oem-edl"
-            ? `将通过 Fastboot 发送 \`oem edl\` 进入 9008 下载模式，设备重启后当前连接会中断。\n\n请输入确认词「${entry.confirm}」以继续。`
-            : `将通过 ADB 执行关机（reboot -p），设备立即断电，当前连接会中断。\n\n请输入确认词「${entry.confirm}」以继续。`,
+            ? t("home.extraReboot.oemEdlDesc", { phrase: entry.confirm })
+            : t("home.extraReboot.poweroffDesc", { phrase: entry.confirm }),
         confirmText: entry.confirm,
-        confirmLabel: "确认执行",
+        confirmLabel: t("common.confirm"),
         action: () => void runExtraReboot(entry.key, entry.confirm),
       });
       return;
@@ -198,16 +198,16 @@ export default function Home() {
   const connectWireless = async () => {
     const endpoint = formatWirelessEndpoint(wifiIp, wifiPort);
     if (!endpoint) {
-      setWifiMessage({ kind: "error", text: "请输入设备 IP 地址和端口，例如 192.168.1.10:5555" });
+      setWifiMessage({ kind: "error", text: t("home.wireless.ipRequired") });
       return;
     }
     setWifiBusy(true);
     setWifiMessage(null);
     try {
       const r = await api.deviceWirelessConnect(endpoint);
-      setWifiMessage({ kind: "success", text: `已连接到 ${r.endpoint}` });
+      setWifiMessage({ kind: "success", text: t("home.wireless.connected", { endpoint: r.endpoint }) });
     } catch (e) {
-      setWifiMessage({ kind: "error", text: `无线调试失败：${(e as Error).message}` });
+      setWifiMessage({ kind: "error", text: t("home.wireless.connectFailed", { error: (e as Error).message }) });
     } finally {
       setWifiBusy(false);
     }
@@ -225,11 +225,11 @@ export default function Home() {
       const r = await api.deviceSwitchSlot("SWITCH-SLOT");
       setSlotMessage({
         kind: "success",
-        text: `槽位已从 ${r.previous.toUpperCase()} 切换到 ${r.target.toUpperCase()}`,
+        text: t("home.slot.switched", { from: r.previous.toUpperCase(), to: r.target.toUpperCase() }),
       });
       await refresh();
     } catch (e) {
-      setSlotMessage({ kind: "error", text: `切换槽位失败：${(e as Error).message}` });
+      setSlotMessage({ kind: "error", text: t("home.slot.failed", { error: (e as Error).message }) });
     } finally {
       setSlotBusy(false);
     }
@@ -237,16 +237,14 @@ export default function Home() {
 
   const askSwitchSlot = () => {
     if (!targetSlot) {
-      setSlotMessage({ kind: "error", text: "当前槽位不是 a/b，无法计算对侧槽位，请先在 Fastboot 模式刷新。" });
+      setSlotMessage({ kind: "error", text: t("home.slot.notAb") });
       return;
     }
     setConfirmState({
-      title: "切换启动槽位",
-      description:
-        `当前槽位 ${currentSlot.toUpperCase()}，将切换到 ${targetSlot.toUpperCase()}。\n\n` +
-        `切换后下次启动使用新槽位，请输入确认词「SWITCH-SLOT」以继续。`,
+      title: t("home.slot.dialogTitle"),
+      description: t("home.slot.dialogDesc", { current: currentSlot.toUpperCase(), target: targetSlot.toUpperCase() }),
       confirmText: "SWITCH-SLOT",
-      confirmLabel: "切换槽位",
+      confirmLabel: t("home.slot.confirmLabel"),
       action: () => void doSwitchSlot(),
     });
   };
@@ -263,9 +261,9 @@ export default function Home() {
     setSelectedDeviceId(key);
     try {
       await navigator.clipboard.writeText(entry.serial);
-      setListMessage({ kind: "success", text: `已复制序列号 ${entry.serial}` });
+      setListMessage({ kind: "success", text: t("home.inventory.copied", { serial: entry.serial }) });
     } catch {
-      setListMessage({ kind: "success", text: `已选中 ${entry.label}` });
+      setListMessage({ kind: "success", text: t("home.inventory.selected", { label: entry.label }) });
     }
   };
 
@@ -277,12 +275,12 @@ export default function Home() {
       const r = await api.deviceSaveInfo();
       if (r.cancelled) return;
       if (r.ok && r.path) {
-        setSaveMessage({ kind: "success", text: `设备信息已保存到 ${r.path}` });
+        setSaveMessage({ kind: "success", text: t("home.save.saved", { path: r.path }) });
       } else {
-        setSaveMessage({ kind: "error", text: "设备信息保存失败：未返回保存路径" });
+        setSaveMessage({ kind: "error", text: t("home.save.failedNoPath") });
       }
     } catch (e) {
-      setSaveMessage({ kind: "error", text: `保存设备信息失败：${(e as Error).message}` });
+      setSaveMessage({ kind: "error", text: t("home.save.failed", { error: (e as Error).message }) });
     } finally {
       setSaveBusy(false);
     }
@@ -292,7 +290,7 @@ export default function Home() {
     try {
       await api.shellOpenExternal(TUTORIAL_URL);
     } catch (e) {
-      setSaveMessage({ kind: "error", text: `打开教程链接失败：${(e as Error).message}` });
+      setSaveMessage({ kind: "error", text: t("home.tutorial.openFailed", { error: (e as Error).message }) });
     }
   };
 
@@ -309,32 +307,32 @@ export default function Home() {
   const isFastboot = dev.connected && dev.connectionType === "Fastboot";
 
   const infoRows: [string, string][] = [
-    ["设备序列号", dev.serial || "—"],
-    ["设备名称", dev.deviceName || "—"],
-    ["设备代号", dev.deviceCode || "—"],
-    ["安卓版本", dev.androidVersion || "—"],
-    ["解锁状态", dev.unlockStatus || "—"],
-    ["版本信息", dev.versionInfo || "—"],
-    ["内核版本", dev.kernelVersion || "—"],
-    ["构建日期", dev.buildDate || "—"],
-    ["A/B分区", dev.abPartition || "—"],
-    ["CPU厂家", dev.cpuVendor || "—"],
-    ["CPU代号", dev.cpuCode || "—"],
-    ["CPU名称", dev.cpuName || "—"],
-    ["操作系统", dev.os || "—"],
-    ["SELinux", dev.selinux || "—"],
+    [t("home.info.serial"), dev.serial || "—"],
+    [t("home.info.deviceName"), dev.deviceName || "—"],
+    [t("home.info.deviceCode"), dev.deviceCode || "—"],
+    [t("home.info.android"), dev.androidVersion || "—"],
+    [t("home.info.unlock"), dev.unlockStatus || "—"],
+    [t("home.info.version"), dev.versionInfo || "—"],
+    [t("home.info.kernel"), dev.kernelVersion || "—"],
+    [t("home.info.buildDate"), dev.buildDate || "—"],
+    [t("home.info.abPartition"), dev.abPartition || "—"],
+    [t("home.info.cpuVendor"), dev.cpuVendor || "—"],
+    [t("home.info.cpuCode"), dev.cpuCode || "—"],
+    [t("home.info.cpuName"), dev.cpuName || "—"],
+    [t("home.info.os"), dev.os || "—"],
+    [t("home.info.selinux"), dev.selinux || "—"],
   ];
 
   return (
     <div className="mx-auto max-w-[1400px] px-6 py-6">
       <header className="mb-4 flex items-start justify-between gap-6">
         <div className="min-w-0">
-          <h1 className="page-title">主页</h1>
-          <p className="page-subtitle">设备状态、空间占用与快捷操作</p>
+          <h1 className="page-title">{t("nav.home")}</h1>
+          <p className="page-subtitle">{t("home.subtitle")}</p>
         </div>
         <div className="flex shrink-0 items-center gap-2.5">
           <Chip color={statusColor} variant="soft" size="md">
-            {dev.connected ? dev.connectionType : "未连接"}
+            {dev.connected ? dev.connectionType : t("home.chip.disconnected")}
           </Chip>
           <Button
             variant="secondary"
@@ -347,9 +345,9 @@ export default function Home() {
             }}
           >
             <RefreshCw size={14} className={loading ? "animate-spin" : ""} />
-            {loading ? "读取中" : "刷新设备"}
+            {loading ? t("home.button.refreshing") : t("home.button.refresh")}
             <span aria-live="polite" className="sr-only">
-              {loading ? "正在刷新设备状态" : ""}
+              {loading ? t("home.aria.refreshing") : ""}
             </span>
           </Button>
         </div>
@@ -366,8 +364,8 @@ export default function Home() {
         <Card>
           <Card.Header className="flex flex-row items-start justify-between gap-4">
             <div>
-              <h2 className="card__title">设备状态</h2>
-              <Card.Description>连接设备后自动读取硬件与系统信息</Card.Description>
+              <h2 className="card__title">{t("home.card.deviceStatus")}</h2>
+              <Card.Description>{t("home.card.deviceStatusDesc")}</Card.Description>
             </div>
             <span className="flex items-center gap-1.5 text-[12px] font-medium text-foreground/45">
               <span
@@ -375,7 +373,7 @@ export default function Home() {
                   dev.connected ? "bg-success" : "bg-foreground/25"
                 }`}
               />
-              {dev.connected ? "在线" : "离线"}
+              {dev.connected ? t("home.status.online") : t("home.status.offline")}
             </span>
           </Card.Header>
 
@@ -388,16 +386,16 @@ export default function Home() {
                 <div className="min-w-0 pt-0.5">
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="truncate text-[18px] font-semibold tracking-tight">
-                      {dev.deviceName || "已连接设备"}
+                      {dev.deviceName || t("home.device.connectedName")}
                     </span>
                   </div>
                   <p className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-[12px] text-foreground/50">
                     <span>
-                      序列号{" "}
+                      {t("home.device.serialLabel")}{" "}
                       <span className="mono-data text-foreground/70">{dev.serial || "—"}</span>
                     </span>
                     <span className="h-3 w-px bg-foreground/15" />
-                    <span>安卓 {dev.androidVersion || "未知"}</span>
+                    <span>{t("home.device.android", { version: dev.androidVersion || t("home.unknown") })}</span>
                     {dev.deviceCode ? (
                       <>
                         <span className="h-3 w-px bg-foreground/15" />
@@ -428,18 +426,18 @@ export default function Home() {
                   </div>
                   <div>
                     <p className="text-[13.5px] font-medium text-foreground/80">
-                      等待设备连接
+                      {t("home.empty.waiting")}
                     </p>
                     <p className="mt-0.5 text-[12px] text-muted">
-                      连接 USB 并开启调试授权后，刷新即可读取。
+                      {t("home.empty.hint")}
                     </p>
                   </div>
                 </div>
                 <div className="grid gap-3 border-t border-[var(--border)] pt-3 text-[12px] text-muted sm:grid-cols-3">
                   {[
-                    ["连接设备", "USB 数据线连接电脑"],
-                    ["开启调试", "允许此电脑的调试授权"],
-                    ["刷新状态", "点击右上角「刷新设备」"],
+                    [t("home.steps.connect"), t("home.steps.connectDesc")],
+                    [t("home.steps.debug"), t("home.steps.debugDesc")],
+                    [t("home.steps.refresh"), t("home.steps.refreshDesc")],
                   ].map(([title, hint]) => (
                     <div key={title}>
                       <p className="font-medium text-foreground/65">{title}</p>
@@ -453,7 +451,7 @@ export default function Home() {
             <div className="grid flex-1 auto-rows-fr grid-cols-1 gap-4 border-t border-[var(--border)] pt-4 sm:grid-cols-4 sm:gap-0 sm:divide-x sm:divide-[var(--border)]">
               <div className="flex flex-col justify-center sm:pr-4">
                 <p className="metric-label flex items-center gap-1.5">
-                  <BatteryMedium size={13} /> 电池温度
+                  <BatteryMedium size={13} /> {t("home.metric.battery")}
                 </p>
                 <div className="mt-2 flex items-baseline gap-1">
                   <span className="metric-value">{dev.connected ? dev.batteryTemp : "—"}</span>
@@ -462,13 +460,13 @@ export default function Home() {
                   ) : null}
                 </div>
                 <p className="mt-1 text-[12px] text-foreground/40">
-                  {dev.connected ? "实时温度" : "连接后读取"}
+                  {dev.connected ? t("home.metric.liveTemp") : t("home.metric.readAfterConnect")}
                 </p>
               </div>
 
               <div className="flex flex-col justify-center sm:px-4">
                 <p className="metric-label flex items-center gap-1.5">
-                  <HardDrive size={13} /> 内部存储
+                  <HardDrive size={13} /> {t("home.metric.storage")}
                 </p>
                 <div className="mt-2">
                   <span className="metric-value">
@@ -476,7 +474,7 @@ export default function Home() {
                   </span>
                 </div>
                 {storageMissing ? (
-                  <p className="mt-1 text-[12px] text-foreground/40">连接后读取</p>
+                  <p className="mt-1 text-[12px] text-foreground/40">{t("home.metric.readAfterConnect")}</p>
                 ) : (
                   <>
                     <p className="mt-1 text-[12px] text-foreground/40">
@@ -494,7 +492,7 @@ export default function Home() {
 
               <div className="flex flex-col justify-center sm:px-4">
                 <p className="metric-label flex items-center gap-1.5">
-                  <MemoryStick size={13} /> 运行内存
+                  <MemoryStick size={13} /> {t("home.metric.memory")}
                 </p>
                 <div className="mt-2">
                   <span className="metric-value">
@@ -502,7 +500,7 @@ export default function Home() {
                   </span>
                 </div>
                 {memoryMissing ? (
-                  <p className="mt-1 text-[12px] text-foreground/40">连接后读取</p>
+                  <p className="mt-1 text-[12px] text-foreground/40">{t("home.metric.readAfterConnect")}</p>
                 ) : (
                   <>
                     <p className="mt-1 text-[12px] text-foreground/40">
@@ -520,15 +518,15 @@ export default function Home() {
 
               <div className="flex flex-col justify-center sm:pl-4">
                 <p className="metric-label flex items-center gap-1.5">
-                  <Shield size={13} /> 系统安全
+                  <Shield size={13} /> {t("home.metric.security")}
                 </p>
                 <div className="mt-2 min-w-0">
                   <span className="block truncate text-[14px] font-semibold" title={dev.selinux || ""}>
-                    {dev.connected ? dev.selinux || "未知" : "—"}
+                    {dev.connected ? dev.selinux || t("home.unknown") : "—"}
                   </span>
                 </div>
                 <p className="mt-1 text-[12px] text-foreground/40">
-                  {dev.connected ? "SELinux 状态" : "连接后读取"}
+                  {dev.connected ? t("home.metric.selinux") : t("home.metric.readAfterConnect")}
                 </p>
               </div>
             </div>
@@ -538,8 +536,8 @@ export default function Home() {
         <Card className="flex flex-col">
           <Card.Header className="flex flex-row items-start justify-between gap-4">
             <div>
-              <h2 className="card__title">快捷操作</h2>
-              <Card.Description>重启后当前连接会中断</Card.Description>
+              <h2 className="card__title">{t("home.card.quickActions")}</h2>
+              <Card.Description>{t("home.card.quickActionsDesc")}</Card.Description>
             </div>
           </Card.Header>
 
@@ -556,18 +554,18 @@ export default function Home() {
                     onPress={() => reboot(m.mode)}
                   >
                     <Icon size={14} />
-                    {m.label}
+                    {t(m.labelKey)}
                   </Button>
                 );
               })}
             </div>
 
             <div className="flex min-w-0 flex-col gap-1.5">
-              <Label className="text-[12px] text-foreground/50">更多重启指令</Label>
+              <Label className="text-[12px] text-foreground/50">{t("home.label.moreReboot")}</Label>
               <Select
                 value=""
                 onChange={(k) => onExtraRebootChange(String(k ?? ""))}
-                placeholder="选择额外重启指令"
+                placeholder={t("home.placeholder.extraReboot")}
                 fullWidth
                 className="text-[12.5px]"
               >
@@ -578,7 +576,7 @@ export default function Home() {
                   <ListBox>
                     {EXTRA_REBOOTS.map((e) => (
                       <ListBox.Item key={e.key} id={e.key}>
-                        {e.label}
+                        {t(e.labelKey)}
                       </ListBox.Item>
                     ))}
                   </ListBox>
@@ -587,11 +585,11 @@ export default function Home() {
             </div>
 
             <div className="flex min-w-0 flex-col gap-1.5">
-              <Label className="text-[12px] text-foreground/50">misc 补丁重启（仅 ADB + root）</Label>
+              <Label className="text-[12px] text-foreground/50">{t("home.label.miscReboot")}</Label>
               <Select
                 value=""
                 onChange={(k) => onMiscRebootChange(String(k ?? ""))}
-                placeholder="选择 Recovery / FastbootD"
+                placeholder={t("home.placeholder.miscReboot")}
                 fullWidth
                 isDisabled={miscBusy}
                 className="text-[12.5px]"
@@ -603,7 +601,7 @@ export default function Home() {
                   <ListBox>
                     {MISC_REBOOTS.map((e) => (
                       <ListBox.Item key={e.key} id={e.key}>
-                        {e.label}
+                        {t(e.labelKey)}
                       </ListBox.Item>
                     ))}
                   </ListBox>
@@ -611,7 +609,7 @@ export default function Home() {
               </Select>
               {miscBusy ? (
                 <p className="text-[12px] leading-relaxed text-foreground/50">
-                  正在备份、写入并回读校验 misc，请勿断开数据线…
+                  {t("home.misc.busyHint")}
                 </p>
               ) : null}
               {miscMessage ? (
@@ -631,7 +629,7 @@ export default function Home() {
 
             <div className="mt-auto border-t border-[var(--border)] pt-3">
               <p className="mb-2 text-[12px] leading-relaxed text-foreground/45">
-                设备无法进入系统时，可直接切换到 9008 下载模式。
+                {t("home.edl.hint")}
               </p>
               <Button
                 variant="danger"
@@ -641,7 +639,7 @@ export default function Home() {
                 onPress={() => reboot("edl")}
               >
                 <Terminal size={14} />
-                进入 9008（EDL）
+                {t("home.button.edl")}
               </Button>
             </div>
           </Card.Content>
@@ -652,27 +650,27 @@ export default function Home() {
       <Card className="mt-3">
         <Card.Header className="flex flex-row items-start justify-between gap-4">
           <div>
-            <h2 className="card__title">连接工具</h2>
-            <Card.Description>有线转无线、槽位切换与设备信息管理</Card.Description>
+            <h2 className="card__title">{t("home.card.connection")}</h2>
+            <Card.Description>{t("home.card.connectionDesc")}</Card.Description>
           </div>
         </Card.Header>
         <Card.Content className="grid gap-3 sm:grid-cols-2">
           {/* Wired-to-wireless debug */}
           <div className="flex flex-col gap-2.5 rounded-xl border border-foreground/10 bg-foreground/[0.02] p-3">
             <p className="flex items-center gap-1.5 text-[13px] font-semibold">
-              <Wifi size={15} className="text-accent" /> 无线调试
+              <Wifi size={15} className="text-accent" /> {t("home.wireless.title")}
             </p>
             <div className="grid grid-cols-[minmax(0,1fr)_6rem_auto] items-end gap-2">
               <div className="flex min-w-0 flex-col gap-1">
-                <Label>设备 IP 地址</Label>
+                <Label>{t("home.wireless.ipLabel")}</Label>
                 <TextField value={wifiIp} onChange={setWifiIp}>
-                  <Input placeholder="192.168.1.10" aria-label="设备 IP 地址" />
+                  <Input placeholder="192.168.1.10" aria-label={t("home.wireless.ipLabel")} />
                 </TextField>
               </div>
               <div className="flex min-w-0 flex-col gap-1">
-                <Label>端口</Label>
+                <Label>{t("home.wireless.portLabel")}</Label>
                 <TextField value={wifiPort} onChange={setWifiPort}>
-                  <Input placeholder="5555" aria-label="端口" />
+                  <Input placeholder="5555" aria-label={t("home.wireless.portLabel")} />
                 </TextField>
               </div>
               <Button
@@ -684,7 +682,7 @@ export default function Home() {
                 isDisabled={wifiBusy}
               >
                 <Wifi size={14} />
-                连接
+                {t("home.wireless.connect")}
               </Button>
             </div>
             {wifiMessage ? (
@@ -693,7 +691,7 @@ export default function Home() {
               </p>
             ) : (
               <p className="text-[12px] text-foreground/45">
-                先 USB 连接并授权，开启无线调试后输入设备 IP 与端口。
+                {t("home.wireless.hint")}
               </p>
             )}
           </div>
@@ -701,13 +699,13 @@ export default function Home() {
           {/* Fastboot A/B slot switch */}
           <div className="flex flex-col gap-2.5 rounded-xl border border-foreground/10 bg-foreground/[0.02] p-3">
             <p className="flex items-center gap-1.5 text-[13px] font-semibold">
-              <ArrowLeftRight size={15} className="text-accent" /> 切换槽位
+              <ArrowLeftRight size={15} className="text-accent" /> {t("home.slot.title")}
             </p>
             <div className="flex items-center justify-between gap-2">
               <span className="text-[12.5px] text-foreground/60">
                 {isFastboot && targetSlot
-                  ? `当前 ${currentSlot.toUpperCase()} 槽 → 目标 ${targetSlot.toUpperCase()} 槽`
-                  : "仅 Fastboot 模式可用，刷新后读取 current-slot"}
+                  ? t("home.slot.currentTarget", { from: currentSlot.toUpperCase(), to: targetSlot.toUpperCase() })
+                  : t("home.slot.unavailableHint")}
               </span>
               <Button
                 variant="secondary"
@@ -718,7 +716,7 @@ export default function Home() {
                 isDisabled={slotBusy || !isFastboot || !targetSlot}
               >
                 <ArrowLeftRight size={14} />
-                切换槽位
+                {t("home.slot.button")}
               </Button>
             </div>
             {slotMessage ? (
@@ -731,13 +729,13 @@ export default function Home() {
           {/* Multi-device inventory */}
           <div className="flex flex-col gap-2.5 rounded-xl border border-foreground/10 bg-foreground/[0.02] p-3">
             <p className="flex items-center gap-1.5 text-[13px] font-semibold">
-              <ListChecks size={15} className="text-accent" /> 已连接设备
+              <ListChecks size={15} className="text-accent" /> {t("home.inventory.title")}
             </p>
             <div className="flex items-end gap-2">
               <Select
                 value={selectedDeviceId}
                 onChange={(k) => void onPickDevice(String(k ?? ""))}
-                placeholder={listEntries.length === 0 ? "暂无可选设备" : "选择设备复制序列号"}
+                placeholder={listEntries.length === 0 ? t("home.inventory.empty") : t("home.inventory.placeholder")}
                 isDisabled={listEntries.length === 0}
                 fullWidth
                 className="min-w-0 flex-1 text-[12.5px]"
@@ -756,7 +754,7 @@ export default function Home() {
                 </Select.Popover>
               </Select>
               <Button variant="ghost" size="md" className="shrink-0" onPress={() => void loadDeviceList()}>
-                刷新列表
+                {t("home.inventory.refresh")}
               </Button>
             </div>
             {listError ? (
@@ -767,7 +765,7 @@ export default function Home() {
               </p>
             ) : (
               <p className="text-[12px] text-foreground/45">
-                列出 ADB 与 Fastboot 串口，选中后复制序列号。
+                {t("home.inventory.hint")}
               </p>
             )}
           </div>
@@ -775,16 +773,16 @@ export default function Home() {
           {/* Save snapshot + tutorial */}
           <div className="flex flex-col gap-2.5 rounded-xl border border-foreground/10 bg-foreground/[0.02] p-3">
             <p className="flex items-center gap-1.5 text-[13px] font-semibold">
-              <Save size={15} className="text-accent" /> 设备信息
+              <Save size={15} className="text-accent" /> {t("home.save.title")}
             </p>
             <div className="flex flex-wrap gap-2">
               <Button variant="secondary" size="sm" onPress={saveInfo} isPending={saveBusy} isDisabled={saveBusy}>
                 <Save size={14} />
-                保存设备信息
+                {t("home.save.button")}
               </Button>
               <Button variant="ghost" size="sm" onPress={openTutorial}>
                 <BookOpen size={14} />
-                全功能使用教程
+                {t("home.tutorial.button")}
               </Button>
             </div>
             {saveMessage ? (
@@ -793,7 +791,7 @@ export default function Home() {
               </p>
             ) : (
               <p className="text-[12px] text-foreground/45">
-                将当前设备快照保存为文本文件；教程在浏览器中打开。
+                {t("home.save.hint")}
               </p>
             )}
           </div>
@@ -803,11 +801,11 @@ export default function Home() {
       <Card className="mt-3">
         <Card.Header className="flex flex-row items-start justify-between gap-4">
           <div>
-            <h2 className="card__title">设备信息</h2>
-            <Card.Description>序列号、系统版本与处理器信息</Card.Description>
+            <h2 className="card__title">{t("home.card.info")}</h2>
+            <Card.Description>{t("home.card.infoDesc")}</Card.Description>
           </div>
           <span className="text-[12px] font-medium text-foreground/40">
-            {dev.connected ? "实时读取" : "未连接"}
+            {dev.connected ? t("home.card.liveRead") : t("home.chip.disconnected")}
           </span>
         </Card.Header>
         <Card.Content>
