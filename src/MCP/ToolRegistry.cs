@@ -153,6 +153,13 @@ namespace WpfApp1.MCP
                   ""type"":""object"",""properties"":{},""additionalProperties"":false}",
                 Idempotent: true),
 
+            Def("rom_repair_network",
+                "把本机所有已连接物理网卡的 DNS 改为 223.5.5.5 与 1.1.1.1 并清空解析缓存，需要管理员授权（系统会弹 UAC）；确认词 NETWORK-REPAIR 必填。返回 { ok, probe, error }，probe 为 violettool.top 的解析结果，null 表示解析仍失败。",
+                "rom.repairNetwork", @"{
+                  ""type"":""object"",""properties"":{
+                    ""confirm"":{""type"":""string"",""enum"":[""NETWORK-REPAIR""],""description"":""确认词固定填写 NETWORK-REPAIR；缺省或填错时调用被拒绝。""}},
+                  ""required"":[""confirm""],""additionalProperties"":false}"),
+
             // ═══════════════ Offline patch ═══════════════
             Def("repair_list_series",
                 "查询脱机修补目录（云端售后包）的系列列表。brand 留空返回全部。",
@@ -288,6 +295,13 @@ namespace WpfApp1.MCP
                 "mirror.stop", @"{
                   ""type"":""object"",""properties"":{},""additionalProperties"":false}",
                 Idempotent: true),
+
+            Def("mirror_screenshot",
+                "对指定 ADB 设备截屏一次，PNG 保存到本机「图片/VioletToolBox」，设备侧临时文件随后删除；返回 { ok, path, error }。",
+                "mirror.screenshot", @"{
+                  ""type"":""object"",""properties"":{
+                    ""serial"":{""type"":""string""}},
+                  ""required"":[""serial""],""additionalProperties"":false}"),
 
             // ═══════════════ EDL / visible flashing (core) ═══════════════
             Def("edl_detect",
