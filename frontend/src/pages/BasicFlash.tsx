@@ -164,7 +164,7 @@ export default function BasicFlash() {
         }
       }
     });
-  }, [pushLog, bumpWatchdog]);
+  }, [pushLog, bumpWatchdog, t]);
 
   // Resolve tool paths (the shared entry per spec section 4).
   useEffect(() => {
@@ -185,14 +185,14 @@ export default function BasicFlash() {
         pushLog("error", t("basicFlash.error.toolPathsFailed", { error: (e as Error).message }));
       }
     })();
-  }, [pushLog]);
+  }, [pushLog, t]);
 
   const runFb = useCallback(
     async (args: string[], confirm?: string) => {
       if (!tools?.fastboot) throw new Error(t("basicFlash.error.fastbootUnavailable"));
       return api.exec(tools.fastboot, args, confirm);
     },
-    [tools]
+    [tools, t]
   );
 
   const parseSerials = (out: string): string[] => {
