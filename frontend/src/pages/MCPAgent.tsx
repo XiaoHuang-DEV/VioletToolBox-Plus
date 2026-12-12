@@ -18,6 +18,7 @@ import {
   Workflow,
 } from "lucide-react";
 import { api, isBridgeAvailable } from "../lib/api";
+import { userMessage } from "../lib/userMessage";
 import type { McpToolInfo } from "../lib/api";
 import { useI18n } from "../i18n";
 
@@ -98,7 +99,7 @@ export default function MCPAgent() {
     } catch (e) {
       setTools(null);
       setDestructiveCount(null);
-      setError(t("mcpAgent.error.loadFailed", { error: (e as Error).message }));
+      setError(t("mcpAgent.error.loadFailed", { error: userMessage((e as Error).message) }));
     } finally {
       setLoading(false);
     }
