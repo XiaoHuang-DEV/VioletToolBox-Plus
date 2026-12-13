@@ -1,6 +1,6 @@
-# VioletToolBox-Plus（紫罗兰工具箱）
+# VioletToolBox-Plus
 
-本项目基于原作者 [Smart-Paocai](https://github.com/Smart-Paocai) 的开源项目 [VioletToolBox](https://github.com/Smart-Paocai/VioletToolBox) 开发，是在上游代码基础上的衍生版本，不是独立立项的新项目。原始设计、实现与设备操作逻辑的版权归原作者及上游贡献者所有，本项目按 GPL-3.0 继续开源，具体改动见 [NOTICE](NOTICE)。
+VioletToolBox-Plus（中文名：紫罗兰工具箱）基于原作者 [Smart-Paocai](https://github.com/Smart-Paocai) 的开源项目 [VioletToolBox](https://github.com/Smart-Paocai/VioletToolBox) 开发，是在上游代码基础上的衍生版本，不是独立立项的新项目。原始设计、实现与设备操作逻辑的版权归原作者及上游贡献者所有，本项目按 GPL-3.0 继续开源，具体改动见 [NOTICE](NOTICE)。
 
 Windows 10/11 x64 上的 Android 设备刷写与维修工具。把 Fastboot、ADB、TWRP、高通 EDL 9008、OFP/OPS/Payload 解包、Super 修复、模块安装、投屏和 MCP 接入整合进一个桌面界面。
 

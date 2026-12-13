@@ -18,4 +18,4 @@
 
 ## 检查
 
-`python -I _tools/links.py` 通过；`docs/*.md` 每一篇在 `_index.md` 出现且只出现一次。
+`python -I _tools/links.py` 通过；`docs/` 下每篇内容文档在 `_index.md` 出现且只出现一次，`CONTEXT.md` 与 `_index.md` 自身不算。
