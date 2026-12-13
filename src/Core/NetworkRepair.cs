@@ -66,19 +66,18 @@ namespace VioletToolBox.Core
         /// </summary>
         public static async Task<string?> ProbeAsync(TimeSpan timeout)
         {
-            var lookup = Dns.GetHostAddressesAsync(ProbeHost);
-            var finished = await Task.WhenAny(lookup, Task.Delay(timeout)).ConfigureAwait(false);
-            if (finished != lookup)
-            {
-                return null;
-            }
-
             try
             {
-                var addresses = await lookup.ConfigureAwait(false);
+                var addresses = await Dns.GetHostAddressesAsync(ProbeHost)
+                    .WaitAsync(timeout)
+                    .ConfigureAwait(false);
                 return addresses.Length == 0
                     ? null
                     : string.Join(", ", addresses.Select(a => a.ToString()).Distinct());
+            }
+            catch (TimeoutException)
+            {
+                return null;
             }
             catch (SocketException)
             {

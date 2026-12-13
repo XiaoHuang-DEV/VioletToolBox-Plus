@@ -419,7 +419,7 @@ namespace OplusEdlTool.Services
             }
 
             var rootFull = Path.GetFullPath(rootDir);
-            var candidate = Path.GetFullPath(Path.Combine(rootFull, Path.Combine(segments)));
+            var candidate = Path.GetFullPath(Path.Combine(segments.Prepend(rootFull).ToArray()));
             var rootPrefix = rootFull.TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
             if (!candidate.StartsWith(rootPrefix, StringComparison.OrdinalIgnoreCase))
                 return false;

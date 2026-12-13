@@ -10,7 +10,7 @@ public sealed class McpArgumentTests
     private const string ClosedSchema =
         @"{""type"":""object"",""properties"":{""cmd"":{""type"":""string""},""mode"":{""type"":""string""}},""additionalProperties"":false}";
 
-    private static JsonElement Parse(string json) => JsonDocument.Parse(json).RootElement.Clone();
+    private static JsonElement Parse(string json) => JsonElement.Parse(json);
 
     private static Dictionary<string, JsonElement> Properties(JsonElement element) =>
         element.EnumerateObject().ToDictionary(p => p.Name, p => p.Value.Clone());
