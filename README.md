@@ -1,6 +1,13 @@
 # VioletToolBox-Plus
 
-VioletToolBox-Plus（中文名：紫罗兰工具箱）基于原作者 [Smart-Paocai](https://github.com/Smart-Paocai) 的开源项目 [VioletToolBox](https://github.com/Smart-Paocai/VioletToolBox) 开发，是在上游代码基础上的衍生版本，不是独立立项的新项目。原始设计、实现与设备操作逻辑的版权归原作者及上游贡献者所有，本项目按 GPL-3.0 继续开源，具体改动见 [NOTICE](NOTICE)。
+本项目是 [Smart-Paocai/VioletToolBox](https://github.com/Smart-Paocai/VioletToolBox) 的衍生项目，基于原作者 Smart-Paocai 与项目贡献者的代码继续开发，不是独立立项的新项目。原项目的设计、实现与设备操作逻辑版权归原作者及贡献者所有，本项目按 GPL-3.0 开源，具体改动见 [NOTICE](NOTICE)。
+
+相比原项目的主要升级：
+
+- 界面由单体 WPF 重写为 WPF 宿主加 WebView2/React 前端，页面与后端通过 Bridge 方法统一调用
+- 写入链路独立安全门禁：关键与未知分区默认拒绝、破坏性操作前后端双重确认词、可视刷写写入前重读分区表并核对序列号
+- 内置 MCP stdio 服务，可供外部 Agent 调用设备操作
+- 资源与依赖收口在 `vendor/`，发布包按白名单组装
 
 Windows 10/11 x64 上的 Android 设备刷写与维修工具。把 Fastboot、ADB、TWRP、高通 EDL 9008、OFP/OPS/Payload 解包、Super 修复、模块安装、投屏和 MCP 接入整合进一个桌面界面。
 
@@ -84,19 +91,8 @@ powershell -ExecutionPolicy Bypass -File installer\build-installer.ps1
 - [架构](docs/ARCHITECTURE.md)
 - [参与开发](CONTRIBUTING.md)
 
-## 与上游的差异
-
-本项目是基于 [Smart-Paocai/VioletToolBox](https://github.com/Smart-Paocai/VioletToolBox)（GPL-3.0）的派生重写，主要差异：
-
-- 界面由单体 WPF 重写为 WPF 宿主加 WebView2/React 前端，页面与后端通过 Bridge 方法统一调用
-- 写入链路加了独立的安全门禁：关键与未知分区默认拒绝、破坏性操作前后端双重确认词、可视刷写写入前重读分区表并核对序列号
-- 内置 MCP stdio 服务，可供外部 Agent 调用设备操作
-- 资源与依赖收口在 `vendor/`，发布包按白名单组装
-
-本项目与上游作者无隶属关系，也未获上游官方背书；上游不对本项目的代码质量、设备兼容性或刷写结果负责。
-
 ## 许可
 
-GPL-3.0，见 [LICENSE](LICENSE)。上游来源与年份见 [NOTICE](NOTICE)；随包第三方组件与高通工具的重分发限制见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
+GPL-3.0，见 [LICENSE](LICENSE)。原项目来源与年份见 [NOTICE](NOTICE)；随包第三方组件与高通工具的重分发限制见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
 
 本项目使用生成式人工智能辅助开发。代码经过构建、静态检查和自动化测试，但不构成对设备兼容性或刷写结果的保证。
