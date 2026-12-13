@@ -1,4 +1,6 @@
-# 紫罗兰工具箱
+# VioletToolBox-Plus（紫罗兰工具箱）
+
+本项目基于原作者 [Smart-Paocai](https://github.com/Smart-Paocai) 的开源项目 [VioletToolBox](https://github.com/Smart-Paocai/VioletToolBox) 开发，是在上游代码基础上的衍生版本，不是独立立项的新项目。原始设计、实现与设备操作逻辑的版权归原作者及上游贡献者所有，本项目按 GPL-3.0 继续开源，具体改动见 [NOTICE](NOTICE)。
 
 Windows 10/11 x64 上的 Android 设备刷写与维修工具。把 Fastboot、ADB、TWRP、高通 EDL 9008、OFP/OPS/Payload 解包、Super 修复、模块安装、投屏和 MCP 接入整合进一个桌面界面。
 
@@ -75,20 +77,16 @@ powershell -ExecutionPolicy Bypass -File installer\build-installer.ps1
 
 ## 文档
 
-- [安装与打包](docs/PACKAGING.md)
+全部文档按读者和主题列在 [文档目录](docs/_index.md)。常用的几篇：
+
 - [设备写入安全](docs/DEVICE-SAFETY.md)
-- [可视刷写](docs/VISUAL-FLASH.md)
+- [安装与打包](docs/PACKAGING.md)
 - [架构](docs/ARCHITECTURE.md)
-- [MCP](docs/MCP.md)
-- [WebUI](docs/UI.md)
-- [项目目录](docs/PROJECT_LAYOUT.md)
 - [参与开发](CONTRIBUTING.md)
 
-## 来源与许可
+## 与上游的差异
 
-本项目是基于 [Smart-Paocai/VioletToolBox](https://github.com/Smart-Paocai/VioletToolBox)（GPL-3.0）的派生重写，上游版权归 Smart-Paocai 及贡献者所有。
-
-与上游的主要差异：
+本项目是基于 [Smart-Paocai/VioletToolBox](https://github.com/Smart-Paocai/VioletToolBox)（GPL-3.0）的派生重写，主要差异：
 
 - 界面由单体 WPF 重写为 WPF 宿主加 WebView2/React 前端，页面与后端通过 Bridge 方法统一调用
 - 写入链路加了独立的安全门禁：关键与未知分区默认拒绝、破坏性操作前后端双重确认词、可视刷写写入前重读分区表并核对序列号
