@@ -29,12 +29,8 @@ import { api, onHostEvent } from "../lib/api";
 import { clampPercent } from "../lib/percent";
 import { userMessage } from "../lib/userMessage";
 import { startDoneWatchdog, doneTimeoutMessage, type DoneWatchdog } from "../lib/awaitDone";
-import { useI18n, type I18nKey } from "../i18n";
-
-interface LogLine {
-  level: "info" | "success" | "warn" | "error";
-  text: string;
-}
+import { useI18n, type I18nKey, type InterpolateParams } from "../i18n";
+import { useLogLines, type LogLine } from "../lib/useLogLines";
 
 interface BrandOption {
   labelKey: I18nKey;
@@ -57,19 +53,16 @@ export default function Repair() {
   const [catalogBusy, setCatalogBusy] = useState(false);
   const [running, setRunning] = useState(false);
   const [progress, setProgress] = useState(0);
-  const [statusText, setStatusText] = useState(t("repair.status.waitingModel"));
+  const [statusState, setStatusState] = useState<{ key: I18nKey; vars?: InterpolateParams }>({ key: "repair.status.waitingModel" });
+  const statusText = t(statusState.key, statusState.vars);
   const [fastbootReady, setFastbootReady] = useState<boolean | null>(null);
   const [confirmReq, setConfirmReq] = useState<{ requestId: number; message: string } | null>(null);
-  const [logs, setLogs] = useState<LogLine[]>([]);
+  const { logs, pushLog, clearLogs } = useLogLines();
   const logRef = useRef<HTMLDivElement>(null);
   const watchdogRef = useRef<DoneWatchdog | null>(null);
   const catalogSeqRef = useRef(0);
 
   const busy = catalogBusy || running;
-
-  const pushLog = useCallback((level: LogLine["level"], text: string) => {
-    setLogs((l) => [...l.slice(-499), { level, text }]);
-  }, []);
 
   const onWatchdogTimeout = useCallback(() => {
     watchdogRef.current = null;
@@ -120,10 +113,10 @@ export default function Repair() {
         setRunning(false);
         if (d?.ok) {
           setProgress(100);
-          setStatusText(t("repair.status.resetDone"));
+          setStatusState({ key: "repair.status.resetDone" });
           pushLog("success", t("repair.log.resetDone"));
         } else {
-          setStatusText(t("repair.status.failed"));
+          setStatusState({ key: "repair.status.failed" });
           pushLog("error", userMessage(d?.error) || t("repair.log.canceledOrFailed"));
         }
       }
@@ -156,22 +149,23 @@ export default function Repair() {
         return;
       }
       setCatalogBusy(true);
-      setStatusText(t("repair.status.loadingModel"));
+      setStatusState({ key: "repair.status.loadingModel" });
       pushLog("info", t("repair.log.loadingModel", { brand: b, series: s }));
       try {
-        const list = await api.repairCatalogDevices(b, s);
+        const result = await api.repairCatalogDevices(b, s);
         if (seq !== catalogSeqRef.current) return;
-        setDeviceList(list ?? []);
-        setDevice((list ?? [])[0] ?? "");
-        setStatusText(
-          (list ?? []).length > 0
-            ? t("repair.status.loadedCount", { count: list.length })
-            : t("repair.status.noModels")
+        const list = Array.isArray(result) ? result : [];
+        setDeviceList(list);
+        setDevice(list[0] ?? "");
+        setStatusState(
+          list.length > 0
+            ? { key: "repair.status.loadedCount", vars: { count: list.length } }
+            : { key: "repair.status.noModels" }
         );
       } catch (e) {
         if (seq !== catalogSeqRef.current) return;
         pushLog("error", t("repair.log.loadModelsFailed", { error: userMessage((e as Error).message) }));
-        setStatusText(t("repair.status.loadModelsFailed"));
+        setStatusState({ key: "repair.status.loadModelsFailed" });
       } finally {
         if (seq === catalogSeqRef.current) setCatalogBusy(false);
       }
@@ -187,20 +181,21 @@ export default function Repair() {
       setDeviceList([]);
       setSeries("");
       setDevice("");
-      setStatusText(t("repair.status.loadingSeries"));
+      setStatusState({ key: "repair.status.loadingSeries" });
       pushLog("info", t("repair.log.loadingSeries"));
       try {
-        const list = await api.repairCatalogSeries(b);
+        const result = await api.repairCatalogSeries(b);
         if (seq !== catalogSeqRef.current) return;
-        setSeriesList(list ?? []);
-        const s = (list ?? [])[0] ?? "";
+        const list = Array.isArray(result) ? result : [];
+        setSeriesList(list);
+        const s = list[0] ?? "";
         setSeries(s);
-        setStatusText(s ? t("repair.status.loadingSeriesModels", { series: s }) : t("repair.status.noSeries"));
+        setStatusState(s ? { key: "repair.status.loadingSeriesModels", vars: { series: s } } : { key: "repair.status.noSeries" });
         if (s) await loadDevices(b, s);
       } catch (e) {
         if (seq !== catalogSeqRef.current) return;
         pushLog("error", t("repair.log.loadSeriesFailed", { error: userMessage((e as Error).message) }));
-        setStatusText(t("repair.status.loadSeriesFailed"));
+        setStatusState({ key: "repair.status.loadSeriesFailed" });
       } finally {
         if (seq === catalogSeqRef.current) setCatalogBusy(false);
       }
@@ -223,7 +218,7 @@ export default function Repair() {
 
   const startRepair = async () => {
     if (!brand || !series || !device) {
-      setStatusText(t("repair.status.pickAll"));
+      setStatusState({ key: "repair.status.pickAll" });
       pushLog("warn", t("repair.log.pickAll"));
       return;
     }
@@ -231,7 +226,7 @@ export default function Repair() {
     const brandLabel = brandOption ? t(brandOption.labelKey) : brand;
     setRunning(true);
     setProgress(0);
-    setStatusText(t("repair.status.querying"));
+    setStatusState({ key: "repair.status.querying" });
     pushLog("info", t("repair.log.querying", { brand: brandLabel, series, device }));
     try {
       const r = await api.repairRun({ brand, series, device });
@@ -239,11 +234,11 @@ export default function Repair() {
       watchdogRef.current?.clear();
       watchdogRef.current = startDoneWatchdog("repair", onWatchdogTimeout);
       // The backend runs the long task asynchronously; repair.done owns the final state.
-      setStatusText(t("repair.status.started"));
+      setStatusState({ key: "repair.status.started" });
       pushLog("info", t("repair.log.accepted"));
     } catch (e) {
       pushLog("error", userMessage((e as Error).message) || t("repair.error.acceptFailed"));
-      setStatusText(t("repair.status.repairFailed"));
+      setStatusState({ key: "repair.status.repairFailed" });
       setRunning(false);
     }
   };
@@ -267,7 +262,7 @@ export default function Repair() {
   return (
     <div className="mx-auto max-w-[1400px] px-6 py-6">
       {/* Header */}
-      <div className="mb-4 flex items-start justify-between">
+      <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
         <div>
           <h1 className="page-title">{t("repair.title")}</h1>
           <p className="page-subtitle">{t("repair.subtitle")}</p>
@@ -299,7 +294,7 @@ export default function Repair() {
       </div>
 
       <div className="flex min-h-0 flex-1 flex-col gap-3">
-        <div className="grid grid-cols-[minmax(0,1fr)_320px] gap-3">
+        <div className="grid grid-cols-1 gap-3 min-[1120px]:grid-cols-[minmax(0,1fr)_320px]">
           {/* Primary column: device model selection and repair actions */}
           <Card>
             <Card.Header className="flex flex-wrap items-center justify-between gap-2">
@@ -473,7 +468,7 @@ export default function Repair() {
               variant="ghost"
               size="sm"
               isIconOnly
-              onPress={() => setLogs([])}
+              onPress={() => clearLogs()}
               aria-label={t("repair.log.clearAria")}
             >
               <Trash2 size={14} />

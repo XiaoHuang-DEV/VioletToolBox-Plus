@@ -81,7 +81,7 @@ namespace OplusEdlTool.Services
         public static EdlProgrammerLocateResult ResolvePackageDirectory(string? path, bool requiresOplusPackage)
         {
             if (string.IsNullOrWhiteSpace(path))
-                throw new InvalidOperationException("未提供编程器文件或引导包目录。");
+                throw new InvalidOperationException("未提供编程器文件或引导包目录");
 
             string full;
             try
@@ -90,24 +90,24 @@ namespace OplusEdlTool.Services
             }
             catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
             {
-                throw new InvalidOperationException("编程器路径非法，请检查后重试。", ex);
+                throw new InvalidOperationException("编程器路径非法，请检查后重试", ex);
             }
 
             if (!Directory.Exists(full))
-                throw new InvalidOperationException("编程器路径不是存在的目录，且未指定有效文件。");
+                throw new InvalidOperationException("编程器路径不是存在的目录，且未指定有效文件");
 
             var files = EnumeratePackageFiles(full, MaxPackageDepth).Where(File.Exists).ToArray();
             var result = Locate(files, requiresOplusPackage);
             if (!result.Found)
                 throw new InvalidOperationException(
-                    "在所选目录中未找到可用的 EDL 编程器（Sahara 清单、多镜像编程集或 firehose 镜像均缺失）。");
+                    "在所选目录中未找到可用的 EDL 编程器（Sahara 清单、多镜像编程集或 firehose 镜像均缺失）");
 
             if (requiresOplusPackage)
             {
                 if (string.IsNullOrWhiteSpace(result.DigestPath))
-                    throw new InvalidOperationException("目录中缺少欧加 Firehose 所需的摘要文件（digest/design）。");
+                    throw new InvalidOperationException("目录中缺少欧加 Firehose 所需的摘要文件（digest/design）");
                 if (string.IsNullOrWhiteSpace(result.SignaturePath))
-                    throw new InvalidOperationException("目录中缺少欧加 Firehose 所需的签名文件（sign/sig）。");
+                    throw new InvalidOperationException("目录中缺少欧加 Firehose 所需的签名文件（sign/sig）");
             }
 
             return result;

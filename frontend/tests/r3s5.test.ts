@@ -30,10 +30,23 @@ test("LONG_OPS covers EDL long tasks, download zone catalog and existing catalog
     "edl.backupModemFingerprint",
     "edl.forceOem",
     "edl.formatLun",
+    "cmd.exec",
+    "edl.flashPreflight",
+    "edl.cloudLoaders",
+    "edl.cloudDownload",
     "downloadZone.fetchList",
     "edl.parseXml",
     "rom.series",
+    "rom.repairNetwork",
     "repair.catalog.devices",
+    "patch.gkiBuild",
+    "downgrade.packageMetadata",
+    "app.installApks",
+    "app.freeze",
+    "app.unfreeze",
+    "app.clearData",
+    "app.freezeMiuiUpdater",
+    "app.restoreMiuiUpdater",
   ]) {
     assert.equal(isLongOp(method), true, `${method} should use the long budget`);
   }

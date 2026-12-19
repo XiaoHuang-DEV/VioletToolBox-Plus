@@ -72,7 +72,7 @@ namespace WpfApp1
             var summary = new BatchTaskSummary();
             var gateAcquired = false;
             if (!await TryAcquireDeviceOperationGateAsync())
-                return new { ok = false, reason = "busy", message = "有其它设备操作在进行，请等待当前操作完成后再试。" };
+                return new { ok = false, reason = "busy", message = "有其它设备操作在进行，请等待当前操作完成后再试" };
             gateAcquired = true;
             try
             {
@@ -119,7 +119,7 @@ namespace WpfApp1
             var summary = new BatchTaskSummary();
             var gateAcquired = false;
             if (!await TryAcquireDeviceOperationGateAsync())
-                return new { ok = false, reason = "busy", message = "有其它设备操作在进行，请等待当前操作完成后再试。" };
+                return new { ok = false, reason = "busy", message = "有其它设备操作在进行，请等待当前操作完成后再试" };
             gateAcquired = true;
             try
             {
@@ -164,7 +164,7 @@ namespace WpfApp1
             var summary = new BatchTaskSummary();
             var gateAcquired = false;
             if (!await TryAcquireDeviceOperationGateAsync())
-                return new { ok = false, reason = "busy", message = "有其它设备操作在进行，请等待当前操作完成后再试。" };
+                return new { ok = false, reason = "busy", message = "有其它设备操作在进行，请等待当前操作完成后再试" };
             gateAcquired = true;
             try
             {
@@ -195,12 +195,12 @@ namespace WpfApp1
             var serial = await RequireSingleAdbSerialAsync();
             var gateAcquired = false;
             if (!await TryAcquireDeviceOperationGateAsync())
-                return new { ok = false, reason = "busy", message = "有其它设备操作在进行，请等待当前操作完成后再试。" };
+                return new { ok = false, reason = "busy", message = "有其它设备操作在进行，请等待当前操作完成后再试" };
             gateAcquired = true;
             try
             {
                 GuardDedicatedAppOperation("app.freezeMiuiUpdater", FreezeUpdaterCommand);
-                LogEvent("appmgr", "info", $"正在冻结系统更新 ({MiuiUpdaterPackage})…");
+                LogEvent("appmgr", "info", $"正在冻结系统更新 ({MiuiUpdaterPackage})");
                 var (code, out_, err) = await RunProcessAsync(_adbExe,
                     $"-s {serial} shell pm uninstall -k --user 0 {MiuiUpdaterPackage}", timeoutSeconds: 20);
                 var combined = (out_ + err).Trim();
@@ -222,12 +222,12 @@ namespace WpfApp1
             var serial = await RequireSingleAdbSerialAsync();
             var gateAcquired = false;
             if (!await TryAcquireDeviceOperationGateAsync())
-                return new { ok = false, reason = "busy", message = "有其它设备操作在进行，请等待当前操作完成后再试。" };
+                return new { ok = false, reason = "busy", message = "有其它设备操作在进行，请等待当前操作完成后再试" };
             gateAcquired = true;
             try
             {
                 GuardDedicatedAppOperation("app.restoreMiuiUpdater", RestoreUpdaterCommand);
-                LogEvent("appmgr", "info", $"正在恢复系统更新 ({MiuiUpdaterPackage})…");
+                LogEvent("appmgr", "info", $"正在恢复系统更新 ({MiuiUpdaterPackage})");
                 var (code, out_, err) = await RunProcessAsync(_adbExe,
                     $"-s {serial} shell cmd package install-existing {MiuiUpdaterPackage}", timeoutSeconds: 20);
                 var combined = (out_ + err).Trim();

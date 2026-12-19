@@ -7,6 +7,7 @@ import {
   Input,
   Label,
   ProgressBar,
+  RadioGroup,
   TextField,
   Tooltip,
 } from "@heroui/react";
@@ -24,18 +25,14 @@ import {
 } from "lucide-react";
 import { PageEmpty } from "../components/PageEmpty";
 import ConfirmDialog, { ConfirmSpec } from "../components/ConfirmDialog";
+import { RadioOption } from "../components/Choice";
 import { api, onHostEvent } from "../lib/api";
 import { useI18n, type I18nKey } from "../i18n";
 import { clampPercent } from "../lib/percent";
 import { startDoneWatchdog, moduleDoneMatchesTag } from "../lib/awaitDone";
 import { LongTaskSession } from "../lib/longTaskSession";
 import { userMessage } from "../lib/userMessage";
-
-interface LogLine {
-  level: "info" | "success" | "warn" | "error";
-  text: string;
-  ts: number;
-}
+import { useLogLines, type LogLine } from "../lib/useLogLines";
 
 interface ModuleFile {
   path: string;
@@ -91,15 +88,11 @@ export default function Module() {
   const [busy, setBusy] = useState(false);
   const [pkgUrl, setPkgUrl] = useState<string | null>(null);
   const [pkgNote, setPkgNote] = useState("");
-  const [logs, setLogs] = useState<LogLine[]>([]);
+  const { logs, pushLog, clearLogs } = useLogLines();
   const logRef = useRef<HTMLDivElement>(null);
   const [confirmState, setConfirmState] = useState<ConfirmSpec | null>(null);
   const busyOperationRef = useRef<string | null>(null);
   const session = useMemo(() => new LongTaskSession(), []);
-
-  const pushLog = useCallback((level: LogLine["level"], text: string) => {
-    setLogs((l) => [...l.slice(-499), { level, text, ts: Date.now() }]);
-  }, []);
 
   // If the accepted cancel is never confirmed within the grace window, release
   // the busy gate with an explicit unknown-status message instead of claiming
@@ -229,6 +222,10 @@ export default function Module() {
       return;
     }
     const schemeIds = Object.keys(schemes).filter((k) => schemes[k]);
+    if (schemeIds.length !== 1) {
+      pushLog("warn", t("module.warn.pickSingleScheme"));
+      return;
+    }
     setConfirmState({
       title: t("module.dialog.hiddenRootTitle"),
       description: t("module.dialog.hiddenRootDesc"),
@@ -353,7 +350,7 @@ export default function Module() {
   return (
     <div className="mx-auto max-w-[1400px] px-6 py-6">
       {/* Header: left title + right status chip group */}
-      <div className="mb-4 flex items-start justify-between">
+      <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
         <div>
           <h1 className="page-title">{t("module.title")}</h1>
           <p className="page-subtitle">{t("module.subtitle")}</p>
@@ -402,26 +399,21 @@ export default function Module() {
             {/* Hide scheme: compact 2 columns */}
             <div>
               <div className="mb-2 text-[13px] font-semibold">{t("module.schemes.title")}</div>
-              <div className="grid grid-cols-2 gap-x-4 gap-y-1.5">
+              <RadioGroup
+                value={SCHEMES.find((s) => schemes[s.id])?.id ?? ""}
+                onChange={(value) => setSchemes(value ? { [String(value)]: true } : {})}
+                className="grid grid-cols-2 gap-x-4 gap-y-1.5"
+              >
                 {SCHEMES.map((s) => (
-                  <Checkbox
-                    key={s.id}
-                    id={s.id}
-                    isSelected={!!schemes[s.id]}
-                    onChange={(v) => setSchemes((p) => ({ ...p, [s.id]: v }))}
-                  >
-                    <Checkbox.Content>
-                      <Checkbox.Control>
-                        <Checkbox.Indicator />
-                      </Checkbox.Control>
-                      <span>
-                        {t(s.labelKey)}
-                        <span className="ml-1.5 text-[11.5px] text-foreground/45">{t(s.descKey)}</span>
-                      </span>
-                    </Checkbox.Content>
-                  </Checkbox>
+                  <RadioOption key={s.id} value={s.id} className="text-[13px]">
+                    {t(s.labelKey)}
+                    <span className="ml-1.5 text-[11.5px] text-foreground/45">{t(s.descKey)}</span>
+                  </RadioOption>
                 ))}
-              </div>
+              </RadioGroup>
+              {!!schemes["suki-gki"] && (
+                <p className="mt-2 text-[11.5px] leading-relaxed text-warning">{t("module.warn.gkiAndroid12")}</p>
+              )}
             </div>
 
             <div className="flex items-center gap-2">
@@ -614,7 +606,7 @@ export default function Module() {
               size="sm"
               isIconOnly
               aria-label={t("module.log.clearAria")}
-              onPress={() => setLogs([])}
+              onPress={() => clearLogs()}
             >
               <Trash2 size={14} />
             </Button><Tooltip.Content><p>{t("module.log.clearTooltip")}</p></Tooltip.Content></Tooltip>

@@ -22,12 +22,15 @@ import {
   type PatchPlanFacts,
 } from "../lib/patchPlan";
 import ConfirmDialog, { ConfirmSpec } from "../components/ConfirmDialog";
+import { CheckboxOption } from "../components/Choice";
 import {
+  DoneBuffer,
   doneTimeoutMessage,
   startDoneWatchdogBudget,
   type DoneWatchdog,
 } from "../lib/awaitDone";
 import { useI18n } from "../i18n";
+import { useLogLines, type LogLine } from "../lib/useLogLines";
 
 /** Sub-operation tags the patch channel uses to name each long task. */
 type PatchTaskKind = "offline-patch" | "flash-patched" | "auto-root";
@@ -48,11 +51,15 @@ interface ActivePatchTask {
   watchdog: DoneWatchdog;
 }
 
-
-interface LogLine {
-  level: "info" | "success" | "warn" | "error";
-  text: string;
+interface PatchDoneEvent {
+  ok?: boolean;
+  error?: string;
+  operationId?: number;
+  operation?: string;
+  subOperation?: string;
+  epoch?: string;
 }
+
 
 interface ManagerRow {
   manager: string;
@@ -96,18 +103,21 @@ export default function RootPatch() {
   const [flashBusy, setFlashBusy] = useState(false);
   const [autoRoot, setAutoRoot] = useState<AutoRootState | null>(null);
   const [autoRootBusy, setAutoRootBusy] = useState(false);
+  const [gkiBoot, setGkiBoot] = useState("");
+  const [gkiKernel, setGkiKernel] = useState("");
+  const [gkiOutput, setGkiOutput] = useState("");
+  const [gkiPatchDtb, setGkiPatchDtb] = useState(true);
+  const [gkiWantInitramfs, setGkiWantInitramfs] = useState(false);
+  const [gkiBusy, setGkiBusy] = useState(false);
   const [devicesRoot, setDevicesRoot] = useState<string>("");
-  const [logs, setLogs] = useState<LogLine[]>([]);
+  const { logs, pushLog } = useLogLines(300);
   const [confirmState, setConfirmState] = useState<ConfirmSpec | null>(null);
   const logRef = useRef<HTMLDivElement>(null);
   // One entry per long patch task currently in flight, keyed by sub-operation, so
   // each task only releases its own button and a late event from an earlier task
   // cannot clear a newer one.
   const activeTasksRef = useRef<Partial<Record<PatchTaskKind, ActivePatchTask>>>({});
-
-  const pushLog = useCallback((level: LogLine["level"], text: string) => {
-    setLogs((l) => [...l.slice(-299), { level, text }]);
-  }, []);
+  const doneBufferRef = useRef<DoneBuffer<PatchDoneEvent>>(new DoneBuffer());
 
   const releasePatchBusy = useCallback((kind: PatchTaskKind) => {
     if (kind === "offline-patch") setRunBusy(false);
@@ -127,6 +137,12 @@ export default function RootPatch() {
    * identity patch.done echoes back, so without it the page cannot tell its own
    * completion from a stale one and refuses to leave the busy state.
    */
+  const finishPatchTask = useCallback((kind: PatchTaskKind, d: PatchDoneEvent) => {
+    clearPatchTask(kind);
+    releasePatchBusy(kind);
+    pushLog(d.ok ? "success" : "error", d.ok ? t("rootPatch.log.done") : userMessage(d.error) || t("rootPatch.log.failed"));
+  }, [clearPatchTask, pushLog, releasePatchBusy, t]);
+
   const armPatchTask = useCallback(
     (kind: PatchTaskKind, ack: { operationId?: number } | null | undefined) => {
       const operationId = ack?.operationId;
@@ -136,6 +152,12 @@ export default function RootPatch() {
         return;
       }
       clearPatchTask(kind);
+      const buffered = doneBufferRef.current.take({ operationId });
+      doneBufferRef.current.clear();
+      if (buffered) {
+        finishPatchTask(kind, buffered);
+        return;
+      }
       const watchdog = startDoneWatchdogBudget(PATCH_TASK_TIMEOUT_MS[kind], () => {
         delete activeTasksRef.current[kind];
         releasePatchBusy(kind);
@@ -143,7 +165,7 @@ export default function RootPatch() {
       });
       activeTasksRef.current[kind] = { operationId, watchdog };
     },
-    [clearPatchTask, pushLog, releasePatchBusy, t]
+    [clearPatchTask, finishPatchTask, pushLog, releasePatchBusy, t]
   );
 
   useEffect(() => {
@@ -176,26 +198,26 @@ export default function RootPatch() {
           pushLog((e?.level as LogLine["level"]) || "info", e?.message || "");
       }
       if (ev.method === "patch.done") {
-        const d = ev.args as
-          | { ok?: boolean; error?: string; operationId?: number; subOperation?: string }
-          | null
-          | undefined;
+        const d = ev.args as PatchDoneEvent | null | undefined;
         const kind = d?.subOperation as PatchTaskKind | undefined;
-        const task = kind ? activeTasksRef.current[kind] : undefined;
-        if (!kind || !task) {
-          pushLog("warn", t("rootPatch.warn.untrackedDone"));
+        if (!kind) return;
+        const task = activeTasksRef.current[kind];
+        if (!task) {
+          if (typeof d?.operationId === "number" && d.epoch) {
+            doneBufferRef.current.store({ ...d, operation: d.operation ?? "patch" });
+          } else {
+            pushLog("warn", t("rootPatch.warn.untrackedDone"));
+          }
           return;
         }
         if (d?.operationId !== task.operationId) {
           pushLog("warn", t("rootPatch.warn.mismatchedDone"));
           return;
         }
-        clearPatchTask(kind);
-        releasePatchBusy(kind);
-        pushLog(d?.ok ? "success" : "error", d?.ok ? t("rootPatch.log.done") : userMessage(d?.error) || t("rootPatch.log.failed"));
+        finishPatchTask(kind, d ?? {});
       }
     });
-  }, [clearPatchTask, pushLog, releasePatchBusy, t]);
+  }, [pushLog, finishPatchTask, t]);
 
   const pickFile = async (title: string, filter: string, setter: (p: string) => void) => {
     const r = await api.filePick(title, filter);
@@ -239,6 +261,43 @@ export default function RootPatch() {
       pushLog("error", t("rootPatch.error.planFailedDetail", { error: userMessage((e as Error).message) }));
     } finally {
       setPlanBusy(false);
+    }
+  };
+
+  const runGkiBuild = async () => {
+    if (!gkiBoot.trim()) {
+      pushLog("warn", t("rootPatch.warn.gkiBootFirst"));
+      return;
+    }
+    if (!gkiOutput.trim()) {
+      pushLog("warn", t("rootPatch.warn.gkiOutputFirst"));
+      return;
+    }
+    setGkiBusy(true);
+    pushLog("info", t("rootPatch.log.gkiStarting"));
+    try {
+      const r = await api.patchGkiBuild({
+        bootImage: gkiBoot.trim(),
+        kernel: gkiKernel.trim() || undefined,
+        outputDir: gkiOutput.trim(),
+        patchDtb: gkiPatchDtb,
+        wantInitramfs: gkiWantInitramfs,
+      });
+      if (r?.ok && r.outputPath) {
+        pushLog("success", t("rootPatch.log.gkiDone", { path: r.outputPath }));
+      } else {
+        pushLog("error", userMessage(r?.error) || t("rootPatch.error.gkiNotStarted"));
+      }
+    } catch (e) {
+      const message = userMessage((e as Error).message);
+      pushLog(
+        "error",
+        message.toLowerCase().includes("magiskboot")
+          ? t("rootPatch.gki.missingMagiskboot")
+          : t("rootPatch.error.gkiFailed", { error: message })
+      );
+    } finally {
+      setGkiBusy(false);
     }
   };
 
@@ -604,6 +663,98 @@ export default function RootPatch() {
             {runBusy || flashBusy || autoRootBusy ? (
               <Alert status="accent">{t("rootPatch.alert.busy")}</Alert>
             ) : null}
+          </Card.Content>
+        </Card>
+
+        <Card className="col-span-2">
+          <Card.Header>
+            <h2 className="card__title flex items-center gap-2 text-[15px]">
+              <Wrench size={16} className="text-accent" /> {t("rootPatch.card.gki")}
+            </h2>
+          </Card.Header>
+          <Card.Content className="flex flex-col gap-3">
+            <p className="text-[12px] text-foreground/50">{t("rootPatch.gki.desc")}</p>
+            <div className="grid grid-cols-1 gap-3 min-[1000px]:grid-cols-2">
+              <div>
+                <Label>{t("rootPatch.label.gkiBoot")}</Label>
+                <div className="mt-1.5 flex gap-2">
+                  <TextField value={gkiBoot} onChange={setGkiBoot} isReadOnly className="min-w-0 flex-1">
+                    <Input placeholder={t("rootPatch.placeholder.gkiBoot")} />
+                  </TextField>
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    className="shrink-0"
+                    onPress={() => void pickFile(t("rootPatch.pick.gkiBoot"), t("rootPatch.filter.image"), setGkiBoot)}
+                  >
+                    <FolderOpen size={14} />
+                  </Button>
+                </div>
+              </div>
+              <div>
+                <Label>{t("rootPatch.label.gkiKernel")}</Label>
+                <div className="mt-1.5 flex gap-2">
+                  <TextField value={gkiKernel} onChange={setGkiKernel} isReadOnly className="min-w-0 flex-1">
+                    <Input placeholder={t("rootPatch.placeholder.gkiKernel")} />
+                  </TextField>
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    className="shrink-0"
+                    onPress={() => void pickFile(t("rootPatch.pick.gkiKernel"), t("rootPatch.filter.image"), setGkiKernel)}
+                  >
+                    <FolderOpen size={14} />
+                  </Button>
+                </div>
+              </div>
+              <div>
+                <Label>{t("rootPatch.label.gkiOutput")}</Label>
+                <div className="mt-1.5 flex gap-2">
+                  <TextField value={gkiOutput} onChange={setGkiOutput} isReadOnly className="min-w-0 flex-1">
+                    <Input />
+                  </TextField>
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    className="shrink-0"
+                    onPress={async () => {
+                      const picked = await api.folderPick(t("rootPatch.pick.gkiOutput"));
+                      if (picked?.path) setGkiOutput(picked.path);
+                    }}
+                  >
+                    <FolderOpen size={14} />
+                  </Button>
+                </div>
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
+              <CheckboxOption
+                isSelected={gkiPatchDtb}
+                onChange={setGkiPatchDtb}
+                className="text-[12.5px] text-foreground/70"
+              >
+                {t("rootPatch.gki.optionDtb")}
+              </CheckboxOption>
+              <CheckboxOption
+                isSelected={gkiWantInitramfs}
+                onChange={setGkiWantInitramfs}
+                className="text-[12.5px] text-foreground/70"
+              >
+                {t("rootPatch.gki.optionInitramfs")}
+              </CheckboxOption>
+            </div>
+            <div className="flex flex-wrap items-center gap-3">
+              <Button
+                variant="primary"
+                onPress={() => void runGkiBuild()}
+                isPending={gkiBusy}
+                isDisabled={gkiBusy || !gkiBoot.trim() || !gkiOutput.trim()}
+              >
+                <Wrench size={14} />
+                {t("rootPatch.button.gkiBuild")}
+              </Button>
+              <p className="text-[12px] text-foreground/50">{t("rootPatch.gki.hint")}</p>
+            </div>
           </Card.Content>
         </Card>
       </div>

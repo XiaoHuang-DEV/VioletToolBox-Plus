@@ -25,7 +25,7 @@ public static class FlashScriptGenerator
     public static void ValidatePartitionName(string partition)
     {
         if (string.IsNullOrWhiteSpace(partition))
-            throw new InvalidOperationException("分区名为空。");
+            throw new InvalidOperationException("分区名为空");
         if (partition.StartsWith('-'))
             throw new InvalidOperationException($"分区名以 '-' 开头，存在选项注入风险，已拒绝: {partition}");
         if (!SafePartitionName.IsMatch(partition))
@@ -35,7 +35,7 @@ public static class FlashScriptGenerator
     private static string QuotedPath(string path)
     {
         if (string.IsNullOrWhiteSpace(path))
-            throw new InvalidOperationException("镜像路径为空。");
+            throw new InvalidOperationException("镜像路径为空");
         if (path.Contains('"'))
             throw new InvalidOperationException($"镜像路径含双引号，已拒绝: {path}");
         return $"\"{path}\"";
@@ -59,22 +59,22 @@ public static class FlashScriptGenerator
     {
         ArgumentNullException.ThrowIfNull(entries);
         if (entries.Count == 0)
-            throw new InvalidOperationException("分区列表为空，未生成脚本。");
+            throw new InvalidOperationException("分区列表为空，未生成脚本");
 
         var sb = new StringBuilder();
         sb.AppendLine("@echo off");
         sb.AppendLine("chcp 65001>nul");
         sb.AppendLine("setlocal enabledelayedexpansion");
         sb.AppendLine("echo 请将手机重启到 fastboot 模式");
-        sb.AppendLine("echo 正在检测 fastboot 设备...");
+        sb.AppendLine("echo 正在检测 fastboot 设备");
         sb.AppendLine(":wait_device");
         sb.AppendLine("fastboot devices | findstr /R /C:\"^[0-9A-Za-z]\" >nul");
         sb.AppendLine("if errorlevel 1 (");
-        sb.AppendLine("  echo 未检测到设备，3 秒后重试...");
+        sb.AppendLine("  echo 未检测到设备，3 秒后重试");
         sb.AppendLine("  timeout /t 3 /nobreak >nul");
         sb.AppendLine("  goto wait_device");
         sb.AppendLine(")");
-        sb.AppendLine("echo 已检测到 fastboot 设备，开始刷入...");
+        sb.AppendLine("echo 已检测到 fastboot 设备，开始刷入");
         sb.AppendLine();
 
         foreach (var entry in entries)
@@ -102,7 +102,7 @@ public static class FlashScriptGenerator
     public static string Write(string directory, string fileName, string content)
     {
         if (string.IsNullOrWhiteSpace(directory))
-            throw new InvalidOperationException("输出目录为空。");
+            throw new InvalidOperationException("输出目录为空");
         Directory.CreateDirectory(directory);
         var path = Path.Combine(directory, string.IsNullOrWhiteSpace(fileName) ? "flash.bat" : fileName);
         File.WriteAllText(path, content.Replace("\n", "\r\n"), Encoding.UTF8);

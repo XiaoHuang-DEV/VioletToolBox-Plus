@@ -36,6 +36,7 @@ import { useI18n } from "../i18n";
 import { parseContactQueryLine } from "../lib/contacts";
 import { sanitizeDeviceFileName } from "../lib/devicePath";
 import { redactDetail, userMessage } from "../lib/userMessage";
+import { useLogLines } from "../lib/useLogLines";
 
 /* ===== Backup endpoint constants ===== */
 /** Photo source directory (PhonePhotoPath) */
@@ -88,12 +89,6 @@ interface ContactRow {
   phone: string;
 }
 
-interface LogLine {
-  level: "info" | "success" | "warn" | "error";
-  text: string;
-  ts: number;
-}
-
 function hasExt(name: string, exts: string[]) {
   const n = name.toLowerCase();
   return isSafeDeviceFileName(name) && exts.some((e) => n.endsWith(e));
@@ -102,22 +97,43 @@ function hasExt(name: string, exts: string[]) {
 // 4-slot concurrency gate for photo thumbnails: the fs.preview channel pulls one
 // base64 payload at a time; the queue bounds parallel fetches and releases slots
 // in order. Unmounted thumbs still release their slot when the promise settles.
-const previewQueue: (() => void)[] = [];
+interface PreviewTask {
+  cancelled: boolean;
+  start: () => void;
+}
+const previewQueue: PreviewTask[] = [];
 let previewActive = 0;
 
-function acquirePreviewSlot(run: () => void) {
-  if (previewActive < 4) {
+function pumpPreviewQueue() {
+  while (previewActive < 4 && previewQueue.length > 0) {
+    const task = previewQueue.shift();
+    if (!task || task.cancelled) continue;
     previewActive++;
-    run();
-    return;
+    task.start();
   }
-  previewQueue.push(run);
 }
 
-function releasePreviewSlot() {
-  const next = previewQueue.shift();
-  if (next) next();
-  else previewActive--;
+function acquirePreviewSlot(run: (release: () => void) => void): () => void {
+  let released = false;
+  const release = () => {
+    if (released) return;
+    released = true;
+    previewActive = Math.max(0, previewActive - 1);
+    pumpPreviewQueue();
+  };
+  const task: PreviewTask = {
+    cancelled: false,
+    start: () => run(release),
+  };
+  if (previewActive < 4) {
+    previewActive++;
+    task.start();
+  } else {
+    previewQueue.push(task);
+  }
+  return () => {
+    task.cancelled = true;
+  };
 }
 
 /** Lazy thumbnail for one photo; cancels on unmount/tab switch. */
@@ -127,22 +143,27 @@ function PhotoThumb({ item }: { item: FileItem }) {
 
   useEffect(() => {
     let cancelled = false;
-    acquirePreviewSlot(() => {
+    const cancelQueued = acquirePreviewSlot((release) => {
+      if (cancelled) {
+        release();
+        return;
+      }
       api
         .fsPreview(item.phonePath)
         .then((r) => {
-          releasePreviewSlot();
+          release();
           if (cancelled) return;
           if (r.ok && r.data && r.mime) setUrl(`data:${r.mime};base64,${r.data}`);
           else setFailed(true);
         })
         .catch(() => {
-          releasePreviewSlot();
+          release();
           if (!cancelled) setFailed(true);
         });
     });
     return () => {
       cancelled = true;
+      cancelQueued();
     };
   }, [item.phonePath]);
 
@@ -159,7 +180,8 @@ export default function Backup() {
   const [adbPath, setAdbPath] = useState<string | null>(null);
   const [adbPending, setAdbPending] = useState(false);
   const [mode, setMode] = useState<Mode>("photos");
-  const kindLabel = () => t(mode === "photos" ? "backup.kind.photos" : "backup.kind.videos");
+  const kindLabel = (m: Mode = mode) => t(m === "photos" ? "backup.kind.photos" : "backup.kind.videos");
+  const listSeqRef = useRef(0);
   const [files, setFiles] = useState<FileItem[]>([]);
   const [loadingList, setLoadingList] = useState(false);
   const [destDir, setDestDir] = useState("");
@@ -168,7 +190,7 @@ export default function Backup() {
   const [total, setTotal] = useState(0);
   const [contacts, setContacts] = useState<ContactRow[]>([]);
   const [vcfPath, setVcfPath] = useState("");
-  const [logs, setLogs] = useState<LogLine[]>([]);
+  const { logs, pushLog, clearLogs } = useLogLines();
   const logRef = useRef<HTMLDivElement>(null);
 
   /* ===== Page-level toast queue (mounted under the page-root ToastProvider) ===== */
@@ -179,10 +201,6 @@ export default function Backup() {
   const toastDanger = useCallback((title: string, description?: string) => {
     toastQueue.add({ title, description, variant: "danger" }, { timeout: 5000 });
   }, [toastQueue]);
-
-  const pushLog = useCallback((level: LogLine["level"], text: string) => {
-    setLogs((l) => [...l.slice(-499), { level, text, ts: Date.now() }]);
-  }, []);
 
   useEffect(() => {
     logRef.current?.scrollTo({ top: logRef.current.scrollHeight });
@@ -218,15 +236,19 @@ export default function Backup() {
 
   /* ===== Photo/video file list (adb shell ls) ===== */
   const loadList = async () => {
+    const requestMode = mode;
+    const seq = ++listSeqRef.current;
     const adb = await ensureAdb();
+    if (seq !== listSeqRef.current) return;
     if (!adb) return;
     setLoadingList(true);
     setFiles([]);
     const items: FileItem[] = [];
     try {
-      if (mode === "photos") {
+      if (requestMode === "photos") {
         pushLog("info", t("backup.log.listing", { dir: PHOTO_DIR }));
         const r = await api.exec(adb, ["shell", "ls", PHOTO_DIR]);
+        if (seq !== listSeqRef.current) return;
         // A nonzero ls exit (missing directory, denial, busy device) must not be
         // flattened into the "no files found" warning the videos branch guards.
         if (r.code !== 0) {
@@ -244,6 +266,7 @@ export default function Backup() {
           try {
             pushLog("info", t("backup.log.listing", { dir }));
             const r = await api.exec(adb, ["shell", "ls", dir]);
+            if (seq !== listSeqRef.current) return;
             if (r.code !== 0 || (r.out || "").includes("No such file")) continue;
             for (const line of (r.out || "").split(/\r?\n/)) {
               const name = line.trim();
@@ -255,16 +278,28 @@ export default function Backup() {
           }
         }
       }
+      if (seq !== listSeqRef.current) return;
       setFiles(items);
       pushLog(
         items.length ? "success" : "warn",
         items.length
-          ? t("backup.log.listed", { count: items.length, kind: kindLabel() })
+          ? t("backup.log.listed", { count: items.length, kind: kindLabel(requestMode) })
           : t("backup.log.noneFound")
       );
     } catch (e) {
-      pushLog("error", t("backup.log.listFailed", { error: userMessage((e as Error).message) }));
+      if (seq === listSeqRef.current) {
+        pushLog("error", t("backup.log.listFailed", { error: userMessage((e as Error).message) }));
+      }
+    } finally {
+      if (seq === listSeqRef.current) setLoadingList(false);
     }
+  };
+
+  const switchMode = (next: Mode) => {
+    if (next === mode) return;
+    listSeqRef.current++;
+    setMode(next);
+    setFiles([]);
     setLoadingList(false);
   };
 
@@ -332,13 +367,23 @@ export default function Backup() {
     pushLog("info", t("backup.log.readingContacts"));
     try {
       const r = await api.exec(adb, CONTACTS_QUERY);
-      const rows: ContactRow[] = [];
-      for (const line of (r.out || "").split(/\r?\n/)) {
-        const parsed = parseContactQueryLine(line);
-        if (parsed) rows.push(parsed);
+      if (r.code !== 0) {
+        setContacts([]);
+        pushLog(
+          "error",
+          t("backup.log.contactsReadFailed", {
+            error: redactDetail((r.err || r.out || "").trim()) || t("backup.log.unknownError"),
+          })
+        );
+      } else {
+        const rows: ContactRow[] = [];
+        for (const line of (r.out || "").split(/\r?\n/)) {
+          const parsed = parseContactQueryLine(line);
+          if (parsed) rows.push(parsed);
+        }
+        setContacts(rows);
+        pushLog(rows.length ? "success" : "warn", t("backup.log.contactsRead", { count: rows.length }));
       }
-      setContacts(rows);
-      pushLog(rows.length ? "success" : "warn", t("backup.log.contactsRead", { count: rows.length }));
     } catch (e) {
       pushLog("error", t("backup.log.contactsReadFailed", { error: userMessage((e as Error).message) }));
     }
@@ -417,7 +462,7 @@ export default function Backup() {
     <>
     <div className="mx-auto max-w-[1400px] px-6 py-6">
       {/* Header: title on the left, status group on the right */}
-      <div className="mb-4 flex items-start justify-between">
+      <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
         <div>
           <h1 className="page-title">{t("backup.title")}</h1>
           <p className="page-subtitle">
@@ -436,43 +481,43 @@ export default function Backup() {
       </div>
 
       <div className="flex min-h-0 flex-col gap-3">
-        <div className="grid grid-cols-[minmax(0,1fr)_320px] gap-3">
+        <div className="grid grid-cols-1 gap-3 min-[1120px]:grid-cols-[minmax(0,1fr)_320px]">
           {/* ===== Main column: core content (tabs + list) ===== */}
           <Card className="flex min-w-0 flex-col">
             <Card.Header className="flex-col items-stretch gap-3">
-              <Tabs variant="secondary" selectedKey={mode} onSelectionChange={(k) => setMode(k as Mode)}>
-                <Tabs.List aria-label={t("backup.tabs.aria")}>
-                  <Tabs.Tab id="photos">
-                    <Images size={14} className="mr-1.5" />
+              <Tabs variant="secondary" selectedKey={mode} onSelectionChange={(k) => switchMode(k as Mode)}>
+                <Tabs.List aria-label={t("backup.tabs.aria")} className="flex flex-wrap gap-x-1">
+                  <Tabs.Tab id="photos" className="whitespace-nowrap">
+                    <Images size={14} className="mr-1.5 shrink-0" />
                     {t("backup.tabs.photos")}
                   </Tabs.Tab>
-                  <Tabs.Tab id="videos">
-                    <Video size={14} className="mr-1.5" />
+                  <Tabs.Tab id="videos" className="whitespace-nowrap">
+                    <Video size={14} className="mr-1.5 shrink-0" />
                     {t("backup.tabs.videos")}
                   </Tabs.Tab>
-                  <Tabs.Tab id="contacts">
-                    <BookUser size={14} className="mr-1.5" />
+                  <Tabs.Tab id="contacts" className="whitespace-nowrap">
+                    <BookUser size={14} className="mr-1.5 shrink-0" />
                     {t("backup.tabs.contacts")}
                   </Tabs.Tab>
                 </Tabs.List>
               </Tabs>
               {/* Secondary toolbar: right-aligned on the same row as its content */}
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 {mode !== "contacts" ? (
                   <>
-                    <Button variant="secondary" size="sm" onPress={loadList} isDisabled={loadingList || running}>
+                    <Button variant="secondary" size="sm" className="shrink-0 whitespace-nowrap" onPress={() => void loadList()} isDisabled={loadingList || running}>
                       <RefreshCw size={13} className={loadingList ? "animate-spin" : ""} />
                       {t("backup.button.loadList")}
                     </Button>
-                    <Button variant="tertiary" size="sm" onPress={() => setAll(true)} isDisabled={files.length === 0}>
+                    <Button variant="tertiary" size="sm" className="shrink-0 whitespace-nowrap" onPress={() => setAll(true)} isDisabled={files.length === 0}>
                       <CheckSquare size={13} />
                       {t("backup.button.selectAll")}
                     </Button>
-                    <Button variant="tertiary" size="sm" onPress={() => setAll(false)} isDisabled={files.length === 0}>
+                    <Button variant="tertiary" size="sm" className="shrink-0 whitespace-nowrap" onPress={() => setAll(false)} isDisabled={files.length === 0}>
                       <Square size={13} />
                       {t("backup.button.clear")}
                     </Button>
-                    <Chip color="accent" variant="soft" size="sm" className="ml-auto">
+                    <Chip color="accent" variant="soft" size="sm" className="ml-auto shrink-0 whitespace-nowrap">
                       {t("backup.chip.selected", { selected: selectedCount, total: files.length })}
                     </Chip>
                   </>
@@ -708,7 +753,7 @@ export default function Backup() {
               variant="ghost"
               size="sm"
               isIconOnly
-              onPress={() => setLogs([])}
+              onPress={() => clearLogs()}
               aria-label={t("backup.log.clearAria")}
             >
               <Trash2 size={14} />

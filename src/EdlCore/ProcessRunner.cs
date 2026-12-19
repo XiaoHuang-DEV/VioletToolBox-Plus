@@ -16,6 +16,20 @@ namespace OplusEdlTool.Services
         private const int MaxTraceRoundBytes = 64 * 1024;
         private static readonly TimeSpan DefaultTimeout = TimeSpan.FromMinutes(45);
 
+        private static readonly Regex PercentCompleteRegex =
+            new(@"(?i)percentage\s*complete\D*(\d{1,3})", RegexOptions.Compiled);
+        private static readonly Regex PercentRegex =
+            new(@"(\d{1,3})\s*%", RegexOptions.Compiled);
+        private static readonly Regex PartitionLabelRegex =
+            new(@"label\s*[=:]\s*[""']?([a-zA-Z0-9_]+)[""']?", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+        private static readonly Regex PartitionForRegex =
+            new(@"for\s+['""]([a-zA-Z0-9_]+)['""]", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+        private static readonly Regex PartitionPhraseRegex =
+            new(@"partition\s+['""]([a-zA-Z0-9_]+)['""]", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+        private static readonly Regex PartitionActionRegex =
+            new(@"(?:Writing|Flashing|Programming)\s+['""]?([a-zA-Z0-9_]+)['""]?", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+        private static readonly string[] SkipPartitionLabels = { "PrimaryGPT", "BackupGPT", "test", "read", "write", "ping" };
+
         public static bool VerboseLogging { get; set; } = false;
 
         private sealed record TrackedProcess(Process Process, string Owner);
@@ -242,12 +256,9 @@ namespace OplusEdlTool.Services
 
                         ParseLine(line);
 
-                        var m1 = Regex.Match(line, @"(?i)percentage\s*complete\D*(\d{1,3})");
-                        var m2 = Regex.Match(line, @"(\d{1,3})\s*%");
-                        if (m1.Success || m2.Success)
+                        if (onPercent != null && TryParsePercent(line, out var percent))
                         {
-                            var txt = m1.Success ? m1.Groups[1].Value : m2.Groups[1].Value;
-                            if (int.TryParse(txt, out var per)) onPercent?.Invoke(Math.Max(0, Math.Min(100, per)));
+                            onPercent.Invoke(percent);
                         }
                     }
                     catch (Exception ex)
@@ -320,43 +331,60 @@ namespace OplusEdlTool.Services
             return (p.ExitCode, sb.ToString());
         }
 
-        private static void ParseAndLogPartition(string line, Action<string>? onLine, ref string? lastPartition)
+        internal static bool TryParsePercent(string line, out int percent)
+        {
+            percent = 0;
+
+            var match = PercentCompleteRegex.Match(line);
+            if (!match.Success)
+            {
+                match = PercentRegex.Match(line);
+            }
+
+            if (!match.Success || !int.TryParse(match.Groups[1].ValueSpan, out var parsed))
+            {
+                return false;
+            }
+
+            percent = Math.Max(0, Math.Min(100, parsed));
+            return true;
+        }
+
+        internal static void ParseAndLogPartition(string line, Action<string>? onLine, ref string? lastPartition)
         {
             if (onLine == null || string.IsNullOrWhiteSpace(line)) return;
-            
-            var skipLabels = new[] { "PrimaryGPT", "BackupGPT", "test", "read", "write", "ping" };
-            
+
             string? partition = null;
-            
-            var m1 = Regex.Match(line, @"label\s*[=:]\s*[""']?([a-zA-Z0-9_]+)[""']?", RegexOptions.IgnoreCase);
+
+            var m1 = PartitionLabelRegex.Match(line);
             if (m1.Success) partition = m1.Groups[1].Value;
-            
+
             if (partition == null)
             {
-                var m2 = Regex.Match(line, @"for\s+['""]([a-zA-Z0-9_]+)['""]", RegexOptions.IgnoreCase);
+                var m2 = PartitionForRegex.Match(line);
                 if (m2.Success) partition = m2.Groups[1].Value;
             }
-            
+
             if (partition == null)
             {
-                var m3 = Regex.Match(line, @"partition\s+['""]([a-zA-Z0-9_]+)['""]", RegexOptions.IgnoreCase);
+                var m3 = PartitionPhraseRegex.Match(line);
                 if (m3.Success) partition = m3.Groups[1].Value;
             }
-            
+
             if (partition == null)
             {
-                var m4 = Regex.Match(line, @"(?:Writing|Flashing|Programming)\s+['""]?([a-zA-Z0-9_]+)['""]?", RegexOptions.IgnoreCase);
+                var m4 = PartitionActionRegex.Match(line);
                 if (m4.Success) partition = m4.Groups[1].Value;
             }
-            
+
             if (partition != null)
             {
-                foreach (var skip in skipLabels)
+                foreach (var skip in SkipPartitionLabels)
                 {
                     if (partition.Equals(skip, StringComparison.OrdinalIgnoreCase))
                         return;
                 }
-                
+
                 if (partition != lastPartition)
                 {
                     lastPartition = partition;
@@ -365,44 +393,56 @@ namespace OplusEdlTool.Services
             }
         }
 
-        private static async Task MonitorPortTraceAsync(Action<string> parseLine, Action<string> append, CancellationToken ct)
+        private static Task MonitorPortTraceAsync(Action<string> parseLine, Action<string> append, CancellationToken ct)
         {
             var traceFile = Path.Combine(GetWorkDir(), "port_trace.txt");
+            return MonitorTraceFileAsync(traceFile, parseLine, append, ct);
+        }
+
+        internal static async Task MonitorTraceFileAsync(string traceFile, Action<string> parseLine, Action<string> append, CancellationToken ct)
+        {
             long lastPosition = 0;
-            
+
             if (File.Exists(traceFile))
             {
                 try { lastPosition = new FileInfo(traceFile).Length; } catch { }
             }
-            
+
+            var buffer = new byte[MaxTraceRoundBytes];
             while (!ct.IsCancellationRequested)
             {
                 try
                 {
                     await Task.Delay(100, ct);
-                    
+
                     if (!File.Exists(traceFile)) continue;
-                    
+
                     var fileInfo = new FileInfo(traceFile);
-                    if (fileInfo.Length < lastPosition)
+                    var length = fileInfo.Length;
+                    if (length < lastPosition)
                     {
                         // Trace file was truncated or recreated; restart scanning from the head.
                         lastPosition = 0;
                         continue;
                     }
-                    if (fileInfo.Length == lastPosition) continue;
+                    if (length == lastPosition) continue;
 
-                    var available = fileInfo.Length - lastPosition;
+                    var available = length - lastPosition;
                     var toRead = (int)Math.Min(available, MaxTraceRoundBytes);
-                    var buffer = new byte[toRead];
-                    using var fs = new FileStream(traceFile, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+                    using var fs = new FileStream(
+                        traceFile,
+                        FileMode.Open,
+                        FileAccess.Read,
+                        FileShare.ReadWrite,
+                        1,
+                        FileOptions.Asynchronous | FileOptions.SequentialScan);
                     fs.Seek(lastPosition, SeekOrigin.Begin);
-                    var read = await fs.ReadAsync(buffer, 0, toRead, ct);
+                    var read = await fs.ReadAsync(buffer.AsMemory(0, toRead), ct);
                     if (read <= 0) continue;
                     lastPosition += read;
 
                     var newContent = Encoding.UTF8.GetString(buffer, 0, read);
-                    
+
                     var lines = newContent.Split('\n');
                     foreach (var line in lines)
                     {

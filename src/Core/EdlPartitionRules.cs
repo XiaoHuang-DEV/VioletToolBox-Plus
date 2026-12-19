@@ -23,7 +23,7 @@ namespace VioletToolBox.Core
         public static ulong MaxSizeBytes(ulong firstLba, ulong lastLba, int sectorSize, string partitionName)
         {
             if (sectorSize <= 0)
-                throw new InvalidOperationException("Sector size must be greater than zero.");
+                throw new InvalidOperationException("Sector size must be greater than zero");
             if (lastLba < firstLba)
                 throw new InvalidOperationException(
                     $"Partition {partitionName} end LBA is smaller than start LBA ({firstLba}-{lastLba}).");
@@ -40,7 +40,7 @@ namespace VioletToolBox.Core
         public static ulong SectorCount(ulong sizeBytes, int sectorSize)
         {
             if (sectorSize <= 0)
-                throw new InvalidOperationException("Sector size must be greater than zero.");
+                throw new InvalidOperationException("Sector size must be greater than zero");
             return sizeBytes / (ulong)sectorSize + (sizeBytes % (ulong)sectorSize == 0 ? 0UL : 1UL);
         }
     }
@@ -96,7 +96,7 @@ namespace VioletToolBox.Core
 
         public static string? TryGetReservedLunReason(int lun) =>
             lun <= 0
-                ? "LUN0 承载主备 GPT 分区表与引导链，禁止格式化。"
+                ? "LUN0 承载主备 GPT 分区表与引导链，禁止格式化"
                 : null;
 
         public static string? RejectionReason(int lun, IReadOnlyList<string>? entryNames)
@@ -105,17 +105,17 @@ namespace VioletToolBox.Core
             if (reserved != null) return reserved;
 
             if (entryNames == null || entryNames.Count == 0)
-                return $"分区表中未识别到 LUN{lun} 条目，拒绝盲格式化。";
+                return $"分区表中未识别到 LUN{lun} 条目，拒绝盲格式化";
 
             foreach (var rawName in entryNames)
             {
                 var name = (rawName ?? string.Empty).Trim();
                 if (IsGptTableEntry(name))
-                    return $"条目 {name} 为 GPT/主备分区表，格式化会清除分区表，已拒绝。";
+                    return $"条目 {name} 为 GPT/主备分区表，格式化会清除分区表，已拒绝";
                 if (CriticalEntryNames.Contains(name))
-                    return $"条目 {name} 为关键引导/动态/基带分区，禁止格式化，已拒绝。";
+                    return $"条目 {name} 为关键引导/动态/基带分区，禁止格式化，已拒绝";
                 if (!DataStateEntryNames.Contains(name))
-                    return $"条目 {name} 不属于可格式化的数据/状态分区类别，按 fail-closed 拒绝。";
+                    return $"条目 {name} 不属于可格式化的数据/状态分区类别，按 fail-closed 拒绝";
             }
 
             return null;

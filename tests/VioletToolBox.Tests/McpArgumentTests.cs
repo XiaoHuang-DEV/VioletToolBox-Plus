@@ -10,7 +10,7 @@ public sealed class McpArgumentTests
     private const string ClosedSchema =
         @"{""type"":""object"",""properties"":{""cmd"":{""type"":""string""},""mode"":{""type"":""string""}},""additionalProperties"":false}";
 
-    private static JsonElement Parse(string json) => JsonDocument.Parse(json).RootElement.Clone();
+    private static JsonElement Parse(string json) => JsonElement.Parse(json);
 
     private static Dictionary<string, JsonElement> Properties(JsonElement element) =>
         element.EnumerateObject().ToDictionary(p => p.Name, p => p.Value.Clone());
@@ -261,25 +261,140 @@ public sealed class McpArgumentTests
         Assert.Equal("rawprogram0.xml", Properties(result.Arguments)["path"].GetString());
     }
 
+    [Fact]
+    public void RepeatedFilterCalls_KeepIdenticalOutputUsingCachedSchema()
+    {
+        var first = McpArgumentFilter.Filter(Parse(@"{""CMD"":""adb"",""bogus"":1}"), ClosedSchema);
+        var second = McpArgumentFilter.Filter(Parse(@"{""cmd"":""adb"",""bogus"":1}"), ClosedSchema);
+
+        Assert.Equal("adb", Properties(first.Arguments)["cmd"].GetString());
+        Assert.Equal("adb", Properties(second.Arguments)["cmd"].GetString());
+        Assert.Equal(new[] { "bogus" }, first.DroppedKeys);
+        Assert.Equal(first.DroppedKeys, second.DroppedKeys);
+    }
+
+    [Fact]
+    public void InvalidSchema_RejectedOnEveryCall()
+    {
+        for (var attempt = 0; attempt < 2; attempt++)
+        {
+            Assert.Throws<InvalidOperationException>(
+                () => McpArgumentFilter.Filter(Parse(@"{""cmd"":""adb""}"), "{not-json"));
+        }
+    }
+
+    [Fact]
+    public void NestedPropertyWrongType_Rejected()
+    {
+        const string nestedSchema =
+            @"{""type"":""object"",""properties"":{""options"":{""type"":""object"",""properties"":{""force"":{""type"":""boolean""}},""required"":[""force""]}},""additionalProperties"":false}";
+
+        var ex = Assert.Throws<InvalidOperationException>(
+            () => McpArgumentFilter.Filter(Parse(@"{""options"":{""force"":""yes""}}"), nestedSchema));
+        Assert.Contains("options.force", ex.Message);
+    }
+
+    [Fact]
+    public void NestedPropertyEnumOutOfRange_Rejected()
+    {
+        const string nestedSchema =
+            @"{""type"":""object"",""properties"":{""item"":{""type"":""object"",""properties"":{""mode"":{""type"":""string"",""enum"":[""a"",""b""]}}}}}";
+
+        Assert.Throws<InvalidOperationException>(
+            () => McpArgumentFilter.Filter(Parse(@"{""item"":{""mode"":""c""}}"), nestedSchema));
+        var ok = McpArgumentFilter.Filter(Parse(@"{""item"":{""MODE"":""a""}}"), nestedSchema);
+        Assert.Equal("a", Properties(ok.Arguments)["item"].GetProperty("MODE").GetString());
+    }
+
+    [Fact]
+    public void ArrayItemNestedPropertyWrongType_Rejected()
+    {
+        const string itemsSchema =
+            @"{""type"":""object"",""properties"":{""parts"":{""type"":""array"",""items"":{""type"":""object"",""properties"":{""name"":{""type"":""string""},""size"":{""type"":[""integer"",""string""]}},""required"":[""name"",""size""]}}},""additionalProperties"":false}";
+
+        var ex = Assert.Throws<InvalidOperationException>(
+            () => McpArgumentFilter.Filter(Parse(@"{""parts"":[{""name"":""boot"",""size"":true}]}"), itemsSchema));
+        Assert.Contains("parts[0].size", ex.Message);
+
+        var ok = McpArgumentFilter.Filter(Parse(@"{""parts"":[{""name"":""boot"",""size"":""4096""}]}"), itemsSchema);
+        Assert.Equal("4096", Properties(ok.Arguments)["parts"][0].GetProperty("size").GetString());
+    }
+
+    [Fact]
+    public void NestedUnknownKeys_AreDroppedRecursivelyAndReported()
+    {
+        const string nestedSchema =
+            @"{""type"":""object"",""properties"":{""item"":{""type"":""object"",""properties"":{""name"":{""type"":""string""},""meta"":{""type"":""object"",""properties"":{""flag"":{""type"":""boolean""}}}}}},""additionalProperties"":false}";
+
+        var result = McpArgumentFilter.Filter(
+            Parse(@"{""item"":{""NAME"":""boot"",""junk"":1,""meta"":{""flag"":true,""extra"":""x""}}}"),
+            nestedSchema);
+        var item = Properties(result.Arguments)["item"];
+        Assert.Equal("boot", item.GetProperty("NAME").GetString());
+        Assert.False(item.TryGetProperty("junk", out _));
+        Assert.True(item.GetProperty("meta").GetProperty("flag").GetBoolean());
+        Assert.False(item.GetProperty("meta").TryGetProperty("extra", out _));
+        Assert.Contains("item.junk", result.DroppedKeys);
+        Assert.Contains("item.meta.extra", result.DroppedKeys);
+    }
+
+    [Fact]
+    public void ArrayItemUnknownKeys_AreDroppedAndReported()
+    {
+        const string itemsSchema =
+            @"{""type"":""object"",""properties"":{""parts"":{""type"":""array"",""items"":{""type"":""object"",""properties"":{""name"":{""type"":""string""}}}}}}";
+
+        var result = McpArgumentFilter.Filter(
+            Parse(@"{""parts"":[{""name"":""boot"",""size"":4096}]}"), itemsSchema);
+        var part = Properties(result.Arguments)["parts"][0];
+        Assert.Equal("boot", part.GetProperty("name").GetString());
+        Assert.False(part.TryGetProperty("size", out _));
+        Assert.Contains("parts[0].size", result.DroppedKeys);
+    }
+
+    [Fact]
+    public void EdlFlashPartitionsSchema_ValidatesNestedPartitionFields()
+    {
+        var tool = ToolRegistry.Tools.Single(t => t.Name == "edl_flash_partitions");
+        const string validArgs =
+            @"{""partitions"":[{""name"":""boot"",""lun"":0,""start"":2048,""end"":4095,""size"":1048576,""file"":""boot.img""}],""confirm"":""FLASH-BOOT""}";
+        const string badTypeArgs =
+            @"{""partitions"":[{""name"":""boot"",""lun"":true,""start"":2048,""end"":4095,""size"":1048576,""file"":""boot.img""}],""confirm"":""FLASH-BOOT""}";
+        const string missingFieldArgs =
+            @"{""partitions"":[{""name"":""boot"",""lun"":0,""start"":2048,""end"":4095,""size"":1048576}],""confirm"":""FLASH-BOOT""}";
+
+        var filtered = McpArgumentFilter.Filter(Parse(validArgs), tool.InputSchema);
+        Assert.Equal("FLASH-BOOT", Properties(filtered.Arguments)["confirm"].GetString());
+
+        Assert.Throws<InvalidOperationException>(
+            () => McpArgumentFilter.Filter(Parse(badTypeArgs), tool.InputSchema));
+        Assert.Throws<InvalidOperationException>(
+            () => McpArgumentFilter.Filter(Parse(missingFieldArgs), tool.InputSchema));
+    }
+
     // ── Tool catalog: C-R2-12 backend contract ───────────────────────────
 
     [Fact]
-    public void CatalogCountMatchesRegistry()
+    public void CatalogCountMatchesRegisteredTools()
     {
         var catalog = ToolCatalogView.Build();
-        Assert.Equal(ToolRegistry.Tools.Count, catalog.Count);
+        Assert.Equal(ToolRegistry.Tools.Count + McpMetaTools.All.Count, catalog.Count);
+        Assert.Equal(146, catalog.Count);
     }
 
     [Fact]
-    public void CatalogNamesMatchRegistry()
+    public void CatalogNamesMatchRegisteredTools()
     {
         var catalogNames = ToolCatalogView.Build().Select(e => e.Name).ToArray();
-        var registryNames = ToolRegistry.Tools.Select(t => t.Name).ToArray();
-        Assert.Equal(registryNames, catalogNames);
+        var expectedNames = ToolRegistry.Tools.Select(t => t.Name)
+            .Concat(McpMetaTools.All.Select(m => m.Name))
+            .ToArray();
+        Assert.Equal(expectedNames, catalogNames);
+        Assert.Contains(McpMetaTools.EventsName, catalogNames);
     }
 
     [Fact]
-    public void CatalogDestructiveSetMatchesRegistry()
+    public void CatalogDestructiveSetMatchesRegisteredTools()
     {
         var catalogDestructive = ToolCatalogView.Build()
             .Where(e => e.Destructive)
@@ -289,19 +404,25 @@ public sealed class McpArgumentTests
         var registryDestructive = ToolRegistry.Tools
             .Where(t => t.Destructive)
             .Select(t => t.Name)
+            .Concat(McpMetaTools.All.Where(m => m.Destructive).Select(m => m.Name))
             .OrderBy(n => n, StringComparer.Ordinal)
             .ToArray();
         Assert.Equal(registryDestructive, catalogDestructive);
     }
 
     [Fact]
-    public void CatalogEntryDestructiveFlagMatchesRegistryPerTool()
+    public void CatalogEntryDestructiveFlagMatchesRegisteredToolsPerTool()
     {
         var byName = ToolCatalogView.Build().ToDictionary(e => e.Name, e => e.Destructive);
         foreach (var tool in ToolRegistry.Tools)
         {
             Assert.True(byName.ContainsKey(tool.Name));
             Assert.Equal(tool.Destructive, byName[tool.Name]);
+        }
+        foreach (var meta in McpMetaTools.All)
+        {
+            Assert.True(byName.ContainsKey(meta.Name));
+            Assert.Equal(meta.Destructive, byName[meta.Name]);
         }
     }
 

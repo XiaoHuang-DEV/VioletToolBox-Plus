@@ -11,7 +11,6 @@ namespace VioletToolBox.Patch
     public sealed record AutoRootKernelInfo(int Major, int Minor, string PartitionName, bool OnlyAlphaSupported)
     {
         /// <summary>5.4 and below cannot carry the LKM/KernelPatch chain and fall back to Alpha.</summary>
-        public bool IsAtMostFiveFour => Major < 5 || (Major == 5 && Minor <= 4);
     }
 
     /// <summary>Pure kernel-version parsing for the auto-root chain (upstream RunOnePlusAutoRootAsync).</summary>
@@ -33,7 +32,7 @@ namespace VioletToolBox.Patch
                 !int.TryParse(match.Groups["major"].Value, out var major) ||
                 !int.TryParse(match.Groups["minor"].Value, out var minor))
             {
-                throw new InvalidOperationException($"无法解析内核版本: {kernelVersion}。");
+                throw new InvalidOperationException($"无法解析内核版本: {kernelVersion}");
             }
 
             string partition;
@@ -43,7 +42,7 @@ namespace VioletToolBox.Patch
                 partition = "init_boot";
             else
                 throw new NotSupportedException(
-                    $"内核 {major}.{minor} 介于 5.10 与 5.15 之间，无法安全判断应修补的分区。");
+                    $"内核 {major}.{minor} 介于 5.10 与 5.15 之间，无法安全判断应修补的分区");
 
             var onlyAlpha = major < 5 || (major == 5 && minor <= 4);
             return new AutoRootKernelInfo(major, minor, partition, onlyAlpha);
@@ -58,7 +57,7 @@ namespace VioletToolBox.Patch
             var version = VersionRegex.Match(kernelVersion ?? string.Empty);
             var android = AndroidRegex.Match(kernelVersion ?? string.Empty);
             if (!version.Success || !android.Success)
-                throw new InvalidOperationException($"无法从内核版本识别 LKM KMI: {kernelVersion}。");
+                throw new InvalidOperationException($"无法从内核版本识别 LKM KMI: {kernelVersion}");
             return $"android{android.Groups["version"].Value}-{version.Groups["major"].Value}.{version.Groups["minor"].Value}";
         }
 

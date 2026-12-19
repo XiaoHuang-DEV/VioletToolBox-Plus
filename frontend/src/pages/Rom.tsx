@@ -41,11 +41,7 @@ import {
   doneTimeoutMessage,
   type DoneWatchdog,
 } from "../lib/awaitDone";
-
-interface LogLine {
-  level: "info" | "success" | "warn" | "error";
-  text: string;
-}
+import { useLogLines } from "../lib/useLogLines";
 
 interface RomExtractDoneEvent {
   ok?: boolean;
@@ -135,7 +131,7 @@ export default function Rom() {
   const [networkRepair, setNetworkRepair] = useState<ConfirmSpec | null>(null);
 
   const [result, setResult] = useState<RomDownloadResult | null>(null);
-  const [logs, setLogs] = useState<LogLine[]>([]);
+  const { logs, pushLog, clearLogs } = useLogLines();
   const logRef = useRef<HTMLDivElement>(null);
 
   const [lenovoSn, setLenovoSn] = useState("");
@@ -163,10 +159,6 @@ export default function Rom() {
   const versionsSeqRef = useRef(0);
   const resolveSeqRef = useRef(0);
   const lenovoSeqRef = useRef(0);
-
-  const pushLog = useCallback((level: LogLine["level"], text: string) => {
-    setLogs((l) => [...l.slice(-499), { level, text }]);
-  }, []);
 
   // DNS repair runs elevated, so the confirm dialog maps one-to-one to the
   // backend RequireConfirm gate; the helper only reports an exit code.
@@ -356,7 +348,13 @@ export default function Rom() {
     setDeviceList([]);
     setVersionList([]);
     setResult(null);
+    setLoadingSeries(false);
+    setLoadingDevices(false);
+    setLoadingVersions(false);
     resolveSeqRef.current++;
+    seriesSeqRef.current++;
+    devicesSeqRef.current++;
+    versionsSeqRef.current++;
     const pkgType = PACKAGE_TYPES.find((p) => p.value === pkg);
     pushLog("info", t("rom.log.packageSwitched", { label: pkgType ? t(pkgType.labelKey) : pkg }));
   };
@@ -366,10 +364,15 @@ export default function Rom() {
     setSeries(null);
     setDevice(null);
     setVersion(null);
+    setSeriesList([]);
     setDeviceList([]);
     setVersionList([]);
     setResult(null);
+    setLoadingDevices(false);
+    setLoadingVersions(false);
     resolveSeqRef.current++;
+    devicesSeqRef.current++;
+    versionsSeqRef.current++;
     loadSeries(packageType, b);
   };
 
@@ -377,18 +380,32 @@ export default function Rom() {
     setSeries(s);
     setDevice(null);
     setVersion(null);
+    setDeviceList([]);
     setVersionList([]);
     setResult(null);
+    setLoadingVersions(false);
     resolveSeqRef.current++;
-    if (brand) loadDevices(packageType, brand, s);
+    versionsSeqRef.current++;
+    if (brand) {
+      loadDevices(packageType, brand, s);
+    } else {
+      devicesSeqRef.current++;
+      setLoadingDevices(false);
+    }
   };
 
   const onDeviceChange = (d: string) => {
     setDevice(d);
     setVersion(null);
+    setVersionList([]);
     setResult(null);
     resolveSeqRef.current++;
-    if (brand && series) loadVersions(packageType, brand, series, d);
+    if (brand && series) {
+      loadVersions(packageType, brand, series, d);
+    } else {
+      versionsSeqRef.current++;
+      setLoadingVersions(false);
+    }
   };
 
   // Breadcrumb jump-back: clicking a selected level clears the lower-level selection and results
@@ -400,6 +417,10 @@ export default function Rom() {
     setVersionList([]);
     setResult(null);
     resolveSeqRef.current++;
+    devicesSeqRef.current++;
+    versionsSeqRef.current++;
+    setLoadingDevices(false);
+    setLoadingVersions(false);
     pushLog("info", t("rom.log.crumbBrand"));
   };
   const jumpToSeries = () => {
@@ -408,6 +429,8 @@ export default function Rom() {
     setVersionList([]);
     setResult(null);
     resolveSeqRef.current++;
+    versionsSeqRef.current++;
+    setLoadingVersions(false);
     pushLog("info", t("rom.log.crumbSeries"));
   };
   const jumpToDevice = () => {
@@ -638,8 +661,11 @@ export default function Rom() {
         watchdogRef.current = null;
         extractOpRef.current = null;
         setExtracting(false);
+        pushLog("warn", t("rom.log.cancelRequested"));
+      } else {
+        const detail = userMessage((r as { error?: string; message?: string } | null)?.error || (r as { error?: string; message?: string } | null)?.message);
+        pushLog("warn", detail ? `${t("rom.warn.cancelFailed")} (${detail})` : t("rom.warn.cancelFailed"));
       }
-      pushLog("warn", t("rom.log.cancelRequested"));
     } catch {
       // The cancel invoke itself failed: release the local gate instead of holding
       // it until the watchdog times out; the backend task still settles and the
@@ -700,7 +726,7 @@ export default function Rom() {
   return (
     <div className="mx-auto max-w-[1400px] px-6 py-6">
       {/* Header */}
-      <div className="mb-4 flex items-start justify-between">
+      <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
         <div>
           <h1 className="page-title">{t("rom.title")}</h1>
           <p className="page-subtitle">
@@ -731,7 +757,7 @@ export default function Rom() {
       </div>
 
       <div className="flex flex-col gap-3">
-        <div className="grid grid-cols-[minmax(0,1fr)_320px] gap-3">
+        <div className="grid grid-cols-1 gap-3 min-[1120px]:grid-cols-[minmax(0,1fr)_320px]">
           {/* Primary column: core actions */}
           <div className="flex min-w-0 flex-col gap-3">
             {/* Filter conditions */}
@@ -1144,7 +1170,7 @@ export default function Rom() {
               variant="ghost"
               size="sm"
               isIconOnly
-              onPress={() => setLogs([])}
+              onPress={() => clearLogs()}
               aria-label={t("rom.log.clearAria")}
             >
               <Trash2 size={14} />

@@ -38,7 +38,7 @@ namespace WpfApp1.Rom
             var set = IsAfterSales(packageType) ? AfterSalesBrands : FullBrands;
             var supported = string.Join(" / ", set);
             throw new InvalidOperationException(
-                $"不支持的品牌 {brand}；{packageType} 支持：{supported}。");
+                $"不支持的品牌 {brand}；{packageType} 支持：{supported}");
         }
 
         private static bool IsAfterSales(string packageType) =>

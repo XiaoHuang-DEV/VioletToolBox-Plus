@@ -17,11 +17,11 @@ namespace WpfApp1.Avb
         public static AvbReadbackResult Verify(string path)
         {
             if (string.IsNullOrWhiteSpace(path) || !File.Exists(path))
-                return new AvbReadbackResult(false, "产物文件不存在。");
+                return new AvbReadbackResult(false, "产物文件不存在");
 
             var info = NativeAvbRebuilder.TryParseImage(path);
             if (info == null)
-                return new AvbReadbackResult(false, "回读解析失败：未检测到 AVB0 头部或 AVBf footer。");
+                return new AvbReadbackResult(false, "回读解析失败：未检测到 AVB0 头部或 AVBf footer");
 
             var footer = NativeAvbRebuilder.ReadFooter(path);
             var hash = info.Descriptors
@@ -34,7 +34,7 @@ namespace WpfApp1.Avb
                 var expected = ComputeSaltedDigest(content, hash.Salt, hash.HashAlgorithm);
                 if (!expected.AsSpan().SequenceEqual(hash.Digest))
                 {
-                    return new AvbReadbackResult(false, "回读校验失败：分区内容哈希与描述符摘要不一致。");
+                    return new AvbReadbackResult(false, "回读校验失败：分区内容哈希与描述符摘要不一致");
                 }
             }
 
@@ -44,12 +44,12 @@ namespace WpfApp1.Avb
             {
                 var blob = NativeAvbRebuilder.ReadVbmetaBlob(path);
                 AvbSignatureVerifier.VerifyBlob(blob, null);
-                return new AvbReadbackResult(true, "footer 定位成功，摘要回读一致，auth block 验签通过。");
+                return new AvbReadbackResult(true, "footer 定位成功，摘要回读一致，auth block 验签通过");
             }
 
             return new AvbReadbackResult(
                 true,
-                footer != null ? "footer 定位成功，摘要回读一致。" : "vbmeta 头部解析成功。");
+                footer != null ? "footer 定位成功，摘要回读一致" : "vbmeta 头部解析成功");
         }
 
         private static byte[] ReadContentBeforeFooter(string path, long originalImageSize)

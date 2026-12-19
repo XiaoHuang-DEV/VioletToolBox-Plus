@@ -35,6 +35,15 @@
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
       <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
     </Content>
+    <Content Include="..\skills\violet-toolbox-flash\**\*" Link="skills\violet-toolbox-flash\%(RecursiveDir)%(Filename)%(Extension)">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+    </Content>
+    <!-- Embedded so the Agent page export still works after the installer prunes standalone .md files. -->
+    <EmbeddedResource Include="..\skills\violet-toolbox-flash\SKILL.md" LogicalName="VioletToolBox.Skill.SKILL.md" />
+    <EmbeddedResource Include="..\skills\violet-toolbox-flash\references\tools.md" LogicalName="VioletToolBox.Skill.references_tools.md" />
+    <EmbeddedResource Include="..\skills\violet-toolbox-flash\references\workflows.md" LogicalName="VioletToolBox.Skill.references_workflows.md" />
+    <EmbeddedResource Include="..\skills\violet-toolbox-flash\references\confirm-words.md" LogicalName="VioletToolBox.Skill.references_confirm-words.md" />
     <!-- Optional proprietary OTA package; not redistributed with the repository. -->
     <Content Include="..\vendor\runtime\OTA_113.apk" Link="OTA_113.apk" Condition="Exists('..\vendor\runtime\OTA_113.apk')">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
@@ -116,6 +125,7 @@
     <WebUISource Include="..\frontend\vite.config.*" />
     <WebUISource Include="..\frontend\tsconfig*.json" />
     <WebUISource Include="..\frontend\index.html" />
+    <WebUISource Include="..\skills\violet-toolbox-flash\**\*.md" />
   </ItemGroup>
 
   <Target Name="BuildWebUI" BeforeTargets="Build"
@@ -132,6 +142,7 @@
     <ItemGroup>
       <_WebUiFiles Include="$(MSBuildProjectDirectory)\..\dist\webui\**\*" />
     </ItemGroup>
+    <RemoveDir Directories="$(OutDir)WebUIDist" />
     <Copy SourceFiles="@(_WebUiFiles)" DestinationFiles="@(_WebUiFiles->'$(OutDir)WebUIDist\%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" />
   </Target>
 
@@ -139,6 +150,7 @@
     <ItemGroup>
       <_WebUiPublishFiles Include="$(MSBuildProjectDirectory)\..\dist\webui\**\*" />
     </ItemGroup>
+    <RemoveDir Directories="$(PublishDir)WebUIDist" />
     <Copy SourceFiles="@(_WebUiPublishFiles)" DestinationFiles="@(_WebUiPublishFiles->'$(PublishDir)WebUIDist\%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" />
   </Target>
 

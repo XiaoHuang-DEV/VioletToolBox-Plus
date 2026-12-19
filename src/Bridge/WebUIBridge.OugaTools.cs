@@ -68,8 +68,8 @@ namespace WpfApp1
             if (missingCore.Count > 0)
             {
                 throw new InvalidOperationException(
-                    $"修复 FastbootD 缺少核心分区镜像: {string.Join(", ", missingCore)}。" +
-                    "请使用与设备同版本的全量包，不得跨版本混用。");
+                    $"修复 FastbootD 缺少核心分区镜像：{string.Join(", ", missingCore)}；" +
+                    "请使用与设备同版本的全量包，不得跨版本混用");
             }
 
             var cts = RegisterLongTaskCts(ref _ougaToolCts, rejectIfActive: true);
@@ -113,6 +113,9 @@ namespace WpfApp1
                         FastbootExe, $"-s {serial} getvar product", timeoutSeconds: 20, cancellationToken: ct);
                     VerifyOugaProductBinding(
                         FixFastbootDImageResolver.CorePartitions, expectedProduct, pcode == 0, pout + "\n" + perr);
+                    var (ulCode, ulOut, ulErr) = await RunProcessAsync(
+                        FastbootExe, $"-s {serial} getvar unlocked", timeoutSeconds: 20, cancellationToken: ct);
+                    VerifyFastbootUnlocked(ulCode == 0, (ulOut + "\n" + ulErr).Trim());
                     LogEvent("ouga", "info", $"机型核对通过: {expectedProduct}");
 
                     // Resolve every target against the live partition table before the first
@@ -122,7 +125,7 @@ namespace WpfApp1
                         FastbootExe, $"-s {serial} getvar all", timeoutSeconds: 30, cancellationToken: ct);
                     var available = OugaPartitionResolver.ParsePartitionNames((gout + "\n" + gerr).Trim());
                     if (available.Count == 0)
-                        throw new InvalidOperationException("无法读取设备分区表（getvar all 为空），已拒绝盲刷。");
+                        throw new InvalidOperationException("无法读取设备分区表（getvar all 为空），已拒绝盲刷");
 
                     var flashTargets = new List<(string Target, FixFastbootDImage Image)>();
                     foreach (var image in resolution.Resolved)
@@ -140,7 +143,7 @@ namespace WpfApp1
                     }
 
                     if (flashTargets.Count == 0)
-                        throw new InvalidOperationException("没有可写入的修复目标分区，已拒绝执行。");
+                        throw new InvalidOperationException("没有可写入的修复目标分区，已拒绝执行");
                     LogEvent("ouga", "info",
                         $"写入目标（{flashTargets.Count} 个）: {string.Join(", ", flashTargets.Select(t => t.Target))}");
 
@@ -149,11 +152,20 @@ namespace WpfApp1
                         ct.ThrowIfCancellationRequested();
                         await EnsureFastbootTargetAsync(serial, ct);
                         var file = BridgePathPolicy.EnsureRegularFile(image.FilePath, image.Partition);
+                        var imageSize = (ulong)new FileInfo(file).Length;
+                        if (imageSize == 0)
+                            throw new InvalidOperationException($"修复镜像为空文件，已拒绝刷写: {Path.GetFileName(file)}");
+                        var partitionSizeText = await VfFastbootGetvarAsync(serial, $"partition-size:{target}");
+                        if (!TryParseFastbootSize(partitionSizeText, out var partitionSize) || partitionSize == 0)
+                            throw new InvalidOperationException($"无法读取分区 {target} 的容量，已拒绝写入");
+                        if (imageSize > partitionSize)
+                            throw new InvalidOperationException(
+                                $"镜像大小 {imageSize} 字节超过分区 {target} 容量 {partitionSize} 字节，已拒绝写入");
                         LogEvent("ouga", "info", $"flash {target} <- {Path.GetFileName(file)}");
                         await RunFastbootCheckedAsync(serial, $"flash {target} \"{file}\"", $"刷写 {target}", ct: ct);
                     }
 
-                    LogEvent("ouga", "info", "关键分区已写入设备，正在重启到 fastbootd...");
+                    LogEvent("ouga", "info", "关键分区已写入设备，正在重启到 fastbootd");
                     await RunFastbootCheckedAsync(serial, "reboot fastboot", "重启到 fastbootd", optional: true, ct: ct);
 
                     PushEventSafe("ouga.done", new { ok = true, operationId, operation = tail.Operation, epoch = tail.Epoch, platform = resolution.Platform.ToString() });
@@ -165,7 +177,7 @@ namespace WpfApp1
                 }
                 catch (Exception ex)
                 {
-                    LogEvent("ouga", "error", "修复 FastbootD 失败: " + ex);
+                    LogEvent("ouga", "error", "修复 FastbootD 失败:" + ex);
                     PushEventSafe("ouga.done", new { ok = false, error = BridgeErrorText.Sanitize(ex.Message), operationId, operation = tail.Operation, epoch = tail.Epoch });
                 }
                 finally
@@ -249,7 +261,7 @@ namespace WpfApp1
 
             var rootCheck = await RunProcessAsync(_adbExe, "shell \"su -c 'echo root_check'\"", timeoutSeconds: 15, cancellationToken: ct);
             if (!rootCheck.Out.Contains("root_check"))
-                throw new InvalidOperationException("ROOT 权限未授予（请在手机上允许 su 弹窗），无法回读 xbl_config");
+                throw new InvalidOperationException("ROOT 权限未授予（请在手机上确认 su 授权请求），无法回读 xbl_config");
 
             var candidates = new[] { "xbl_config", "xbl_config_a", "xbl_config_b", "xbl_a", "xbl_b" };
             var tempRemote = "/data/local/tmp/violet_arb_xbl_config.bin";
@@ -299,7 +311,7 @@ namespace WpfApp1
             var series = Str(args, "series");
             var device = Str(args, "device");
             if (string.IsNullOrWhiteSpace(brand) || string.IsNullOrWhiteSpace(series) || string.IsNullOrWhiteSpace(device))
-                throw new InvalidOperationException("自动救砖需要 brand / series / device 机型参数");
+                throw new InvalidOperationException("自动恢复需要 brand / series / device 机型参数");
 
             var cts = RegisterLongTaskCts(ref _ougaToolCts, rejectIfActive: true);
             var ct = cts.Token;
@@ -316,7 +328,7 @@ namespace WpfApp1
                     gateAcquired = true;
 
                     // 1) Cloud after-sales version list; semver + track preference pick (reuses OUGA-20 selector).
-                    LogEvent("ouga", "info", $"[{brand}/{series}/{device}] 查询云端售后包版本...");
+                    LogEvent("ouga", "info", $"[{brand}/{series}/{device}] 查询云端售后包版本");
                     var versionsJson = await GetBoundedStringAsync(
                         BridgeHttp, $"{RomApiBase}/versions?packageType=afterSales&brand={Esc(brand)}&series={Esc(series)}&device={Esc(device)}");
                     var versions = new List<string>();
@@ -395,7 +407,7 @@ namespace WpfApp1
                         ["file"] = e.FilePath
                     }).ToList();
 
-                    LogEvent("ouga", "info", $"解包完成，共 {catalog.Count} 个分区，进入 FastbootD 刷写流程...");
+                    LogEvent("ouga", "info", $"解包完成，共 {catalog.Count} 个分区，进入 FastbootD 刷写流程");
                     var flashArgs = BuildFlashArgs(brand, series, device, latestVersion, extractDir, partitions, fbdMode: true, autoReboot: true);
                     // Hand the flash our own operation id: the page is already waiting on it,
                     // and only the flash body knows the real outcome. Reporting a done event
@@ -404,12 +416,12 @@ namespace WpfApp1
                 }
                 catch (OperationCanceledException)
                 {
-                    LogEvent("ouga", "warn", "自动救砖已取消");
+                    LogEvent("ouga", "warn", "自动恢复已取消");
                     PushEventSafe("ouga.done", new { ok = false, error = "已取消", operationId, operation = tail.Operation, epoch = tail.Epoch });
                 }
                 catch (Exception ex)
                 {
-                    LogEvent("ouga", "error", "自动救砖失败: " + ex);
+                    LogEvent("ouga", "error", "自动恢复失败：" + ex);
                     PushEventSafe("ouga.done", new { ok = false, error = BridgeErrorText.Sanitize(ex.Message), operationId, operation = tail.Operation, epoch = tail.Epoch });
                 }
                 finally

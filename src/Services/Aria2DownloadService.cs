@@ -153,7 +153,7 @@ namespace SmartTool
 
             string fullOutputPath = Path.GetFullPath(outputPath);
             string outputDirectory = Path.GetDirectoryName(fullOutputPath)
-                ?? throw new InvalidOperationException("下载文件的保存目录无效。");
+                ?? throw new InvalidOperationException("下载文件的保存目录无效");
             string outputFileName = Path.GetFileName(fullOutputPath);
             Directory.CreateDirectory(outputDirectory);
 
@@ -207,7 +207,7 @@ namespace SmartTool
                     {
                         return new Aria2DownloadResult
                         {
-                            ErrorMessage = "aria2c 进程启动失败"
+                            ErrorMessage = "下载组件启动失败"
                         };
                     }
 

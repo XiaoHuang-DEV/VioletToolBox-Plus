@@ -9,6 +9,7 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
+using OplusEdlTool.Services;
 using Payload_Dumper_C_.Core;
 using VioletToolBox.Core;
 
@@ -74,7 +75,7 @@ namespace WpfApp1
             var (_, out_, _) = await RunProcessAsync(_adbExe, "devices", timeoutSeconds: 15);
             var serials = ParseAdbSerials(out_);
             if (!serials.Contains(serial))
-                return new { ok = false, error = "所选设备未连接，请刷新设备列表后重试。" };
+                return new { ok = false, error = "所选设备未连接，请刷新设备列表后重试" };
             _selectedAdbSerial = serial;
             return new { ok = true, serial = (string?)serial };
         }
@@ -138,7 +139,7 @@ namespace WpfApp1
             var gateAcquired = false;
             CancellationTokenSource? commandCts = null;
             if (!await TryAcquireDeviceOperationGateAsync())
-                return new { ok = false, reason = "busy", message = "有其它设备操作在进行，请等待当前操作完成后再试。" };
+                return new { ok = false, reason = "busy", message = "有其它设备操作在进行，请等待当前操作完成后再试" };
             gateAcquired = true;
             try
             {
@@ -188,17 +189,17 @@ namespace WpfApp1
         {
             var gateAcquired = false;
             if (!await TryAcquireDeviceOperationGateAsync())
-                return new { ok = false, reason = "busy", message = "有其它设备操作在进行，请等待当前操作完成后再试。" };
+                return new { ok = false, reason = "busy", message = "有其它设备操作在进行，请等待当前操作完成后再试" };
             gateAcquired = true;
             try
             {
-                LogEvent("basic", "info", "正在重启 ADB 服务（kill-server → start-server）...");
+                LogEvent("basic", "info", "正在重启 ADB 服务（kill-server → start-server）");
                 var (_, ko, ke) = await RunProcessAsync(_adbExe, "kill-server", timeoutSeconds: 15);
                 LogEvent("basic", "info", (ko + ke).Trim());
                 var (_, so, se) = await RunProcessAsync(_adbExe, "start-server", timeoutSeconds: 15);
                 LogEvent("basic", "info", (so + se).Trim());
                 var (d1, dout, _) = await RunProcessAsync(_adbExe, "devices", timeoutSeconds: 15);
-                LogEvent("basic", d1 == 0 ? "success" : "error", "ADB 服务已就绪: " + dout.Trim());
+                LogEvent("basic", d1 == 0 ? "success" : "error", "ADB 服务已就绪:" + dout.Trim());
 
                 // Rooted repair sequence: rebuild /data/local/tmp with 777 and the
                 // shell_data_file SELinux context (upstream FixAdbButton_Click). Runs
@@ -244,7 +245,7 @@ namespace WpfApp1
             RequireConfirm(args, "BASIC-USB-CONFIG");
             var gateAcquired = false;
             if (!await TryAcquireDeviceOperationGateAsync())
-                return new { ok = false, reason = "busy", message = "有其它设备操作在进行，请等待当前操作完成后再试。" };
+                return new { ok = false, reason = "busy", message = "有其它设备操作在进行，请等待当前操作完成后再试" };
             gateAcquired = true;
             try
             {
@@ -263,7 +264,7 @@ namespace WpfApp1
                     svcOk = code == 0;
                 }
                 var text = sb.ToString().Trim();
-                LogEvent("basic", svcOk ? "success" : "error", "切换 MTP+ADB: " + (string.IsNullOrEmpty(text) ? "ok" : text));
+                LogEvent("basic", svcOk ? "success" : "error", "切换 MTP+ADB:" + (string.IsNullOrEmpty(text) ? "ok" : text));
                 return new { ok = svcOk, @out = text };
             }
             finally
@@ -296,7 +297,7 @@ namespace WpfApp1
             RequireConfirm(args, "BASIC-USB-CONFIG");
             var gateAcquired = false;
             if (!await TryAcquireDeviceOperationGateAsync())
-                return new { ok = false, reason = "busy", message = "有其它设备操作在进行，请等待当前操作完成后再试。" };
+                return new { ok = false, reason = "busy", message = "有其它设备操作在进行，请等待当前操作完成后再试" };
             gateAcquired = true;
             try
             {
@@ -341,7 +342,7 @@ namespace WpfApp1
                 }
                 var success = failed == 0;
                 LogEvent("basic", success ? "success" : "error",
-                    $"小米 USB 安全设置命令{(success ? "已执行" : "存在失败")}:\n{sb}");
+                    $"小米 USB 安全设置命令{(success ?"已执行" : "存在失败")}:\n{sb}");
                 return new { ok = success, @out = sb.ToString() };
             }
             finally
@@ -412,7 +413,7 @@ namespace WpfApp1
             var cts = new CancellationTokenSource();
             _basicCts.Replace(cts);
             if (!_basicCts.TryGetToken(out var ct))
-                throw new InvalidOperationException("任务槽已关闭，请重试");
+                throw new InvalidOperationException("任务通道已关闭，请重试");
             _ = LongTaskCancelHelper.RunDetachedBodyAsync(async ct =>
             {
                 ct.ThrowIfCancellationRequested();
@@ -428,18 +429,18 @@ namespace WpfApp1
                     var remote = $"/sdcard/violet_part_{safeName}.img";
                     try
                     {
-                        LogEvent("basic", "info", $"定位分区 {partition} 块设备...");
+                        LogEvent("basic", "info", $"定位分区 {partition} 块设备");
                         var (_, lout, _) = await RunAdbAsync(serial, $"{prefix} \"ls -l /dev/block/by-name/{partition} 2>/dev/null || ls -l /dev/block/bootdevice/by-name/{partition}\"", cancellationToken: ct, timeoutSeconds: 15);
                         var dev = Regex.Match(lout, @"(/dev/block/\S+)\s*$", RegexOptions.Multiline).Groups[1].Value.Trim();
                         if (string.IsNullOrEmpty(dev)) throw new InvalidOperationException($"未找到分区 {partition} 的块设备");
                         if (!BridgePathPolicy.IsSafeDevicePath(dev))
                             throw new InvalidOperationException($"块设备路径非法，已拒绝: {dev}");
-                        LogEvent("basic", "info", $"块设备: {dev}，开始 dd 回读...");
+                        LogEvent("basic", "info", $"块设备: {dev}，开始 dd 回读");
                         var (dc, dout, de) = await RunAdbAsync(serial, $"{prefix} \"dd if={dev} of={remote} bs=4M\"", cancellationToken: ct, timeoutSeconds: 0);
-                        if (dc != 0) throw new InvalidOperationException("dd 回读失败: " + (dout + de).Trim());
-                        LogEvent("basic", "info", $"拉取到本地 {destDir}...");
+                        if (dc != 0) throw new InvalidOperationException("dd 回读失败:" + (dout + de).Trim());
+                        LogEvent("basic", "info", $"拉取到本地 {destDir}");
                         var (pc, pout, pe) = await RunAdbAsync(serial, $"pull \"{remote}\" \"{outputPath}\"", cancellationToken: ct, timeoutSeconds: 0);
-                        if (pc != 0) throw new InvalidOperationException("pull 失败: " + (pout + pe).Trim());
+                        if (pc != 0) throw new InvalidOperationException("pull 失败:" + (pout + pe).Trim());
                         if (!File.Exists(outputPath) || new FileInfo(outputPath).Length == 0)
                             throw new InvalidOperationException("回读镜像为空或未产出，提取失败");
                         LogEvent("basic", "success", $"分区 {partition} 已回读 -> {outputPath}");
@@ -464,7 +465,7 @@ namespace WpfApp1
                 }
                 catch (Exception ex)
                 {
-                    LogEvent("basic", "error", "回读失败: " + ex);
+                    LogEvent("basic", "error", "回读失败:" + ex);
                     PushEventSafe("basic.done", new { ok = false, subOperation = "read-partition", error = BridgeErrorText.Sanitize(ex.Message) });
                 }
                 finally
@@ -493,7 +494,7 @@ namespace WpfApp1
             var cts = new CancellationTokenSource();
             _basicCts.Replace(cts);
             if (!_basicCts.TryGetToken(out var ct))
-                throw new InvalidOperationException("任务槽已关闭，请重试");
+                throw new InvalidOperationException("任务通道已关闭，请重试");
             _ = LongTaskCancelHelper.RunDetachedBodyAsync(async ct =>
             {
                 ct.ThrowIfCancellationRequested();
@@ -507,18 +508,18 @@ namespace WpfApp1
                     serial = await RequireSingleAdbSerialAsync();
                     var prefix = await AdbRootPrefixAsync(serial);
                     var remote = "/sdcard/violet_gpt.bin";
-                    LogEvent("basic", "info", "定位 GPT 分区...");
+                    LogEvent("basic", "info", "定位 GPT 分区");
                     var (_, gout, _) = await RunAdbAsync(serial, $"{prefix} \"ls -l /dev/block/by-name/gpt 2>/dev/null || ls -l /dev/block/bootdevice/by-name/gpt 2>/dev/null\"", cancellationToken: ct, timeoutSeconds: 15);
                     var gptDev = Regex.Match(gout, @"(/dev/block/\S+)\s*$", RegexOptions.Multiline).Groups[1].Value.Trim();
                     if (!string.IsNullOrEmpty(gptDev) && !BridgePathPolicy.IsSafeDevicePath(gptDev))
                         throw new InvalidOperationException($"块设备路径非法，已拒绝: {gptDev}");
                     if (!string.IsNullOrEmpty(gptDev))
                     {
-                        LogEvent("basic", "info", "正在备份 GPT 分区...");
+                        LogEvent("basic", "info", "正在备份 GPT 分区");
                         var (dc, dout, de) = await RunAdbAsync(serial, $"{prefix} \"dd if={gptDev} of={remote} bs=4M\"", cancellationToken: ct, timeoutSeconds: 0);
-                        if (dc != 0) throw new InvalidOperationException("GPT 备份失败: " + (dout + de).Trim());
+                        if (dc != 0) throw new InvalidOperationException("GPT 备份失败:" + (dout + de).Trim());
                         var (pc, pout, pe) = await RunAdbAsync(serial, $"pull \"{remote}\" \"{gptPath}\"", cancellationToken: ct, timeoutSeconds: 0);
-                        if (pc != 0) throw new InvalidOperationException("pull 失败: " + (pout + pe).Trim());
+                        if (pc != 0) throw new InvalidOperationException("pull 失败:" + (pout + pe).Trim());
                         if (!File.Exists(gptPath) || new FileInfo(gptPath).Length == 0)
                             throw new InvalidOperationException("GPT 备份为空或未产出，备份失败");
                         LogEvent("basic", "success", $"GPT 已备份 -> {gptPath}");
@@ -545,7 +546,7 @@ namespace WpfApp1
                             LogEvent("basic", "info", $"GPT 回退探测 {candidate} 失败: {(qout + qerr).Trim()}");
                         }
                         if (diskDev == null)
-                            throw new InvalidOperationException("未能定位主块设备（sda/mmcblk0/mmcblk1），拒绝生成不完整的 GPT 备份。");
+                            throw new InvalidOperationException("未能定位主块设备（sda/mmcblk0/mmcblk1），拒绝生成不完整的 GPT 备份");
 
                         LogEvent("basic", "warn", $"未找到 gpt 分区，回退为读取主块设备 {diskDev} 的主 GPT + 末尾备份 GPT");
                         var (ssc, ssout, sserr) = await RunAdbAsync(serial, $"{prefix} \"blockdev --getss {diskDev}\"", cancellationToken: ct, timeoutSeconds: 15);
@@ -553,17 +554,17 @@ namespace WpfApp1
                             ? parsedSectorSize
                             : 512;
                         if (diskBytes < (long)sectorSize * 34)
-                            throw new InvalidOperationException("磁盘容量不足 34 个扇区，无法备份 GPT。");
+                            throw new InvalidOperationException("磁盘容量不足 34 个扇区，无法备份 GPT");
                         var totalSectors = diskBytes / sectorSize;
                         if (totalSectors < 34)
-                            throw new InvalidOperationException("磁盘扇区数不足，无法备份 GPT。");
+                            throw new InvalidOperationException("磁盘扇区数不足，无法备份 GPT");
                         var backupStart = totalSectors - 33;
                         var (pc, pout, pe) = await RunProcessAsync(_adbExe,
                             $"-s {serial} {prefix} \"dd if={diskDev} of=/sdcard/violet_gpt_primary.bin bs={sectorSize} count=34\"", cancellationToken: ct, timeoutSeconds: 0);
-                        if (pc != 0) throw new InvalidOperationException("备份主 GPT 失败: " + (pout + pe).Trim());
+                        if (pc != 0) throw new InvalidOperationException("备份主 GPT 失败:" + (pout + pe).Trim());
                         var (bc, bout, berr) = await RunProcessAsync(_adbExe,
                             $"-s {serial} {prefix} \"dd if={diskDev} of=/sdcard/violet_gpt_backup.bin bs={sectorSize} skip={backupStart} count=33\"", cancellationToken: ct, timeoutSeconds: 0);
-                        if (bc != 0) throw new InvalidOperationException("备份 GPT 备份表失败: " + (bout + berr).Trim());
+                        if (bc != 0) throw new InvalidOperationException("备份 GPT 备份表失败:" + (bout + berr).Trim());
                         var (p1, o1, e1) = await RunAdbAsync(serial, $"pull /sdcard/violet_gpt_primary.bin \"{gptPath}\"", cancellationToken: ct, timeoutSeconds: 0);
                         var (p2, o2, e2) = await RunAdbAsync(serial, $"pull /sdcard/violet_gpt_backup.bin \"{gptBackupPath}\"", cancellationToken: ct, timeoutSeconds: 0);
                         if (p1 != 0 || p2 != 0)
@@ -589,7 +590,7 @@ namespace WpfApp1
                 }
                 catch (Exception ex)
                 {
-                    LogEvent("basic", "error", "备份失败: " + ex);
+                    LogEvent("basic", "error", "备份失败:" + ex);
                     PushEventSafe("basic.done", new { ok = false, subOperation = "backup-gpt", error = BridgeErrorText.Sanitize(ex.Message) });
                 }
                 finally
@@ -674,7 +675,7 @@ namespace WpfApp1
             var cts = new CancellationTokenSource();
             _basicCts.Replace(cts);
             if (!_basicCts.TryGetToken(out var ct))
-                throw new InvalidOperationException("任务槽已关闭，请重试");
+                throw new InvalidOperationException("任务通道已关闭，请重试");
             var basicTail = DoneEventContract.Tail(DoneEventContract.OperationBasic);
             _ = LongTaskCancelHelper.RunDetachedBodyAsync(async ct =>
             {
@@ -686,6 +687,7 @@ namespace WpfApp1
                     gateAcquired = true;
                     var serial = await RequireSingleFastbootSerialAsync();
                     var optionalFailures = 0;
+                    VerifyPackageIntegrity(dir);
                     LogEvent("basic", "success", $"已连接设备 {serial}（fastboot）");
                     var prodOut = await ReadFastbootGetvarAsync(serial, "product", CancellationToken.None);
                     var product = Regex.Match(prodOut, @"product:\s*(\S+)", RegexOptions.IgnoreCase).Groups[1].Value;
@@ -694,7 +696,7 @@ namespace WpfApp1
                         !product.Equals(expectedProduct, StringComparison.OrdinalIgnoreCase))
                     {
                         throw new InvalidOperationException(
-                            $"机型校验失败：设备为 {(string.IsNullOrWhiteSpace(product) ? "(未知)" : product)}，期望 {expectedProduct}，已拒绝刷写");
+                            $"机型校验失败：设备为 {(string.IsNullOrWhiteSpace(product) ?"(未知)" : product)}，期望 {expectedProduct}，已拒绝刷写");
                     }
                     var slotOut = await ReadFastbootGetvarAsync(serial, "current-slot", CancellationToken.None);
                     var slot = Regex.Match(slotOut, @"current-slot:\s*([ab])", RegexOptions.IgnoreCase).Groups[1].Value.ToLowerInvariant();
@@ -757,7 +759,7 @@ namespace WpfApp1
                                 NormalizePartition(Path.GetFileNameWithoutExtension(i)), StringComparer.OrdinalIgnoreCase))
                             .ToList();
                         if (imgs.Count == 0)
-                            throw new InvalidOperationException("整包策略跳过全部分区，未执行刷写。");
+                            throw new InvalidOperationException("整包策略跳过全部分区，未执行刷写");
                     }
 
                     if (capacities.Count == 0)
@@ -774,9 +776,9 @@ namespace WpfApp1
                     else
                     {
                         if (romPolicy.Blocked)
-                            throw new InvalidOperationException(romPolicy.RejectReason ?? "整包策略拒绝刷写。");
+                            throw new InvalidOperationException(romPolicy.RejectReason ?? "整包策略拒绝刷写");
                     }
-                    LogEvent("basic", "info", $"发现 {imgs.Count} 个镜像，开始刷写（槽位: {(string.IsNullOrEmpty(slot) ? "auto" : slot)}）...");
+                    LogEvent("basic", "info", $"发现 {imgs.Count} 个镜像，开始刷写（槽位: {(string.IsNullOrEmpty(slot) ?"auto" : slot)}）...");
                     var idx = 0;
                     foreach (var img in imgs)
                     {
@@ -809,7 +811,7 @@ namespace WpfApp1
                     }
                     if (clearData)
                     {
-                        LogEvent("basic", "warn", "清除数据（erase userdata/metadata/frp）...");
+                        LogEvent("basic", "warn", "清除数据（erase userdata/metadata/frp）");
                         foreach (var p in new[] { "userdata", "metadata", "frp" })
                         {
                             ct.ThrowIfCancellationRequested();
@@ -823,20 +825,20 @@ namespace WpfApp1
                     }
                     if (lockBl)
                     {
-                        LogEvent("basic", "warn", "回锁 Bootloader...");
+                        LogEvent("basic", "warn", "回锁 Bootloader");
                         var (lc, lout, lerr) = await RunProcessAsync(FastbootExe, $"-s {serial} flashing lock", cancellationToken: ct);
                         if (lc != 0 || Regex.IsMatch(lout + lerr, @"FAIL|error", RegexOptions.IgnoreCase))
                         {
                             optionalFailures++;
-                            LogEvent("basic", "error", "回锁失败: " + (lout + lerr).Trim());
+                            LogEvent("basic", "error", "回锁失败:" + (lout + lerr).Trim());
                         }
                     }
-                    LogEvent("basic", "info", "重启设备...");
+                    LogEvent("basic", "info", "重启设备");
                     var (rc, rout, rerr) = await RunProcessAsync(FastbootExe, $"-s {serial} reboot", cancellationToken: ct);
                     if (rc != 0 || Regex.IsMatch(rout + rerr, @"FAIL|error", RegexOptions.IgnoreCase))
                     {
                         optionalFailures++;
-                        LogEvent("basic", "warn", "重启命令失败: " + (rout + rerr).Trim());
+                        LogEvent("basic", "warn", "重启命令失败:" + (rout + rerr).Trim());
                     }
                     if (optionalFailures == 0)
                     {
@@ -864,7 +866,7 @@ namespace WpfApp1
                 }
                 catch (Exception ex)
                 {
-                    LogEvent("basic", "error", "线刷失败: " + ex);
+                    LogEvent("basic", "error", "线刷失败:" + ex);
                     PushEventSafe("basic.done", new { ok = false, operation = basicTail.Operation, subOperation = "xiaomi-flash", epoch = basicTail.Epoch, error = BridgeErrorText.Sanitize(ex.Message) });
                 }
                 finally
@@ -966,7 +968,7 @@ namespace WpfApp1
                 }
                 catch (Exception ex)
                 {
-                    LogEvent("ouga", "error", "提取失败: " + ex);
+                    LogEvent("ouga", "error", "提取失败:" + ex);
                     PushEventSafe("ouga.done", new { ok = false, error = BridgeErrorText.Sanitize(ex.Message), operationId, operation = ougaTail.Operation, epoch = ougaTail.Epoch });
                 }
                 finally
@@ -1020,7 +1022,7 @@ namespace WpfApp1
                 var contentLength = response.Content.Headers.ContentLength;
                 if (contentLength.HasValue && contentLength.Value > MaxOugaDownloadBytes)
                     throw new InvalidOperationException(
-                        $"下载文件 {contentLength.Value} 字节超过上限 {MaxOugaDownloadBytes} 字节，已拒绝下载。");
+                        $"下载文件 {contentLength.Value} 字节超过上限 {MaxOugaDownloadBytes} 字节，已拒绝下载");
 
                 var fullPath = Path.GetFullPath(destination);
                 var root = Path.GetPathRoot(fullPath);
@@ -1030,7 +1032,7 @@ namespace WpfApp1
                     var reserve = contentLength ?? 512L * 1024 * 1024;
                     if (drive.AvailableFreeSpace < reserve + 64L * 1024 * 1024)
                         throw new InvalidOperationException(
-                            $"临时磁盘剩余空间不足（需要约 {reserve / 1048576.0:F1} MiB + 64 MiB 余量）。");
+                            $"临时磁盘剩余空间不足（需要约 {reserve / 1048576.0:F1} MiB + 64 MiB 余量）");
                 }
 
                 long total = 0;
@@ -1046,11 +1048,11 @@ namespace WpfApp1
                         total += read;
                         if (total > MaxOugaDownloadBytes)
                             throw new InvalidOperationException(
-                                $"下载数据超过上限 {MaxOugaDownloadBytes} 字节，已中止。");
+                                $"下载数据超过上限 {MaxOugaDownloadBytes} 字节，已中止");
                         await output.WriteAsync(buffer.AsMemory(0, read), ct);
                     }
                     if (contentLength.HasValue && total != contentLength.Value)
-                        throw new InvalidOperationException($"下载不完整：期望 {contentLength.Value} 字节，实际 {total} 字节。");
+                        throw new InvalidOperationException($"下载不完整：期望 {contentLength.Value} 字节，实际 {total} 字节");
                 }
                 catch
                 {

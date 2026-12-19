@@ -40,12 +40,7 @@ import {
   type DoneWatchdog,
 } from "../lib/awaitDone";
 import { clampPercent } from "../lib/percent";
-
-interface LogLine {
-  level: "info" | "success" | "warn" | "error";
-  text: string;
-  ts: number;
-}
+import { useLogLines, type LogLine } from "../lib/useLogLines";
 
 interface VfWaiter {
   id: number;
@@ -69,7 +64,7 @@ export default function VisualFlash() {
   const [partitions, setPartitions] = useState<VfPartition[]>([]);
   const [selectedKeys, setSelectedKeys] = useState<Selection>(new Set());
   const [search, setSearch] = useState("");
-  const [logs, setLogs] = useState<LogLine[]>([]);
+  const { logs, pushLog } = useLogLines();
   const [progress, setProgress] = useState(0);
   const [outputDir, setOutputDir] = useState("");
   const [xmlFiles, setXmlFiles] = useState<string[]>([]);
@@ -95,10 +90,6 @@ export default function VisualFlash() {
   const doneBufferRef = useRef(new DoneBuffer<VfDoneEvent>());
   const activeOperationRef = useRef<number | null>(null);
   const watchdogRef = useRef<DoneWatchdog | null>(null);
-
-  const pushLog = useCallback((level: LogLine["level"], text: string) => {
-    setLogs((current) => [...current.slice(-499), { level, text, ts: Date.now() }]);
-  }, []);
 
   const stopWatchdog = useCallback(() => {
     watchdogRef.current?.clear();
@@ -212,7 +203,8 @@ export default function VisualFlash() {
       setBusy(false);
       activeOperationRef.current = null;
       console.error(error);
-      pushLog("error", t("visualFlash.log.taskFailed", { label: successLabel }));
+      const detail = userMessage((error as Error).message) || t("visualFlash.log.unknownError");
+      pushLog("error", `${t("visualFlash.log.taskFailed", { label: successLabel })} (${detail})`);
     } finally {
       watchdog?.clear();
       if (watchdogRef.current === watchdog) watchdogRef.current = null;
@@ -233,8 +225,8 @@ export default function VisualFlash() {
         }
       } else if (event.method === "progress") {
         const payload = event.args as { percent?: number; operationId?: number } | null | undefined;
-        if (typeof payload?.operationId === "number" &&
-            activeOperationRef.current !== null &&
+        if (typeof payload?.operationId !== "number" ||
+            activeOperationRef.current === null ||
             payload.operationId !== activeOperationRef.current) {
           return;
         }
@@ -326,6 +318,9 @@ export default function VisualFlash() {
         ? t("visualFlash.log.readingAdbGpt")
         : t("visualFlash.log.readingFastbootTable"));
       const result = await api.vfReadTable(deviceMode);
+      if (!result.ok) {
+        throw new Error(userMessage(result.error || result.message) || t("visualFlash.log.unknownError"));
+      }
       setPartitions(result.partitions || []);
       setSelectedKeys(new Set());
       setSerial(result.serial || serial);
@@ -408,6 +403,9 @@ export default function VisualFlash() {
     setScriptLoading(true);
     try {
       const result = await api.vfParseScript(target, reapplySlotA ?? slotA);
+      if (!result.ok) {
+        throw new Error(userMessage(result.error || result.message) || t("visualFlash.log.unknownError"));
+      }
       setScriptPath(target);
       setScriptSteps(result.steps || []);
       const pre = new Set<number>();
@@ -451,6 +449,13 @@ export default function VisualFlash() {
     if (blocked.length > 0) {
       pushLog("error", t("visualFlash.error.blockedSteps", {
         list: blocked.map((step) => `#${step.index + 1} ${step.reason}`).join(t("common.stepSeparator")), 
+      }));
+      return;
+    }
+    const crcConflicts = optSkipCrc ? chosen.filter((step) => step.crcList) : [];
+    if (crcConflicts.length > 0) {
+      pushLog("error", t("visualFlash.error.crcConflict", {
+        list: crcConflicts.map((step) => `#${step.index + 1}`).join(t("common.listSeparator")),
       }));
       return;
     }

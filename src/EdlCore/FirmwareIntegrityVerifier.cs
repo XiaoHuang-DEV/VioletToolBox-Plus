@@ -112,6 +112,37 @@ namespace OplusEdlTool.Services
             return new Result(true, entries.Count, verified, errors);
         }
 
+
+        /// <summary>
+        /// Builds a deterministic SHA-256 fingerprint over every regular file in the package
+        /// (relative path, length and content, ordered by path). Used as an audit trail when
+        /// the official manifest is absent, so manifest-less packages are no longer silently
+        /// skipped while retaining compatibility with existing packages.
+        /// </summary>
+        public static string ComputeFingerprint(string packageRoot)
+        {
+            var root = ResolvePackageRoot(packageRoot);
+            if (!Directory.Exists(root)) return "sha256:missing-package";
+            var files = Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories)
+                .Where(path => !Path.GetFileName(path).Equals(ManifestName, StringComparison.OrdinalIgnoreCase))
+                .Select(path => (Full: path, Relative: Path.GetRelativePath(root, path).Replace('\\', '/')))
+                .OrderBy(item => item.Relative, StringComparer.Ordinal)
+                .ToList();
+            using var aggregate = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+            var buffer = new byte[1024 * 128];
+            foreach (var (full, relative) in files)
+            {
+                var info = new FileInfo(full);
+                var header = Encoding.UTF8.GetBytes($"{relative}\0{info.Length}\0");
+                aggregate.AppendData(header);
+                using var stream = new FileStream(full, FileMode.Open, FileAccess.Read, FileShare.Read);
+                int read;
+                while ((read = stream.Read(buffer, 0, buffer.Length)) > 0)
+                    aggregate.AppendData(buffer, 0, read);
+            }
+            return "sha256:" + Convert.ToHexString(aggregate.GetHashAndReset()).ToLowerInvariant();
+        }
+
         public static bool HasManifest(string packageRoot)
         {
             if (string.IsNullOrWhiteSpace(packageRoot)) return false;

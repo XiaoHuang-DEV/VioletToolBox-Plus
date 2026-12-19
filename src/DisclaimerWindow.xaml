@@ -220,7 +220,7 @@
                                FontSize="22"
                                FontWeight="Bold"
                                Foreground="{StaticResource TextPrimaryBrush}" />
-                    <TextBlock Text="VioletToolBox 可直接读写设备分区。请在开始使用前完整阅读以下条款。"
+                    <TextBlock Text="VioletToolBox 可读写设备分区，使用前请完整阅读以下条款"
                                FontSize="13"
                                Foreground="{StaticResource TextSecondaryBrush}"
                                TextWrapping="Wrap"
@@ -246,7 +246,7 @@
                                        VerticalAlignment="Top"
                                        Margin="0,1,10,0" />
                             <TextBlock Grid.Column="1"
-                                       Text="刷机有风险。任何写入设备的操作都可能造成不可逆的数据丢失，请务必先完成备份。"
+                                       Text="刷机存在风险，任何写入操作均可能导致不可逆的数据丢失，请预先完成备份"
                                        FontSize="13"
                                        Foreground="{StaticResource TextPrimaryBrush}"
                                        TextWrapping="Wrap"
@@ -254,21 +254,21 @@
                         </Grid>
                     </Border>
 
-                    <TextBlock Style="{StaticResource SectionTitle}" Text="1. 刷机风险由你自行承担" />
+                    <TextBlock Style="{StaticResource SectionTitle}" Text="1. 操作风险" />
                     <TextBlock Style="{StaticResource SectionBody}"
-                               Text="本工具提供 Fastboot、TWRP、ADB、EDL、分区读写、Super 修复与模块安装等直接操作设备的能力。刷写、擦除、解锁、Root 或修复分区可能导致数据丢失、系统无法启动、设备变砖或失去官方保修。请先备份重要数据，并确认固件与镜像来源可信。" />
+                               Text="本工具提供 Fastboot、TWRP、ADB、EDL、分区读写、Super 修复与模块安装等设备操作功能；刷写、擦除、解锁、Root 或修复分区可能导致数据丢失、系统无法启动、设备无法开机或失去官方保修；操作前请备份重要数据，并确认固件与镜像来源可信" />
 
-                    <TextBlock Style="{StaticResource SectionTitle}" Text="2. 仅用于你拥有或已获授权的设备" />
+                    <TextBlock Style="{StaticResource SectionTitle}" Text="2. 适用设备范围" />
                     <TextBlock Style="{StaticResource SectionBody}"
-                               Text="请勿将本工具用于破解他人设备、绕过安全保护或侵犯他人隐私。使用本工具时，你应遵守所在地法律法规、设备厂商的服务条款与保修政策。" />
+                               Text="本工具仅限用于本人拥有或已获明确授权的设备，不得用于破解他人设备、绕过安全保护或侵犯他人隐私；使用时应遵守所在地法律法规及设备厂商的服务条款与保修政策" />
 
                     <TextBlock Style="{StaticResource SectionTitle}" Text="3. 无担保与责任限制" />
                     <TextBlock Style="{StaticResource SectionBody}"
-                               Text="本工具按「现状」提供，不附带任何明示或暗示的担保，包括适销性、特定用途适用性与不侵权担保。在法律允许的最大范围内，开发者与贡献者不对因使用或无法使用本工具造成的设备损坏、数据丢失、经济损失或其他后果承担责任。" />
+                               Text="本工具按「现状」提供，不附带任何明示或暗示的担保，包括适销性、特定用途适用性与不侵权担保；在法律允许的最大范围内，开发者与贡献者对因使用或无法使用本工具造成的设备损坏、数据丢失、经济损失或其他后果不承担责任" />
 
                     <TextBlock Style="{StaticResource SectionTitle}" Text="4. 开源许可" />
                     <TextBlock Style="{StaticResource SectionBody}"
-                               Text="本项目基于 GNU General Public License v3.0 发布，派生自 Smart-Paocai/VioletToolBox。你可以依照许可证条款使用、修改与分发本程序，许可证全文见项目根目录的 LICENSE 文件。" />
+                               Text="本项目基于 GNU General Public License v3.0 发布，派生自 Smart-Paocai/VioletToolBox；使用者可依照许可证条款使用、修改与分发本程序，许可证全文见项目根目录的 LICENSE 文件" />
                 </StackPanel>
             </ScrollViewer>
 
@@ -283,7 +283,7 @@
                         <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
                     <TextBlock Grid.Column="0"
-                               Text="继续使用即表示你已阅读并同意上述条款。"
+                               Text="继续使用即视为已阅读并同意上述条款"
                                FontSize="12"
                                Foreground="{StaticResource TextMutedBrush}"
                                TextWrapping="Wrap"

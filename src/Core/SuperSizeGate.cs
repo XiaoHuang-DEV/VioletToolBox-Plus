@@ -43,11 +43,11 @@ public static class SuperSizeGate
     {
         if (SizesMatch(imageSize, deviceSuperSize)) return null;
         if (deviceSuperSize == 0)
-            return "设备未报告 super 分区容量，拒绝刷写（fail-closed）。";
+            return "设备未报告 super 分区容量，拒绝刷写（fail-closed）";
         if (exemption is null || !exemption.IsValid)
         {
             return $"设备 Super 容量 0x{deviceSuperSize:X} 与镜像 0x{imageSize:X} 不一致，已阻止刷写；" +
-                   "豁免必须输入强确认词 SUPER-MISMATCH 并记录机型与容量。";
+                   "豁免必须输入强确认词 SUPER-MISMATCH 并记录机型与容量";
         }
 
         return null;

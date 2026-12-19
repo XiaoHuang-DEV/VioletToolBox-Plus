@@ -35,12 +35,7 @@ import {
 import { twrpWatchdogBudget, type TwrpWatchdogOp } from "../lib/twrpWatchdog";
 import ConfirmDialog, { ConfirmSpec } from "../components/ConfirmDialog";
 import { useI18n, type I18nKey } from "../i18n";
-
-interface LogLine {
-  level: "info" | "success" | "warn" | "error";
-  text: string;
-  ts: number;
-}
+import { useLogLines } from "../lib/useLogLines";
 
 interface TwrpDoneEvent {
   ok?: boolean;
@@ -70,7 +65,7 @@ export default function Android() {
   const [dev, setDev] = useState<DeviceInfo>(EMPTY_DEVICE);
   const [paths, setPaths] = useState<ToolPaths | null>(null);
   const [running, setRunning] = useState(false);
-  const [logs, setLogs] = useState<LogLine[]>([]);
+  const { logs, pushLog, clearLogs } = useLogLines();
   const logRef = useRef<HTMLDivElement>(null);
   // TWRP partition operation state.
   const [twrpParts, setTwrpParts] = useState<string[]>([]);
@@ -80,10 +75,6 @@ export default function Android() {
   const twrpActiveRef = useRef<number | null>(null);
   const twrpDoneBufferRef = useRef<DoneBuffer<TwrpDoneEvent>>(new DoneBuffer());
   const twrpWatchdogRef = useRef<DoneWatchdog | null>(null);
-
-  const pushLog = useCallback((level: LogLine["level"], text: string) => {
-    setLogs((l) => [...l.slice(-499), { level, text, ts: Date.now() }]);
-  }, []);
 
   useEffect(() => {
     logRef.current?.scrollTo({ top: logRef.current.scrollHeight });
@@ -630,7 +621,7 @@ export default function Android() {
               size="sm"
               isIconOnly
               aria-label={t("android.log.clearAria")}
-              onPress={() => setLogs([])}
+              onPress={() => clearLogs()}
             >
               <Trash2 size={14} />
             </Button><Tooltip.Content><p>{t("android.log.clearTooltip")}</p></Tooltip.Content></Tooltip>

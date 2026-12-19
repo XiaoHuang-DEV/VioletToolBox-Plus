@@ -162,14 +162,14 @@ public static class LpMetadataParser
     {
         uint structSize = BitConverter.ToUInt32(geomData, 4);
         if (structSize < 52 || structSize > geomData.Length)
-            throw new InvalidDataException("LP geometry struct_size is invalid.");
+            throw new InvalidDataException("LP geometry struct_size is invalid");
 
         var raw = geomData.AsSpan(0, (int)structSize).ToArray();
         var expected = raw.AsSpan(8, 32).ToArray();
         raw.AsSpan(8, 32).Clear();
         var actual = SHA256.HashData(raw);
         if (!CryptographicOperations.FixedTimeEquals(expected, actual))
-            throw new InvalidDataException("LP geometry SHA-256 checksum mismatch.");
+            throw new InvalidDataException("LP geometry SHA-256 checksum mismatch");
     }
 
     private static void ValidateHeaderAndTablesChecksum(byte[] metaData, uint headerSize, uint tablesSize)
@@ -179,13 +179,13 @@ public static class LpMetadataParser
         header.AsSpan(12, 32).Clear();
         var actualHeader = SHA256.HashData(header);
         if (!CryptographicOperations.FixedTimeEquals(expectedHeader, actualHeader))
-            throw new InvalidDataException("LP metadata header SHA-256 checksum mismatch.");
+            throw new InvalidDataException("LP metadata header SHA-256 checksum mismatch");
 
         var tables = metaData.AsSpan((int)headerSize, (int)tablesSize);
         var expectedTables = metaData.AsSpan(48, 32).ToArray();
         var actualTables = SHA256.HashData(tables);
         if (!CryptographicOperations.FixedTimeEquals(expectedTables, actualTables))
-            throw new InvalidDataException("LP metadata tables SHA-256 checksum mismatch.");
+            throw new InvalidDataException("LP metadata tables SHA-256 checksum mismatch");
     }
 
     private static (uint offset, uint numEntries, uint entrySize) ReadTableDesc(byte[] data, int pos)

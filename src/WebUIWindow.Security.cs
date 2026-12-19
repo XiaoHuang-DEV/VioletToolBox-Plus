@@ -30,7 +30,7 @@ namespace WpfApp1
         private void ConfigureWebViewSecurity()
         {
             if (WebView.CoreWebView2 is null)
-                throw new InvalidOperationException("WebView2 core is not initialized.");
+                throw new InvalidOperationException("WebView2 core is not initialized");
 
             WebView.CoreWebView2.NavigationStarting += (_, e) =>
             {

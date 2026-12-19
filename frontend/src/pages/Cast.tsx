@@ -35,11 +35,7 @@ import { api, onHostEvent } from "../lib/api";
 import type { DeviceInfo } from "../lib/api";
 import { userMessage } from "../lib/userMessage";
 import { useI18n, type I18nKey } from "../i18n";
-
-interface LogLine {
-  level: "info" | "success" | "warn" | "error";
-  text: string;
-}
+import { useLogLines, type LogLine } from "../lib/useLogLines";
 
 // Mirror window size tiers: 90%=972 / 80%=864 / 70%=756 / 60%=648.
 const SIZE_OPTIONS: { value: string; label?: string; labelKey?: I18nKey; maxSize: number }[] = [
@@ -57,8 +53,7 @@ const ORIENTATIONS: { value: string; labelKey: I18nKey }[] = [
 ];
 
 // Custom window-title fields: the backend MirrorTitleBuilder joins selected parts
-// in this fixed order. Battery level has no device source, so its value stays empty
-// and the part is skipped rather than faked.
+// in this fixed order. Empty values are skipped rather than faked.
 const TITLE_FIELDS: { key: string; labelKey: I18nKey; value: (d: DeviceInfo) => string }[] = [
   { key: "deviceCode", labelKey: "cast.field.deviceCode", value: (d) => d.deviceCode },
   { key: "androidVersion", labelKey: "cast.field.androidVersion", value: (d) => d.androidVersion },
@@ -68,7 +63,7 @@ const TITLE_FIELDS: { key: string; labelKey: I18nKey; value: (d: DeviceInfo) => 
   { key: "buildInfo", labelKey: "cast.field.buildInfo", value: (d) => d.versionInfo },
   { key: "unlock", labelKey: "cast.field.unlock", value: (d) => d.unlockStatus },
   { key: "batteryTemp", labelKey: "cast.field.batteryTemp", value: (d) => (d.batteryTemp > 0 ? `${d.batteryTemp}℃` : "") },
-  { key: "batteryLevel", labelKey: "cast.field.batteryLevel", value: () => "" },
+  { key: "batteryLevel", labelKey: "cast.field.batteryLevel", value: (d) => (d.batteryLevel > 0 ? `${d.batteryLevel}%` : "") },
   { key: "storage", labelKey: "cast.field.storage", value: (d) => (d.storageUsedPercent > 0 ? `${d.storageUsedPercent}%` : "") },
 ];
 
@@ -86,17 +81,14 @@ export default function Cast() {
   const [topmost, setTopmost] = useState(false);
   const [orientation, setOrientation] = useState("0");
   const [autoReconnect, setAutoReconnect] = useState(false);
+  const [autoMirror, setAutoMirror] = useState(false);
   const [titleFields, setTitleFields] = useState<Set<string>>(new Set());
   const [starting, setStarting] = useState(false);
   const [running, setRunning] = useState(false);
   const [shooting, setShooting] = useState(false);
   const [toolsOk, setToolsOk] = useState<boolean | null>(null);
-  const [logs, setLogs] = useState<LogLine[]>([]);
+  const { logs, pushLog, clearLogs } = useLogLines();
   const logRef = useRef<HTMLDivElement>(null);
-
-  const pushLog = useCallback((level: LogLine["level"], text: string) => {
-    setLogs((l) => [...l.slice(-499), { level, text }]);
-  }, []);
 
   useEffect(() => {
     logRef.current?.scrollTo({ top: logRef.current.scrollHeight });
@@ -143,37 +135,45 @@ export default function Cast() {
     });
   }, [pushLog, t]);
 
+  const customSizeValid = () => {
+    if (sizeOption !== "custom") return true;
+    const w = parseInt(customW, 10);
+    const h = parseInt(customH, 10);
+    return !!w && !!h && w > 0 && h > 0;
+  };
+
+  // Parameters shared by manual start and the auto-mirror watchdog.
+  const buildMirrorParams = (serial: string) => ({
+    serial,
+    bitrateMbps: bitrate,
+    maxFps,
+    maxSize: SIZE_OPTIONS.find((o) => o.value === sizeOption)?.maxSize ?? 972,
+    windowWidth: sizeOption === "custom" ? parseInt(customW, 10) : null,
+    windowHeight: sizeOption === "custom" ? parseInt(customH, 10) : null,
+    clipboardSync,
+    stayAwake,
+    fullscreen,
+    topmost,
+    captureOrientation: parseInt(orientation, 10),
+    titleFields: buildTitleFields(),
+  });
+
   const startMirror = async () => {
     if (starting || running) return;
     if (!dev?.connected || !dev.serial) {
       pushLog("warn", t("cast.log.needDevice"));
       return;
     }
-    if (sizeOption === "custom") {
-      const w = parseInt(customW, 10);
-      const h = parseInt(customH, 10);
-      if (!w || !h || w <= 0 || h <= 0) {
-        pushLog("error", t("cast.log.customSizeInvalid"));
-        return;
-      }
+    if (!customSizeValid()) {
+      pushLog("error", t("cast.log.customSizeInvalid"));
+      return;
     }
     setStarting(true);
     pushLog("info", t("cast.log.starting", { serial: dev.serial }));
     try {
       const r = await api.mirrorStart({
-        serial: dev.serial,
-        bitrateMbps: bitrate,
-        maxFps,
-        maxSize: SIZE_OPTIONS.find((o) => o.value === sizeOption)?.maxSize ?? 972,
-        windowWidth: sizeOption === "custom" ? parseInt(customW, 10) : null,
-        windowHeight: sizeOption === "custom" ? parseInt(customH, 10) : null,
-        clipboardSync,
-        stayAwake,
-        fullscreen,
-        topmost,
-        captureOrientation: parseInt(orientation, 10),
+        ...buildMirrorParams(dev.serial),
         autoReconnect,
-        titleFields: buildTitleFields(),
       });
       if (r?.ok) {
         setRunning(true);
@@ -212,12 +212,34 @@ export default function Cast() {
   };
 
   const toggleAutoReconnect = async (v: boolean) => {
+    const previous = autoReconnect;
     setAutoReconnect(v);
     try {
-      await api.mirrorAutoReconnect(v);
-      pushLog("info", v ? t("cast.log.reconnectOn") : t("cast.log.reconnectOff"));
+      const r = await api.mirrorAutoReconnect(v);
+      const enabled = r?.enabled === true;
+      setAutoReconnect(enabled);
+      pushLog("info", enabled ? t("cast.log.reconnectOn") : t("cast.log.reconnectOff"));
     } catch (e) {
+      setAutoReconnect(previous);
       pushLog("error", t("cast.log.reconnectFailed", { error: userMessage((e as Error).message) }));
+    }
+  };
+
+  const toggleAutoMirror = async (v: boolean) => {
+    const previous = autoMirror;
+    if (v && !customSizeValid()) {
+      pushLog("error", t("cast.log.customSizeInvalid"));
+      return;
+    }
+    setAutoMirror(v);
+    try {
+      const r = await api.mirrorAutoMirror(v, v ? buildMirrorParams(dev?.connected ? dev.serial : "") : undefined);
+      const enabled = r?.enabled === true;
+      setAutoMirror(enabled);
+      pushLog("info", enabled ? t("cast.log.autoMirrorOn") : t("cast.log.autoMirrorOff"));
+    } catch (e) {
+      setAutoMirror(previous);
+      pushLog("error", t("cast.log.autoMirrorFailed", { error: userMessage((e as Error).message) }));
     }
   };
 
@@ -241,28 +263,17 @@ export default function Cast() {
     }
   };
 
-  // Stop mirrors the legacy StopMirrorButton_Click: taskkill kills scrcpy*.
+  // Stops only the mirror sessions this app tracks; unrelated user scrcpy
+  // processes are left alone. The backend also disengages both watchdogs.
   const stopMirror = async () => {
     pushLog("info", t("cast.log.stopping"));
     try {
-      await api.mirrorAutoReconnect(false);
-    } catch {
-      /* watchdog already disabled backend-side */
-    }
-    try {
-      // Dedicated stop entry kills the tracked session; the taskkill sweep below stays
-      // as a fallback for processes started before this page loaded.
       await api.mirrorStop();
     } catch {
       /* session may already be gone */
     }
-    for (const im of ["scrcpy.exe", "scrcpy-server.exe"]) {
-      try {
-        await api.exec("taskkill", ["/f", "/im", im]);
-      } catch {
-        /* Ignore when the process is already gone */
-      }
-    }
+    setAutoReconnect(false);
+    setAutoMirror(false);
     setRunning(false);
     pushLog("success", t("cast.log.stoppedOk"));
   };
@@ -272,7 +283,7 @@ export default function Cast() {
   return (
     <div className="mx-auto max-w-[1400px] px-6 py-6">
       {/* Header */}
-      <div className="mb-4 flex items-start justify-between">
+      <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
         <div>
           <h1 className="page-title">{t("cast.title")}</h1>
           <p className="page-subtitle">
@@ -326,7 +337,7 @@ export default function Cast() {
       )}
 
       {/* Core area: main controls + right parameter side column */}
-      <div className="grid grid-cols-[minmax(0,1fr)_320px] gap-3">
+      <div className="grid grid-cols-1 gap-3 min-[1120px]:grid-cols-[minmax(0,1fr)_320px]">
         {/* Main column: mirror controls */}
         <Card className="flex flex-col">
           <Card.Header>
@@ -499,6 +510,12 @@ export default function Cast() {
                 isSelected={autoReconnect}
                 onChange={(v) => void toggleAutoReconnect(v)}
               />
+              <SwitchOption
+                label={t("cast.option.autoMirror")}
+                labelClassName="text-[12.5px] text-foreground/70"
+                isSelected={autoMirror}
+                onChange={(v) => void toggleAutoMirror(v)}
+              />
             </div>
 
             <div>
@@ -535,7 +552,7 @@ export default function Cast() {
             variant="ghost"
             size="sm"
             isIconOnly
-            onPress={() => setLogs([])}
+            onPress={() => clearLogs()}
             aria-label={t("cast.log.clearAria")}
           >
             <Trash2 size={13} />

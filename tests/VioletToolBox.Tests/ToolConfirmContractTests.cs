@@ -18,6 +18,8 @@ public sealed class ToolConfirmContractTests
         {
             ["edl_flash_partitions"] = "FLASH-BOOT",
             ["edl_erase_partitions"] = "ERASE",
+            ["vf_write_selected"] = "FLASH-BOOT",
+            ["vf_erase_selected"] = "ERASE",
             ["edl_flash_rom"] = "FLASH-ROM",
             ["edl_factory_reset"] = "RESET",
             ["edl_force_oem"] = "CONFIRM-UNLOCK",
@@ -34,6 +36,23 @@ public sealed class ToolConfirmContractTests
             ["basic_switch_mtp"] = "BASIC-USB-CONFIG",
             ["basic_force_usb_settings"] = "BASIC-USB-CONFIG",
             ["basic_enable_diag_port"] = "BASIC-USB-CONFIG",
+            ["device_switch_slot"] = "SWITCH-SLOT",
+            ["edl_write_gpt"] = "WRITE-GPT",
+            ["edl_slot_switch"] = "SWITCH-SLOT",
+            ["edl_reboot_to_recovery"] = "MISC-REBOOT",
+            ["edl_reboot_to_fastbootd"] = "MISC-REBOOT",
+            ["ouga_fix_fastbootd"] = "OUGA-FBD-FIX",
+            ["ouga_auto_brick"] = "OUGA-BRICK",
+            ["patch_auto_root_run"] = "AUTOROOT",
+            ["patch_flash_patched_image"] = "FLASH-BOOT",
+            ["avb_sign"] = "AVB-SIGN",
+            ["transfer_push_many"] = "ADB-TRANSFER",
+            ["app_install_apks"] = "INSTALL-ROOT",
+            ["app_freeze"] = "APP-FREEZE",
+            ["app_unfreeze"] = "APP-UNFREEZE",
+            ["app_clear_data"] = "APP-CLEAR-DATA",
+            ["app_freeze_miui_updater"] = "MIUI-UPDATER-FREEZE",
+            ["app_restore_miui_updater"] = "MIUI-UPDATER-RESTORE",
         };
 
     [Fact]

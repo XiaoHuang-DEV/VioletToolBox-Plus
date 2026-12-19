@@ -25,9 +25,9 @@ namespace WpfApp1
             var xmls = ReadXmlPaths(args);
             var imagesPath = Str(args, "imagesPath", "");
             if (xmls.Count == 0)
-                throw new InvalidOperationException("请先加载 rawprogram XML 文件。");
+                throw new InvalidOperationException("请先加载 rawprogram XML 文件");
             if (string.IsNullOrWhiteSpace(imagesPath) || !Directory.Exists(imagesPath))
-                throw new InvalidOperationException("缺少有效的镜像目录，无法写入 GPT。");
+                throw new InvalidOperationException("缺少有效的镜像目录，无法写入 GPT");
 
             var storage = StorageArg(args);
             var operationId = EdlLongTaskAsync(port, async (svc, rwmode, ct) =>
@@ -35,11 +35,11 @@ namespace WpfApp1
                 var sectorSize = svc.StorageType == "emmc" ? 512 : 4096;
                 var deviceTable = await svc.ReadPartitionTableAsync(port, rwmode, ct);
                 if (deviceTable == null || deviceTable.Count == 0)
-                    throw new InvalidOperationException("无法读取设备 GPT，已拒绝写入 GPT。");
+                    throw new InvalidOperationException("无法读取设备 GPT，已拒绝写入 GPT");
 
                 var candidates = CollectGptPrograms(xmls);
                 if (candidates.Count == 0)
-                    throw new InvalidOperationException("rawprogram XML 中未找到 GPT 条目，已拒绝写入。");
+                    throw new InvalidOperationException("rawprogram XML 中未找到 GPT 条目，已拒绝写入");
                 if (!GptTableValidator.ValidateProgramSet(candidates, out var setError))
                     throw new InvalidOperationException(setError);
 
@@ -54,7 +54,7 @@ namespace WpfApp1
                     var primaryProgram = programs.FirstOrDefault(p => p.IsPrimary);
                     var backupProgram = programs.FirstOrDefault(p => !p.IsPrimary);
                     if (primaryProgram == null || backupProgram == null)
-                        throw new InvalidOperationException($"LUN{lun} 缺少主或备 GPT 候选镜像，已拒绝写入。");
+                        throw new InvalidOperationException($"LUN{lun} 缺少主或备 GPT 候选镜像，已拒绝写入");
 
                     var primaryBytes = await ReadCandidateImageAsync(imagesPath, primaryProgram, lun, true);
                     var backupBytes = await ReadCandidateImageAsync(imagesPath, backupProgram, lun, false);
@@ -88,7 +88,7 @@ namespace WpfApp1
                     }
                     if (filtered.Count == 0)
                         throw new InvalidOperationException(
-                            "所选 rawprogram XML 中没有 GPT 条目（PrimaryGPT/BackupGPT）。");
+                            "所选 rawprogram XML 中没有 GPT 条目（PrimaryGPT/BackupGPT）");
 
                     foreach (var xml in filtered)
                     {
@@ -98,7 +98,7 @@ namespace WpfApp1
                         if (!ok)
                             throw new InvalidOperationException($"GPT 写入失败：{Path.GetFileName(xml)}");
                     }
-                    LogEvent("edl", "success", $"GPT 写入完成（{filtered.Count} 个 XML）。");
+                    LogEvent("edl", "success", $"GPT 写入完成（{filtered.Count} 个 XML）");
                 }
                 finally
                 {
@@ -180,7 +180,7 @@ namespace WpfApp1
             }
 
             if (resolved == null)
-                throw new InvalidOperationException($"未找到 LUN{lun} {(primary ? "主" : "备")} GPT 候选镜像。");
+                throw new InvalidOperationException($"未找到 LUN{lun} {(primary ?"主" : "备")} GPT 候选镜像");
 
             // A GPT table is a few megabytes at most. Bound the read before allocating so
             // a mis-pointed multi-gigabyte image cannot exhaust memory in the validator.
@@ -188,7 +188,7 @@ namespace WpfApp1
             var length = new FileInfo(resolved).Length;
             if (length <= 0 || length > maxGptImageBytes)
                 throw new InvalidOperationException(
-                    $"GPT 候选镜像大小异常：{Path.GetFileName(resolved)}（{length:N0} bytes，上限 {maxGptImageBytes:N0}）。");
+                    $"GPT 候选镜像大小异常：{Path.GetFileName(resolved)}（{length:N0} bytes，上限 {maxGptImageBytes:N0}）");
             return await File.ReadAllBytesAsync(resolved);
         }
 
@@ -217,7 +217,7 @@ namespace WpfApp1
                 throw new InvalidOperationException(setError);
 
             if (string.IsNullOrWhiteSpace(imagesPath) || !Directory.Exists(imagesPath))
-                throw new InvalidOperationException("固件包含 GPT 条目，但缺少有效的镜像目录，已拒绝写入 GPT。");
+                throw new InvalidOperationException("固件包含 GPT 条目，但缺少有效的镜像目录，已拒绝写入 GPT");
 
             var candidateTables = new List<(int Lun, GptCandidateTable Table)>();
             foreach (var group in candidates.GroupBy(c => c.Lun))
@@ -228,7 +228,7 @@ namespace WpfApp1
                 var primaryProgram = programs.FirstOrDefault(p => p.IsPrimary);
                 var backupProgram = programs.FirstOrDefault(p => !p.IsPrimary);
                 if (primaryProgram == null || backupProgram == null)
-                    throw new InvalidOperationException($"LUN{lun} 缺少主或备 GPT 候选镜像，已拒绝写入。");
+                    throw new InvalidOperationException($"LUN{lun} 缺少主或备 GPT 候选镜像，已拒绝写入");
 
                 var primaryBytes = await ReadCandidateImageAsync(imagesPath, primaryProgram, lun, true);
                 var backupBytes = await ReadCandidateImageAsync(imagesPath, backupProgram, lun, false);
@@ -267,8 +267,8 @@ namespace WpfApp1
                     written++;
                 }
                 if (written == 0)
-                    throw new InvalidOperationException("固件包含 GPT 条目，但没有生成可写入的 GPT XML。");
-                LogEvent("edl", "success", $"GPT 写入完成（{written} 个 XML）。");
+                    throw new InvalidOperationException("固件包含 GPT 条目，但没有生成可写入的 GPT XML");
+                LogEvent("edl", "success", $"GPT 写入完成（{written} 个 XML）");
             }
             finally
             {
@@ -295,13 +295,13 @@ namespace WpfApp1
                 if (!candidateLuns.Contains(part.Lun)) continue;
                 if (!entries.TryGetValue($"{part.Lun}:{part.Name}", out var candidate))
                     throw new InvalidOperationException(
-                        $"rawprogram 分区 {part.Lun}:{part.Name} 不在包内新 GPT 中，已在写入 GPT 前拒绝。");
+                        $"rawprogram 分区 {part.Lun}:{part.Name} 不在包内新 GPT 中，已在写入 GPT 前拒绝");
                 if (part.FirstLBA != candidate.FirstLba)
                     throw new InvalidOperationException(
-                        $"rawprogram 分区 {part.Name} 起始 LBA {part.FirstLBA} 与新 GPT {candidate.FirstLba} 不一致，已拒绝。");
+                        $"rawprogram 分区 {part.Name} 起始 LBA {part.FirstLBA} 与新 GPT {candidate.FirstLba} 不一致，已拒绝");
                 if (part.LastLBA > candidate.LastLba)
                     throw new InvalidOperationException(
-                        $"rawprogram 分区 {part.Name} 结束 LBA {part.LastLBA} 超出新 GPT 容量 {candidate.LastLba}，已拒绝。");
+                        $"rawprogram 分区 {part.Name} 结束 LBA {part.LastLBA} 超出新 GPT 容量 {candidate.LastLba}，已拒绝");
             }
         }
 
@@ -355,7 +355,7 @@ namespace WpfApp1
             RequireConfirm(args, "SWITCH-SLOT");
             var target = Str(args, "target", "").Trim().ToLowerInvariant();
             if (target != "a" && target != "b")
-                throw new InvalidOperationException("目标槽位只能是 A 或 B。");
+                throw new InvalidOperationException("目标槽位只能是 A 或 B");
             var storage = StorageArg(args);
             var operationId = EdlLongTaskAsync(port, async (svc, rwmode, ct) =>
             {

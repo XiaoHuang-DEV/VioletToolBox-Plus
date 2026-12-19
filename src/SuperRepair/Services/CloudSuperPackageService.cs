@@ -31,7 +31,7 @@ public sealed class CloudSuperPackageService
         if (package.DownloadUrls.Count == 0)
             throw new InvalidOperationException("云端未返回售后包下载节点");
 
-        progress?.Invoke("⚠ 云端售后包响应未提供包级 SHA-256，未做整包完整性校验；仅按条目大小与读取完整性校验。");
+        progress?.Invoke("⚠ 云端售后包响应未提供包级 SHA-256，未做整包完整性校验；仅按条目大小与读取完整性校验");
 
         var failures = new List<Exception>();
         for (int index = 0; index < package.DownloadUrls.Count; index++)
@@ -40,7 +40,7 @@ public sealed class CloudSuperPackageService
             if (string.IsNullOrWhiteSpace(url))
                 continue;
 
-            progress?.Invoke($"正在读取云端售后包目录（节点 {index + 1}/{package.DownloadUrls.Count}）...");
+            progress?.Invoke($"正在读取云端售后包目录（节点 {index + 1}/{package.DownloadUrls.Count}）");
             try
             {
                 return await ExtractFromNodeAsync(
@@ -109,7 +109,7 @@ public sealed class CloudSuperPackageService
         try
         {
             string versionInfoPath = Path.Combine(workingDirectory, "version_info.txt");
-        progress?.Invoke("正在提取 version_info.txt...");
+        progress?.Invoke("正在提取 version_info.txt");
         await ExtractEntryAsync(source, versionInfoEntry, versionInfoPath, cancellationToken).ConfigureAwait(false);
         CloudSuperVersionInfo versionInfo = ReadVersionInfo(versionInfoPath);
         if (string.IsNullOrWhiteSpace(versionInfo.NvId))
@@ -120,7 +120,7 @@ public sealed class CloudSuperPackageService
         {
             cancellationToken.ThrowIfCancellationRequested();
             string outputPath = Path.Combine(metaDirectory, Path.GetFileName(NormalizeEntryName(entry.Name)));
-            progress?.Invoke($"正在提取 {Path.GetFileName(outputPath)}...");
+            progress?.Invoke($"正在提取 {Path.GetFileName(outputPath)}");
             await ExtractEntryAsync(source, entry, outputPath, cancellationToken).ConfigureAwait(false);
             definitionPaths.Add(outputPath);
         }
@@ -147,7 +147,7 @@ public sealed class CloudSuperPackageService
         {
             cancellationToken.ThrowIfCancellationRequested();
             string outputPath = Path.Combine(imagesDirectory, Path.GetFileName(NormalizeEntryName(entry.Name)));
-            progress?.Invoke($"正在提取 {Path.GetFileName(outputPath)}...");
+            progress?.Invoke($"正在提取 {Path.GetFileName(outputPath)}");
             await ExtractEntryAsync(source, entry, outputPath, cancellationToken).ConfigureAwait(false);
         }
 
@@ -203,7 +203,7 @@ public sealed class CloudSuperPackageService
     private static string ReadBoundedText(string path)
     {
         var info = new FileInfo(path);
-        if (!info.Exists) throw new FileNotFoundException("Metadata file not found.", path);
+        if (!info.Exists) throw new FileNotFoundException("Metadata file not found", path);
         if (info.Length > MaxMetadataTextBytes)
             throw new InvalidDataException($"Metadata text file exceeds {MaxMetadataTextBytes} bytes: {path}");
         return File.ReadAllText(path);

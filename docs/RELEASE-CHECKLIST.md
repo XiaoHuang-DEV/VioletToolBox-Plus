@@ -1,12 +1,12 @@
-# 真机验收清单（4.x）
+# 设备侧验收清单（4.x）
 
-本清单只覆盖**云主机无法验证**的部分：所有条目都涉及真实设备行为。仓库内的构建、单元测试、门禁测试只证明代码路径与守卫生效，不证明设备侧一定成功。4.0.0 新增的网络修复、截屏与多设备路由不改变下列写入路径的判定标准。
+本清单用于设备侧行为验收，所有条目均涉及实际设备操作。仓库内的构建、单元测试与门禁测试验证代码路径与守卫生效，不替代设备侧结果。网络修复、截屏与多设备路由不改变下列写入路径的判定标准。
 
 逐条填写结论，任一失败项都在提交发布前修掉或明确降级说明。每项都给出失败判据，不要只写「通过」。
 
 通用前置：
 
-- Windows 10/11 x64 真机，安装测试版安装包，`platform-tools` 与本包 `vendor` 目录齐全
+- Windows 10/11 x64，安装待发布安装包，`platform-tools` 与本包 `vendor` 目录齐全
 - 设备已解锁（需要写分区的项目），USB 数据线直连，关闭第三方手机助手
 - 开始前记录设备型号、系统版本、内核版本、当前槽位
 - 破坏性项目一律在**不承载用户数据**的机器或已备份的机器上做
@@ -27,7 +27,7 @@
 - 入口 A：同上，选「强制重启到 FastbootD（misc 补丁）」→ `MISC-REBOOT`
 - 预期 A：写入与校验过程和第 1 项一致，设备进入 fastbootd（`fastboot devices` 可见）
 - 入口 B：通用 EDL → 选定分区刷写，把 `misc` 选进去，输入 `FLASH-BOOT`
-- 预期 B：后端直接拒绝并提示 `misc` 不在可写清单；TWRP 用户镜像写 `misc` 同样拒绝
+- 预期 B：程序直接拒绝并提示非本工具预置的 `misc` 镜像；TWRP 用户镜像写 `misc` 同样拒绝
 - 失败判据：入口 B 竟然写成功；入口 A 的回滚路径在故意断开数据线时不触发
 - 覆盖：`GuardPartitionWrite`（通用拒绝）与 `GuardBuiltinMiscWrite`（受控例外）互不影响
 
@@ -46,7 +46,7 @@
 - Fastboot 模式：`getvar all` 读分区容量 → 回读 1 个分区
 - 预期：GPT 主备 header 与条目 CRC 校验通过；回读文件名按 `LUN{lun}_{partition}` 生成；停止按钮在写入中不产生半写
 - 失败判据：GPT 校验失败仍继续；多 LUN 同名文件互相覆盖
-- 覆盖：`vf.*` 桥接方法与 `VF.done` 契约（`docs/VISUAL-FLASH.md`）
+- 覆盖：`vf.*` 调用入口与 `VF.done` 契约（`docs/VISUAL-FLASH.md`）
 
 ## 5. 欧加 FBD 修复与 MTK 设备拒绝
 
@@ -56,12 +56,12 @@
 - 失败判据：缺 `boot`/`vbmeta` 仍继续；MTK 设备被当 QC 刷写
 - 覆盖：`ouga.fixFastbootD`、`OugaPlatformClassifier`、`FixFastbootDImageResolver`
 
-## 6. 欧加整包与全自动救砖
+## 6. 欧加整包与自动恢复
 
-- 入口：欧加线刷 / 欧加工具 → 全自动救砖
-- 步骤：整包含引导分区时填机型锚点 → `OUGA-FLASH`；救砖填品牌/系列/机型 → `OUGA-BRICK`
-- 预期：`getvar product` 与锚点不一致时拒绝；救砖按版本接口取包、下载、解包、刷入，中途失败停在当前步骤不重试
-- 失败判据：机型锚点不匹配仍刷；救砖失败后自动重试或静默继续
+- 入口：欧加线刷 / 欧加工具 → 自动恢复
+- 步骤：整包含引导分区时填机型锚点 → `OUGA-FLASH`；自动恢复填品牌/系列/机型 → `OUGA-BRICK`
+- 预期：`getvar product` 与锚点不一致时拒绝；自动恢复按版本接口取包、下载、解包、刷入，中途失败停在当前步骤不重试
+- 失败判据：机型锚点不匹配仍刷；自动恢复失败后自动重试或静默继续
 - 覆盖：`ouga.flashStart`、`ouga.autoBrick`、`aftersalesMode` 三态
 
 ## 7. 小米整包
@@ -76,14 +76,14 @@
 
 - 入口：AVB工具
 - 步骤：① 选 vbmeta.img 做只读分析，记录主/链式公钥指纹与算法；② 选同一批镜像按非链式 / 链式 / AOSP 三模式之一重签，输入 `AVB-SIGN`；③ 用自选密钥文件重签一次
-- 预期：分析结果与 `avbtool info_image` 一致；重签产物回读验签通过；篡改 auth block 后引擎报验签失败；未选密钥时提示「本发布包不随附 AOSP 测试私钥」
-- 失败判据：签名字节错误仍显示校验通过；重签后设备无法通过 vbmeta 校验（该项需真机 fastboot 刷入后确认）
+- 预期：分析结果与 `avbtool info_image` 一致；重签产物回读验签通过；篡改 auth block 后引擎报验签失败；未选密钥时提示「未随附 AOSP 测试私钥，请选择 vbmeta 签名密钥文件（.pem/.pk8）」
+- 失败判据：签名字节错误仍显示校验通过；重签后设备无法通过 vbmeta 校验（需通过 fastboot 写入设备后确认）
 - 覆盖：`NativeAvbRebuilder`、`AvbSignatureVerifier`（PKCS#1 v1.5 `VerifyHash`）、`avb.sign` + `GuardAvbLocalRewrite`
 
-## 9. 脱机修补与一加全自动 ROOT
+## 9. 脱机修补与一加自动 ROOT
 
 - 入口：ROOT 修补
-- 步骤：① 选 boot/init_boot 与方案（Alpha / KernelSU / SukiSU / ReSukiSU / APatch / FolkPatch）→ 生成方案 → 执行脱机修补；② 选产物写入 `boot` 或 `init_boot`，输入 `FLASH-BOOT`；③ 一加设备点「识别设备」→「一加全自动 ROOT」→ `AUTOROOT`
+- 步骤：① 选 boot/init_boot 与方案（Alpha / KernelSU / SukiSU / ReSukiSU / APatch / FolkPatch）→ 生成方案 → 执行脱机修补；② 选产物写入 `boot` 或 `init_boot`，输入 `FLASH-BOOT`；③ 一加设备点「识别设备」→「一加自动 ROOT」→ `AUTOROOT`
 - 预期：方案能正确判定目标分区与缺失资源；kptools / ksud 真实产出 `*_patched.img` 且非空；刷入后设备可正常开机并取得 root；自动 ROOT 任一步失败停在当前步骤
 - 失败判据：资源缺失仍报方案就绪；空产物被当成功；刷入后无法开机
 - 覆盖：`patch.*`、`OfflinePatchPlan`、`KernelPatchResource`/`LkmPatchResource`、`RootManagerDetector`
@@ -99,11 +99,11 @@
 
 ---
 
-## 附录 A：本轮不随包开放的能力
+## 附录 A：已知限制与未随包能力
 
-- 语言切换：标题栏提供中英切换，界面文案与提示均走字典；后端日志与错误文本仍为中文，英文界面下这部分保持中文，属已知限制
-- GKI 制作（PATCH-06/14/19）：缺 `magiskboot.exe`，入口不提供
-- 云端编程器目录（EDL-24）：只支持本地文件或内置 loader
+- 界面语言：标题栏可切换简体中文 / English / 日本語，文案与提示走字典；程序日志与错误文本为中文，不随界面语言切换，属已知限制
+- GKI 制作：入口已提供，程序调用随包 `GKIPatch.bat` 并要求自备 `magiskboot.exe`；缺失时明确报错，不尝试执行
+- 云端编程器：云端目录仅作编程器、digest、sig 的来源之一，本地文件与显式指定文件优先级最高；服务端不可达时如实报错
 
 ## 附录 B：只读回归（15 分钟）
 

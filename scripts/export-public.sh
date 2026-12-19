@@ -42,8 +42,7 @@ while IFS= read -r path; do
     [ -n "$path" ] && rm -rf -- "$out/$path"
 done <<'EXCLUDE'
 docs/RELEASE-CHECKLIST.md
-docs/REVIEW.md
-docs/CHANGES-SINCE-3.2.321.md
+docs/_archive/CHANGES-SINCE-3.2.321.md
 EXCLUDE
 
 # Windows shortcuts are local dev artifacts: they carry the machine name and the

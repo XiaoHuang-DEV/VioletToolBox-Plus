@@ -545,14 +545,14 @@ namespace OplusEdlTool.Services
 
             if (!isPrimary && table.EntryOffset >= table.HeaderOffset)
             {
-                error = "该文件是逻辑备份布局（备头在前、条目在后），不能作为 rawprogram 镜像写回。";
+                error = "该文件是逻辑备份布局（备头在前、条目在后），不能作为 rawprogram 镜像写回";
                 return false;
             }
 
             var targetLba = isPrimary ? table.MyLba : table.AlternateLba;
             if (targetLba != 0 && (startSector > targetLba || lastSector < targetLba))
             {
-                error = $"GPT 程序范围 [{startSector}, {lastSector}] 未覆盖候选 {(isPrimary ? "主" : "备")} GPT 头 LBA {targetLba}";
+                error = $"GPT 程序范围 [{startSector}, {lastSector}] 未覆盖候选 {(isPrimary ?"主" : "备")} GPT 头 LBA {targetLba}";
                 return false;
             }
 
@@ -612,22 +612,22 @@ namespace OplusEdlTool.Services
                 var backups = group.Where(p => !p.IsPrimary).ToList();
                 if (primaries.Count == 0)
                 {
-                    error = $"LUN{group.Key} 缺少 PrimaryGPT 条目，已拒绝写入。";
+                    error = $"LUN{group.Key} 缺少 PrimaryGPT 条目，已拒绝写入";
                     return false;
                 }
                 if (backups.Count == 0)
                 {
-                    error = $"LUN{group.Key} 缺少 BackupGPT 条目，已拒绝写入。";
+                    error = $"LUN{group.Key} 缺少 BackupGPT 条目，已拒绝写入";
                     return false;
                 }
                 if (primaries.Count > 1)
                 {
-                    error = $"LUN{group.Key} 存在 {primaries.Count} 条 PrimaryGPT，重复定义已拒绝。";
+                    error = $"LUN{group.Key} 存在 {primaries.Count} 条 PrimaryGPT，重复定义已拒绝";
                     return false;
                 }
                 if (backups.Count > 1)
                 {
-                    error = $"LUN{group.Key} 存在 {backups.Count} 条 BackupGPT，重复定义已拒绝。";
+                    error = $"LUN{group.Key} 存在 {backups.Count} 条 BackupGPT，重复定义已拒绝";
                     return false;
                 }
             }

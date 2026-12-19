@@ -113,7 +113,7 @@ public sealed class FastbootService
                 isUserspace,
                 cancellationToken);
 
-        progress?.Invoke($"检测到 fastbootd（{serial}），正在自动重启到 Bootloader...");
+        progress?.Invoke($"检测到 fastbootd（{serial}），正在自动重启到 Bootloader");
         FastbootCommandResult reboot = await RunAsync(
             executable,
             ["-s", serial],
@@ -123,7 +123,7 @@ public sealed class FastbootService
         if (reboot.ExitCode != 0)
             throw CreateCommandException("fastbootd 重启到 Bootloader 失败", reboot);
 
-        progress?.Invoke("重启命令已接受，正在等待同一台设备进入 Bootloader...");
+        progress?.Invoke("重启命令已接受，正在等待同一台设备进入 Bootloader");
         var stopwatch = Stopwatch.StartNew();
         while (stopwatch.Elapsed < TimeSpan.FromSeconds(75))
         {
@@ -154,7 +154,7 @@ public sealed class FastbootService
                         cancellationToken);
                     if (IsBootloaderFastboot(currentMode))
                     {
-                        progress?.Invoke("已确认设备进入 Bootloader Fastboot。");
+                        progress?.Invoke("已确认设备进入 Bootloader Fastboot");
                         return await ReadPreflightAsync(
                             executable,
                             serial,
@@ -246,6 +246,8 @@ public sealed class FastbootService
         }
         if (!current.Serial.Equals(approvedPreflight.Serial, StringComparison.OrdinalIgnoreCase))
             throw new InvalidOperationException("确认后 Fastboot 设备发生变化，已阻止刷写");
+        if (!current.Product.Equals(approvedPreflight.Product, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException("确认后设备机型发生变化，已阻止刷写");
 
         FastbootCommandResult result = await RunAsync(
             current.ExecutablePath,

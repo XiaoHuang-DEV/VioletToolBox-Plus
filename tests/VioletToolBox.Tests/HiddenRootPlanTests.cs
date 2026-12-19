@@ -72,4 +72,28 @@ public sealed class HiddenRootPlanTests
         Assert.Contains("mv -f /data/adb/ksu/.feature_config.tmp", seq);
         Assert.Contains("feature_config_replace_ok", seq);
     }
+
+    private static readonly string[] TwoSchemes = { "alpha28", "suki-lkm" };
+    private static readonly string[] UnknownScheme = { "unknown" };
+    private static readonly string[] AlphaScheme = { "alpha28" };
+    private static readonly string[] GkiScheme = { "suki_gki" };
+
+    [Fact]
+    public void SchemePolicyRequiresExactlyOneKnownScheme()
+    {
+        Assert.NotNull(HiddenRootSchemePolicy.Validate(Array.Empty<string>()));
+        Assert.NotNull(HiddenRootSchemePolicy.Validate(TwoSchemes));
+        Assert.NotNull(HiddenRootSchemePolicy.Validate(UnknownScheme));
+        Assert.Null(HiddenRootSchemePolicy.Validate(AlphaScheme));
+        Assert.Null(HiddenRootSchemePolicy.Validate(GkiScheme));
+    }
+
+    [Fact]
+    public void SchemePolicyFlagsGkiOnly()
+    {
+        Assert.True(HiddenRootSchemePolicy.IsGkiScheme("suki-gki"));
+        Assert.True(HiddenRootSchemePolicy.IsGkiScheme("SUKI_GKI"));
+        Assert.False(HiddenRootSchemePolicy.IsGkiScheme("suki-lkm"));
+        Assert.Contains("安卓 12", HiddenRootSchemePolicy.GkiWarning);
+    }
 }

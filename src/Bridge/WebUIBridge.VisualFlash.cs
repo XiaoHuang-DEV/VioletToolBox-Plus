@@ -239,7 +239,7 @@ namespace WpfApp1
             var cts = new CancellationTokenSource();
             _vfCts.Replace(cts);
             if (!_vfCts.TryGetToken(out var ct))
-                throw new InvalidOperationException("任务槽已关闭，请重试");
+                throw new InvalidOperationException("任务通道已关闭，请重试");
 
             _ = LongTaskCancelHelper.RunDetachedBodyAsync(async token =>
             {
@@ -267,7 +267,7 @@ namespace WpfApp1
                 }
                 catch (Exception ex)
                 {
-                    LogEvent("vf", "error", "回读失败: " + BridgeErrorText.Sanitize(ex.Message));
+                    LogEvent("vf", "error", "回读失败:" + BridgeErrorText.Sanitize(ex.Message));
                     PushEventSafe(VisualFlashCompletion.Channel,
                         VisualFlashCompletion.Failed(operationId, VisualFlashCompletion.OperationRead, BridgeErrorText.Sanitize(ex.Message)));
                 }
@@ -290,7 +290,7 @@ namespace WpfApp1
             var cts = new CancellationTokenSource();
             _vfCts.Replace(cts);
             if (!_vfCts.TryGetToken(out var ct))
-                throw new InvalidOperationException("任务槽已关闭，请重试");
+                throw new InvalidOperationException("任务通道已关闭，请重试");
 
             _ = LongTaskCancelHelper.RunDetachedBodyAsync(async token =>
             {
@@ -331,7 +331,7 @@ namespace WpfApp1
                 }
                 catch (Exception ex)
                 {
-                    LogEvent("vf", "error", "GPT 备份失败: " + BridgeErrorText.Sanitize(ex.Message));
+                    LogEvent("vf", "error", "GPT 备份失败:" + BridgeErrorText.Sanitize(ex.Message));
                     PushEventSafe(VisualFlashCompletion.Channel,
                         VisualFlashCompletion.Failed(operationId, VisualFlashCompletion.OperationBackupGpt, BridgeErrorText.Sanitize(ex.Message)));
                 }
@@ -367,7 +367,7 @@ namespace WpfApp1
             var cts = new CancellationTokenSource();
             _vfCts.Replace(cts);
             if (!_vfCts.TryGetToken(out var ct))
-                throw new InvalidOperationException("任务槽已关闭，请重试");
+                throw new InvalidOperationException("任务通道已关闭，请重试");
 
             _ = LongTaskCancelHelper.RunDetachedBodyAsync(async token =>
             {
@@ -388,7 +388,7 @@ namespace WpfApp1
                         await VfWriteAdbAsync(serial, prefix, requests, operationId, token);
                         if (reboot && !token.IsCancellationRequested)
                         {
-                            LogEvent("vf", "info", "写入完成，正在重启设备...");
+                            LogEvent("vf", "info", "写入完成，正在重启设备");
                             await RunProcessAsync(_adbExe, $"-s {serial} reboot", cancellationToken: CancellationToken.None, timeoutSeconds: 30);
                         }
                     }
@@ -399,7 +399,7 @@ namespace WpfApp1
                         await VfWriteFastbootAsync(serial, requests, operationId, token);
                         if (reboot && !token.IsCancellationRequested)
                         {
-                            LogEvent("vf", "info", "写入完成，正在重启到系统...");
+                            LogEvent("vf", "info", "写入完成，正在重启到系统");
                             await RunProcessAsync(FastbootExe, $"-s {serial} reboot", cancellationToken: CancellationToken.None, timeoutSeconds: 30);
                         }
                     }
@@ -415,7 +415,7 @@ namespace WpfApp1
                 }
                 catch (Exception ex)
                 {
-                    LogEvent("vf", "error", "写入失败: " + BridgeErrorText.Sanitize(ex.Message));
+                    LogEvent("vf", "error", "写入失败:" + BridgeErrorText.Sanitize(ex.Message));
                     PushEventSafe(VisualFlashCompletion.Channel,
                         VisualFlashCompletion.Failed(operationId, VisualFlashCompletion.OperationWrite, BridgeErrorText.Sanitize(ex.Message)));
                 }
@@ -449,7 +449,7 @@ namespace WpfApp1
             var cts = new CancellationTokenSource();
             _vfCts.Replace(cts);
             if (!_vfCts.TryGetToken(out var ct))
-                throw new InvalidOperationException("任务槽已关闭，请重试");
+                throw new InvalidOperationException("任务通道已关闭，请重试");
 
             _ = LongTaskCancelHelper.RunDetachedBodyAsync(async token =>
             {
@@ -485,7 +485,7 @@ namespace WpfApp1
                 }
                 catch (Exception ex)
                 {
-                    LogEvent("vf", "error", "擦除失败: " + BridgeErrorText.Sanitize(ex.Message));
+                    LogEvent("vf", "error", "擦除失败:" + BridgeErrorText.Sanitize(ex.Message));
                     PushEventSafe(VisualFlashCompletion.Channel,
                         VisualFlashCompletion.Failed(operationId, VisualFlashCompletion.OperationErase, BridgeErrorText.Sanitize(ex.Message)));
                 }
@@ -531,7 +531,7 @@ namespace WpfApp1
                     var (pc, pout, pe) = await RunProcessWithArgsAsync(
                         _adbExe, new[] { "-s", serial, "push", request.File, remote },
                         cancellationToken: token, timeoutSeconds: 0);
-                    if (pc != 0) throw new InvalidOperationException("push 失败: " + (pout + pe).Trim());
+                    if (pc != 0) throw new InvalidOperationException("push 失败:" + (pout + pe).Trim());
                     var remoteSize = await VfRemoteFileSizeAsync(serial, prefix, remote, token);
                     if (remoteSize != localSize)
                         throw new InvalidOperationException("推送后文件大小不一致，已拒绝写入");
@@ -540,11 +540,11 @@ namespace WpfApp1
                     var (dc, dout, de) = await RunProcessAsync(
                         _adbExe, $"-s {serial} {prefix} \"dd if={remote} of={dev} bs=4M\"",
                         cancellationToken: CancellationToken.None, timeoutSeconds: 0);
-                    if (dc != 0) throw new InvalidOperationException("dd 写入失败: " + (dout + de).Trim());
+                    if (dc != 0) throw new InvalidOperationException("dd 写入失败:" + (dout + de).Trim());
                     var (fc, fout, ferr) = await RunProcessAsync(
                         _adbExe, $"-s {serial} {prefix} \"sync\"",
                         cancellationToken: CancellationToken.None, timeoutSeconds: 30);
-                    if (fc != 0) throw new InvalidOperationException("sync 落盘失败: " + (fout + ferr).Trim());
+                    if (fc != 0) throw new InvalidOperationException("sync 落盘失败:" + (fout + ferr).Trim());
                 }
                 finally
                 {
@@ -605,11 +605,11 @@ namespace WpfApp1
                     _adbExe, $"-s {serial} {prefix} \"dd if=/dev/zero of={dev} bs=4096 count={blocks}\"",
                     cancellationToken: CancellationToken.None, timeoutSeconds: 0);
                 if (dc != 0 || Regex.IsMatch(dout + de, @"(?i)\b(error|failed|no space)\b"))
-                    throw new InvalidOperationException("擦除失败: " + (dout + de).Trim());
+                    throw new InvalidOperationException("擦除失败:" + (dout + de).Trim());
                 var (fc, fout, ferr) = await RunProcessAsync(
                     _adbExe, $"-s {serial} {prefix} \"sync\"",
                     cancellationToken: CancellationToken.None, timeoutSeconds: 30);
-                if (fc != 0) throw new InvalidOperationException("sync 落盘失败: " + (fout + ferr).Trim());
+                if (fc != 0) throw new InvalidOperationException("sync 落盘失败:" + (fout + ferr).Trim());
                 token.ThrowIfCancellationRequested();
                 PushEventSafe("progress", new { percent = Math.Clamp((index + 1) * 100d / requests.Count, 0, 100), operationId });
             }
@@ -866,7 +866,7 @@ namespace WpfApp1
                 foreach (var arg in args) psi.ArgumentList.Add(arg);
 
                 using var process = System.Diagnostics.Process.Start(psi)
-                    ?? throw new InvalidOperationException("无法启动 ADB 进程");
+                    ?? throw new InvalidOperationException("无法启动 ADB 命令");
                 try
                 {
                     var errorTask = process.StandardError.ReadToEndAsync(token);
@@ -1446,7 +1446,7 @@ namespace WpfApp1
             var cts = new CancellationTokenSource();
             _vfCts.Replace(cts);
             if (!_vfCts.TryGetToken(out var ct))
-                throw new InvalidOperationException("任务槽已关闭，请重试");
+                throw new InvalidOperationException("任务通道已关闭，请重试");
 
             _ = LongTaskCancelHelper.RunDetachedBodyAsync(async token =>
             {
@@ -1512,14 +1512,14 @@ namespace WpfApp1
                     if (wipeData)
                     {
                         token.ThrowIfCancellationRequested();
-                        LogEvent("vf", "warn", "后置：清除数据（fastboot -w）...");
+                        LogEvent("vf", "warn", "后置：清除数据（fastboot -w）");
                         var (wc, wout, werr) = await RunProcessWithArgsAsync(
                             FastbootExe, new[] { "-s", serial, "-w" },
                             cancellationToken: CancellationToken.None, timeoutSeconds: 0);
                         if (wc != 0 || Regex.IsMatch(wout + werr, @"(?i)\b(failed|failure|error)\b"))
                         {
                             optionalFailures++;
-                            LogEvent("vf", "error", "清除数据失败: " + (wout + werr).Trim());
+                            LogEvent("vf", "error", "清除数据失败:" + (wout + werr).Trim());
                         }
                         executed++;
                         PushEventSafe("progress", new { percent = Math.Clamp(executed * 100d / total, 0, 100), operationId });
@@ -1527,14 +1527,14 @@ namespace WpfApp1
                     if (switchSlotA)
                     {
                         token.ThrowIfCancellationRequested();
-                        LogEvent("vf", "info", "后置：切换到 A 槽（set_active a）...");
+                        LogEvent("vf", "info", "后置：切换到 A 槽（set_active a）");
                         var (ac, aout, aerr) = await RunProcessWithArgsAsync(
                             FastbootExe, new[] { "-s", serial, "set_active", "a" },
                             cancellationToken: CancellationToken.None, timeoutSeconds: 0);
                         if (ac != 0 || Regex.IsMatch(aout + aerr, @"(?i)\b(failed|failure|error|unknown partition|cannot)\b"))
                         {
                             optionalFailures++;
-                            LogEvent("vf", "error", "切换 A 槽失败: " + (aout + aerr).Trim());
+                            LogEvent("vf", "error", "切换 A 槽失败:" + (aout + aerr).Trim());
                         }
                         executed++;
                         PushEventSafe("progress", new { percent = Math.Clamp(executed * 100d / total, 0, 100), operationId });
@@ -1542,14 +1542,14 @@ namespace WpfApp1
                     if (lockBl)
                     {
                         token.ThrowIfCancellationRequested();
-                        LogEvent("vf", "warn", "后置：回锁 Bootloader（oem lock）...");
+                        LogEvent("vf", "warn", "后置：回锁 Bootloader（oem lock）");
                         var (lc, lout, lerr) = await RunProcessWithArgsAsync(
                             FastbootExe, new[] { "-s", serial, "oem", "lock" },
                             cancellationToken: CancellationToken.None, timeoutSeconds: 0);
                         if (lc != 0 || Regex.IsMatch(lout + lerr, @"(?i)\b(failed|failure|error|unknown command)\b"))
                         {
                             optionalFailures++;
-                            LogEvent("vf", "error", "回锁失败: " + (lout + lerr).Trim());
+                            LogEvent("vf", "error", "回锁失败:" + (lout + lerr).Trim());
                         }
                         executed++;
                         PushEventSafe("progress", new { percent = Math.Clamp(executed * 100d / total, 0, 100), operationId });
@@ -1557,14 +1557,14 @@ namespace WpfApp1
                     if (autoReboot)
                     {
                         token.ThrowIfCancellationRequested();
-                        LogEvent("vf", "info", "后置：重启设备...");
+                        LogEvent("vf", "info", "后置：重启设备");
                         var (rc, rout, rerr) = await RunProcessAsync(
                             FastbootExe, $"-s {serial} reboot",
                             cancellationToken: CancellationToken.None, timeoutSeconds: 30);
                         if (rc != 0)
                         {
                             optionalFailures++;
-                            LogEvent("vf", "warn", "重启命令失败: " + (rout + rerr).Trim());
+                            LogEvent("vf", "warn", "重启命令失败:" + (rout + rerr).Trim());
                         }
                         executed++;
                         PushEventSafe("progress", new { percent = 100d, operationId });
@@ -1591,7 +1591,7 @@ namespace WpfApp1
                 }
                 catch (Exception ex)
                 {
-                    LogEvent("vf", "error", "脚本回放失败: " + BridgeErrorText.Sanitize(ex.Message));
+                    LogEvent("vf", "error", "脚本回放失败:" + BridgeErrorText.Sanitize(ex.Message));
                     PushEventSafe(VisualFlashCompletion.Channel,
                         VisualFlashCompletion.Failed(operationId, VisualFlashCompletion.OperationScriptReplay, BridgeErrorText.Sanitize(ex.Message)));
                 }
@@ -1626,7 +1626,7 @@ namespace WpfApp1
             var cts = new CancellationTokenSource();
             _vfCts.Replace(cts);
             if (!_vfCts.TryGetToken(out var ct))
-                throw new InvalidOperationException("任务槽已关闭，请重试");
+                throw new InvalidOperationException("任务通道已关闭，请重试");
 
             _ = LongTaskCancelHelper.RunDetachedBodyAsync(async token =>
             {
@@ -1667,7 +1667,7 @@ namespace WpfApp1
                 }
                 catch (Exception ex)
                 {
-                    LogEvent("vf", "error", "批量备份失败: " + BridgeErrorText.Sanitize(ex.Message));
+                    LogEvent("vf", "error", "批量备份失败:" + BridgeErrorText.Sanitize(ex.Message));
                     PushEventSafe(VisualFlashCompletion.Channel,
                         VisualFlashCompletion.Failed(operationId, VisualFlashCompletion.OperationBackupBatch, BridgeErrorText.Sanitize(ex.Message)));
                 }
@@ -1788,12 +1788,12 @@ namespace WpfApp1
 
                 try
                 {
-                    LogEvent("vf", "info", $"回读 {item.Partition.Name}（{FormatBytes(item.Partition.SizeBytes)}）...");
+                    LogEvent("vf", "info", $"回读 {item.Partition.Name}（{FormatBytes(item.Partition.SizeBytes)}）");
                     var (dc, dout, de) = await RunProcessAsync(
                         _adbExe,
                         $"-s {serial} {prefix} \"dd if={dev} of={remote} bs=4M\"",
                         cancellationToken: token, timeoutSeconds: 0);
-                    if (dc != 0) throw new InvalidOperationException("dd 回读失败: " + (dout + de).Trim());
+                    if (dc != 0) throw new InvalidOperationException("dd 回读失败:" + (dout + de).Trim());
                     var remoteSize = await VfRemoteFileSizeAsync(serial, prefix, remote, token);
                     if (remoteSize != item.Partition.SizeBytes)
                         throw new InvalidOperationException("设备临时镜像大小与 GPT 不一致");
@@ -1801,7 +1801,7 @@ namespace WpfApp1
                         _adbExe,
                         new[] { "-s", serial, "pull", remote, output },
                         cancellationToken: token, timeoutSeconds: 0);
-                    if (pc != 0) throw new InvalidOperationException("pull 失败: " + (pout + pe).Trim());
+                    if (pc != 0) throw new InvalidOperationException("pull 失败:" + (pout + pe).Trim());
                     var localSize = (ulong)new FileInfo(output).Length;
                     if (localSize != item.Partition.SizeBytes)
                         throw new InvalidOperationException(

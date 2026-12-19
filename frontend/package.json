@@ -9,7 +9,7 @@
     "preview": "vite preview",
     "lint": "eslint .",
     "check:i18n": "node scripts/check-i18n.mjs",
-    "test": "node --experimental-strip-types --test tests/logic.test.ts tests/r3s5.test.ts tests/doneBuffer.test.ts tests/twrpWatchdog.test.ts tests/fs.test.ts tests/patchPlan.test.ts"
+    "test": "node --experimental-strip-types --test tests/logic.test.ts tests/r3s5.test.ts tests/doneBuffer.test.ts tests/twrpWatchdog.test.ts tests/fs.test.ts tests/patchPlan.test.ts tests/logLines.test.ts"
   },
   "dependencies": {
     "@heroui/react": "^3.2.6",

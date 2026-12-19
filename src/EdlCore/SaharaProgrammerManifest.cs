@@ -47,7 +47,7 @@ namespace OplusEdlTool.Services
         public static IReadOnlyList<SaharaProgrammerImage> Load(string manifestPath)
         {
             if (string.IsNullOrWhiteSpace(manifestPath))
-                throw new InvalidDataException("缺少 sahara_config.xml 路径。");
+                throw new InvalidDataException("缺少 sahara_config.xml 路径");
             if (!File.Exists(manifestPath))
                 throw new InvalidDataException($"sahara_config.xml 不存在: {manifestPath}");
 
@@ -63,7 +63,7 @@ namespace OplusEdlTool.Services
 
             var root = doc.Root;
             if (root == null || !root.Name.LocalName.Equals("sahara_config", StringComparison.OrdinalIgnoreCase))
-                throw new InvalidDataException("sahara_config.xml 根节点不是 sahara_config。");
+                throw new InvalidDataException("sahara_config.xml 根节点不是 sahara_config");
 
             var images = new List<SaharaProgrammerImage>();
             var seenIds = new HashSet<int>();
@@ -73,27 +73,27 @@ namespace OplusEdlTool.Services
 
                 var idAttr = element.Attribute("image_id");
                 if (idAttr == null || !int.TryParse(idAttr.Value, out var imageId))
-                    throw new InvalidDataException("sahara_config.xml 存在缺少或非法 image_id 的 image 项。");
+                    throw new InvalidDataException("sahara_config.xml 存在缺少或非法 image_id 的 image 项");
 
                 var pathAttr = element.Attribute("image_path");
                 if (pathAttr == null || string.IsNullOrWhiteSpace(pathAttr.Value))
-                    throw new InvalidDataException($"sahara_config.xml 中 image_id={imageId} 缺少 image_path。");
+                    throw new InvalidDataException($"sahara_config.xml 中 image_id={imageId} 缺少 image_path");
 
                 if (!seenIds.Add(imageId))
-                    throw new InvalidDataException($"sahara_config.xml 中 image_id={imageId} 重复。");
+                    throw new InvalidDataException($"sahara_config.xml 中 image_id={imageId} 重复");
 
                 var imagePath = pathAttr.Value.Trim();
                 if (imagePath.Contains('"', StringComparison.Ordinal) || imagePath.IndexOfAny(['\r', '\n']) >= 0)
                 {
                     throw new InvalidDataException(
-                        $"sahara_config.xml 中 image_id={imageId} 的 image_path 含非法字符，无法安全拼进命令行。");
+                        $"sahara_config.xml 中 image_id={imageId} 的 image_path 含非法字符，无法安全拼进命令行");
                 }
 
                 images.Add(new SaharaProgrammerImage(imageId, imagePath));
             }
 
             if (images.Count == 0)
-                throw new InvalidDataException("sahara_config.xml 中没有可用的 image 项。");
+                throw new InvalidDataException("sahara_config.xml 中没有可用的 image 项");
 
             return images;
         }
@@ -102,7 +102,7 @@ namespace OplusEdlTool.Services
         public static string BuildArguments(IReadOnlyList<SaharaProgrammerImage> images)
         {
             if (images == null || images.Count == 0)
-                throw new ArgumentException("manifest 镜像列表为空。", nameof(images));
+                throw new ArgumentException("manifest 镜像列表为空", nameof(images));
 
             var parts = new List<string>(images.Count);
             foreach (var image in images)

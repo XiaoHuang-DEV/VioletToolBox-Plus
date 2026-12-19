@@ -1,3 +1,5 @@
+using System;
+using System.IO;
 using System.Linq;
 using System.Text.Json;
 using OplusEdlTool.Services;
@@ -52,7 +54,82 @@ public sealed class WebUISafetyTests
     [Fact]
     public void FastbootFlashBootPassesWithConfirmation()
     {
-        InvokeGuard("fastboot.exe", ["flash", "boot", "boot.img"], new { confirm = "FLASH-BOOT" });
+        using var image = TempImageFile.Create(4096);
+        InvokeGuard("fastboot.exe", ["flash", "boot", image.Path], new { confirm = "FLASH-BOOT" });
+    }
+
+    [Fact]
+    public void FastbootFlashRejectsMissingEmptyOrSymlinkImage()
+    {
+        var missing = Path.Combine(Path.GetTempPath(), "vtb-missing-" + Guid.NewGuid().ToString("N") + ".img");
+        var exception = Assert.Throws<InvalidOperationException>(() =>
+            InvokeGuard("fastboot.exe", ["flash", "boot", missing], new { confirm = "FLASH-BOOT" }));
+        Assert.Contains("文件不存在", exception.Message, StringComparison.Ordinal);
+
+        using var empty = TempImageFile.Create(0);
+        Assert.Throws<InvalidOperationException>(() =>
+            InvokeGuard("fastboot.exe", ["flash", "boot", empty.Path], new { confirm = "FLASH-BOOT" }));
+
+        using var real = TempImageFile.Create(4096);
+        var link = Path.Combine(Path.GetTempPath(), "vtb-link-" + Guid.NewGuid().ToString("N") + ".img");
+        var symlinkCreated = true;
+        try
+        {
+            File.CreateSymbolicLink(link, real.Path);
+        }
+        catch (Exception ex) when (ex is UnauthorizedAccessException or IOException)
+        {
+            // Restricted Windows accounts can lack SeCreateSymbolicLinkPrivilege;
+            // the missing and empty checks still cover the gate on those hosts.
+            symlinkCreated = false;
+        }
+        try
+        {
+            if (symlinkCreated)
+            {
+                Assert.Throws<InvalidOperationException>(() =>
+                    InvokeGuard("fastboot.exe", ["flash", "boot", link], new { confirm = "FLASH-BOOT" }));
+            }
+        }
+        finally
+        {
+            try { File.Delete(link); } catch { }
+        }
+    }
+
+    [Fact]
+    public void FastbootCombinedFlashAndSetActiveRequiresBothConfirmations()
+    {
+        using var image = TempImageFile.Create(4096);
+        Assert.Throws<InvalidOperationException>(() =>
+            InvokeGuard("fastboot", ["--set-active=a", "flash", "boot", image.Path], new { }));
+        Assert.Throws<InvalidOperationException>(() =>
+            InvokeGuard("fastboot", ["--set-active=a", "flash", "boot", image.Path], new { confirm = "FLASH-BOOT" }));
+        // A single confirm field cannot satisfy two distinct exact-match words, so
+        // combining --set-active with flash stays fail-closed for every confirmation.
+        Assert.Throws<InvalidOperationException>(() =>
+            InvokeGuard("fastboot", ["--set-active=a", "flash", "boot", image.Path],
+                new { confirm = "SWITCH-SLOT+FLASH-BOOT" }));
+    }
+
+    [Fact]
+    public void FastbootRejectsSecondDestructiveVerbInSameCommand()
+    {
+        using var image = TempImageFile.Create(4096);
+        var exception = Assert.Throws<InvalidOperationException>(() =>
+            InvokeGuard("fastboot", ["flash", "boot", image.Path, "erase", "userdata"], new { confirm = "FLASH-BOOT" }));
+        Assert.Contains("额外的破坏性动作", exception.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void FastbootFlashTargetParserHandlesSlotOptions()
+    {
+        using var image = TempImageFile.Create(4096);
+        var targets = WpfApp1.WebUIWindow.GetFastbootFlashTargets(
+            ["-s", "SERIAL123", "flash", "--slot=all", "boot", image.Path]);
+        var target = Assert.Single(targets);
+        Assert.Equal("boot", target.Partition);
+        Assert.Equal(image.Path, target.ImagePath);
     }
 
     [Fact]
@@ -88,14 +165,16 @@ public sealed class WebUISafetyTests
     public void FlashPersistPassesWithFlashBootConfirmationForRestoreBackup()
     {
         // Write stays allowed through the FLASH-BOOT gate so a persisted backup can be restored.
-        InvokeGuard("fastboot.exe", ["flash", "persist", "persist.img"], new { confirm = "FLASH-BOOT" });
+        using var image = TempImageFile.Create(4096);
+        InvokeGuard("fastboot.exe", ["flash", "persist", image.Path], new { confirm = "FLASH-BOOT" });
     }
 
     [Fact]
     public void FlashPersistRequiresFlashBootConfirmation()
     {
+        using var image = TempImageFile.Create(4096);
         Assert.Throws<InvalidOperationException>(() =>
-            InvokeGuard("fastboot.exe", ["flash", "persist", "persist.img"], new { }));
+            InvokeGuard("fastboot.exe", ["flash", "persist", image.Path], new { }));
     }
 
     [Fact]
@@ -184,7 +263,7 @@ public sealed class WebUISafetyTests
     {
         var exception = Assert.Throws<InvalidOperationException>(() =>
             InvokeGuard("fh_loader.exe", ["--sendxml=rawprogram.xml"], new { }));
-        Assert.Contains("EDL 专用桥接", exception.Message, StringComparison.Ordinal);
+        Assert.Contains("EDL 专用功能内部使用", exception.Message, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -328,9 +407,10 @@ public sealed class WebUISafetyTests
     [Fact]
     public void FastbootFlashRawRequiresFlashBootConfirmation()
     {
+        using var image = TempImageFile.Create(4096);
         Assert.Throws<InvalidOperationException>(() =>
-            InvokeGuard("fastboot", ["flash:raw", "boot", "boot.img"], new { }));
-        InvokeGuard("fastboot", ["flash:raw", "boot", "boot.img"], new { confirm = "FLASH-BOOT" });
+            InvokeGuard("fastboot", ["flash:raw", "boot", image.Path], new { }));
+        InvokeGuard("fastboot", ["flash:raw", "boot", image.Path], new { confirm = "FLASH-BOOT" });
     }
 
     [Fact]
@@ -597,6 +677,32 @@ public sealed class WebUISafetyTests
     {
         using var doc = JsonDocument.Parse(def.InputSchema);
         return doc.RootElement.GetProperty("properties").Clone();
+    }
+
+    private sealed class TempImageFile : IDisposable
+    {
+        public string Path { get; }
+
+        private TempImageFile(string path) => Path = path;
+
+        public static TempImageFile Create(int length)
+        {
+            var path = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "vtb-img-" + Guid.NewGuid().ToString("N") + ".img");
+            using (var fs = File.Create(path))
+            {
+                if (length > 0)
+                {
+                    var buffer = new byte[length];
+                    fs.Write(buffer, 0, buffer.Length);
+                }
+            }
+            return new TempImageFile(path);
+        }
+
+        public void Dispose()
+        {
+            try { File.Delete(Path); } catch { }
+        }
     }
 
     private static void InvokeGuard(string executable, string[] arguments, object request)

@@ -25,7 +25,7 @@ namespace WpfApp1
         public static string EnsureRegularFile(string? path, string parameterName = "file")
         {
             if (string.IsNullOrWhiteSpace(path))
-                throw new ArgumentException("File path is required.", parameterName);
+                throw new ArgumentException("File path is required", parameterName);
 
             var trimmed = path.Trim();
             if (trimmed.StartsWith(@"\\.\", StringComparison.OrdinalIgnoreCase))

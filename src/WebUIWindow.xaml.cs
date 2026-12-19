@@ -8,6 +8,7 @@ using System.Net.Http;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
@@ -29,12 +30,22 @@ namespace WpfApp1
         private const string HostName = "app.violet";
 
         private static readonly JsonSerializerOptions DeviceInfoJsonOptions = new() { WriteIndented = true };
+        private static readonly Regex PropLineRegex = new(@"\[(?<key>[^\]]+)\]:\s*\[(?<value>.*)\]", RegexOptions.Compiled);
+        private static readonly Regex MemTotalRegex = new(@"MemTotal:\s*(\d+)", RegexOptions.Compiled);
+        private static readonly Regex MemAvailableRegex = new(@"MemAvailable:\s*(\d+)", RegexOptions.Compiled);
+        private static readonly Regex BatteryTempRegex = new(@"temperature:\s*(\d+)", RegexOptions.Compiled);
+        private static readonly Regex BatteryLevelRegex = new(@"level:\s*(\d+)", RegexOptions.Compiled);
+        private static readonly Regex CpuHardwareRegex = new(@"Hardware\s*:\s*(.+)", RegexOptions.Compiled);
+        private static readonly Regex CpuModelRegex = new(@"model name\s*:\s*(.+)", RegexOptions.Compiled);
+        private static readonly Regex SnapdragonRegex = new(@"sm\d+", RegexOptions.Compiled);
 
         private string _webRoot;
         private string _adbExe;
         private string? _toolsDir;
         private string? _toolsDirHint;
         private Task<CoreWebView2Environment>? _envTask;
+        private static Task<CoreWebView2Environment>? _sharedEnvTask;
+        private bool _roundedRegionScheduled;
         private int _processFailReloadCount;
         private bool _runtimeShutdownStarted;
         private static readonly ConcurrentDictionary<int, Process> RunningProcesses = new();
@@ -87,6 +98,46 @@ namespace WpfApp1
             DownloadPause();
         }
 
+        private static Task<CoreWebView2Environment> EnsureEnvironmentTask()
+        {
+            if (_sharedEnvTask is null)
+            {
+                _sharedEnvTask = CoreWebView2Environment.CreateAsync(
+                    null, Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "WebView2Cache"));
+                _ = _sharedEnvTask.ContinueWith(
+                    t => _ = t.Exception,
+                    CancellationToken.None,
+                    TaskContinuationOptions.OnlyOnFaulted,
+                    TaskScheduler.Default);
+            }
+            return _sharedEnvTask;
+        }
+
+        /// <summary>
+        /// Starts WebView2 environment creation while the consent window is still open,
+        /// so the shell does not pay that cost after the user accepts.
+        /// </summary>
+        internal static void StartEnvironmentPrewarm()
+        {
+            _ = EnsureEnvironmentTask();
+        }
+
+        private async Task<CoreWebView2Environment> GetEnvironmentAsync()
+        {
+            var task = _envTask ?? EnsureEnvironmentTask();
+            try
+            {
+                return await task;
+            }
+            catch
+            {
+                // A failed warm-up must not poison the actual startup; retry once.
+                _sharedEnvTask = null;
+                _envTask = EnsureEnvironmentTask();
+                return await _envTask;
+            }
+        }
+
         public WebUIWindow()
         {
             InitializeComponent();
@@ -100,6 +151,8 @@ namespace WpfApp1
             };
             SizeChanged += (_, _) => ScheduleRoundedRegion();
             StateChanged += (_, _) => ScheduleRoundedRegion();
+            DpiChanged += (_, _) => ScheduleRoundedRegion();
+            ContentRendered += (_, _) => ScheduleRoundedRegion();
             Closing += (_, _) =>
             {
                 SaveWindowPlacement();
@@ -107,12 +160,12 @@ namespace WpfApp1
             };
             // Warm up the tool catalog cache (background; does not contend with the UI)
             _ = ProbeToolsAsync();
-            // Startup speed: create the WebView2 environment in parallel before the window shows (one of the biggest costs); await it directly after Loaded
-            _envTask = CoreWebView2Environment.CreateAsync(null, Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "WebView2Cache"));
+            // Startup speed: create/reuse the WebView2 environment in parallel before the window shows; await it after Loaded.
+            _envTask = EnsureEnvironmentTask();
             Loaded += async (_, _) =>
             {
                 await InitWebViewAsync();
-                ApplyRoundedRegion();
+                ScheduleRoundedRegion();
             };
         }
 
@@ -127,15 +180,18 @@ namespace WpfApp1
         private const int HtBottomRight = 17;
         private const int ResizeBorderDip = 6;
 
-        // Windows 11 rounds top-level windows through DWM; Windows 10 ignores this
-        // attribute, so the shell keeps its square corners there.
+        // Windows 11 DWM rounds top-level windows with hardware anti-aliasing and
+        // clips child HWND surfaces as part of the composited window. Prefer DWM
+        // and only fall back to an explicit GDI region on systems where the corner
+        // preference attribute is unsupported.
         private const int DwmwaWindowCornerPreference = 33;
+        private const int DwmwaBorderColor = 34;
         private const int DwmwcpRound = 2;
-
-        // WebView2 hosts an HWND child surface that ignores DWM rounding. Clip both
-        // the top-level window and those child surfaces to an explicit round region,
-        // otherwise the compositor paints square corners over the shell.
+        private const int DwmwcpDoNotRound = 1;
+        private const int DwmColorNone = unchecked((int)0xFFFFFFFE);
         private const int CornerRadiusDip = 20;
+        private const int DwmCornerRadiusDip = 8;
+        private bool _useDwmRounding;
 
         [StructLayout(LayoutKind.Sequential)]
         private struct NativeRect
@@ -172,33 +228,71 @@ namespace WpfApp1
         [DllImport("user32.dll", CharSet = CharSet.Unicode)]
         private static extern int GetClassName(IntPtr hwnd, StringBuilder className, int size);
 
+        [DllImport("user32.dll")]
+        private static extern bool IsWindowVisible(IntPtr hwnd);
+
         private void ApplyRoundedCorners()
         {
             try
             {
                 var handle = new WindowInteropHelper(this).Handle;
                 if (handle == IntPtr.Zero) return;
+                // Windows 11 composites anti-aliased rounded corners through DWM.
+                // Prefer that path and only fall back to a hard native region on
+                // systems where DWM rejects the corner preference.
                 var preference = DwmwcpRound;
-                _ = DwmSetWindowAttribute(handle, DwmwaWindowCornerPreference, ref preference, sizeof(int));
+                _useDwmRounding = DwmSetWindowAttribute(
+                    handle, DwmwaWindowCornerPreference, ref preference, sizeof(int)) == 0;
+                var borderColor = DwmColorNone;
+                _ = DwmSetWindowAttribute(handle, DwmwaBorderColor, ref borderColor, sizeof(int));
+                if (_useDwmRounding)
+                {
+                    _ = SetWindowRgn(handle, IntPtr.Zero, true);
+                    ApplyChildRoundedRegions(0);
+                }
             }
             catch
             {
+                _useDwmRounding = false;
                 // Corner rounding is cosmetic; never block startup on it.
             }
             ApplyRoundedRegion();
         }
 
+        private void UpdateWindowBorderForState()
+        {
+            if (WindowBorder == null) return;
+            var maximized = WindowState == WindowState.Maximized;
+            var radius = _useDwmRounding ? DwmCornerRadiusDip : CornerRadiusDip;
+            WindowBorder.CornerRadius = maximized ? new CornerRadius(0) : new CornerRadius(radius - 1);
+            WindowBorder.BorderThickness = maximized ? new Thickness(0) : new Thickness(1);
+        }
+
         private void ScheduleRoundedRegion()
         {
-            Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(ApplyRoundedRegion));
+            if (_roundedRegionScheduled) return;
+            _roundedRegionScheduled = true;
+            Dispatcher.BeginInvoke(DispatcherPriority.Render, new Action(() =>
+            {
+                _roundedRegionScheduled = false;
+                ApplyRoundedRegion();
+            }));
         }
 
         private void ApplyRoundedRegion()
         {
             try
             {
+                UpdateWindowBorderForState();
                 var handle = new WindowInteropHelper(this).Handle;
                 if (handle == IntPtr.Zero) return;
+
+                if (_useDwmRounding)
+                {
+                    var preference = WindowState == WindowState.Maximized ? DwmwcpDoNotRound : DwmwcpRound;
+                    _ = DwmSetWindowAttribute(handle, DwmwaWindowCornerPreference, ref preference, sizeof(int));
+                    return;
+                }
 
                 // Maximized windows already have their corners outside the work area;
                 // applying a region there would cut content along the screen edge.
@@ -240,6 +334,7 @@ namespace WpfApp1
 
             EnumChildWindows(handle, (child, _) =>
             {
+                if (!IsWindowVisible(child)) return true;
                 var className = new StringBuilder(128);
                 _ = GetClassName(child, className, className.Capacity);
                 var name = className.ToString();
@@ -407,11 +502,10 @@ namespace WpfApp1
         {
             try
             {
-                // _envTask is the parallel environment-creation task warmed up in the constructor: reuse it on success, rebuild on the spot on failure
-                var env = _envTask is not null
-                    ? await _envTask
-                    : await CoreWebView2Environment.CreateAsync(null, Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "WebView2Cache"));
+                // Reuses the environment task warmed up during the consent gate (or in the constructor).
+                var env = await GetEnvironmentAsync();
                 await WebView.EnsureCoreWebView2Async(env);
+                ScheduleRoundedRegion();
                 WebView.CoreWebView2.Settings.AreDevToolsEnabled = false;
                 WebView.CoreWebView2.Settings.AreDefaultContextMenusEnabled = true;
                 WebView.CoreWebView2.Settings.IsZoomControlEnabled = false;
@@ -428,7 +522,7 @@ namespace WpfApp1
                         || e.ProcessFailedKind == CoreWebView2ProcessFailedKind.RenderProcessUnresponsive;
                     if (!isRenderer || _processFailReloadCount >= 2) return;
                     _processFailReloadCount++;
-                    LogCrash("WebView2", new InvalidOperationException($"渲染进程异常({e.ProcessFailedKind})，自动重载第 {_processFailReloadCount} 次"));
+                    LogCrash("WebView2", new InvalidOperationException($"界面渲染异常({e.ProcessFailedKind})，自动重载第 {_processFailReloadCount} 次"));
                     Dispatcher.BeginInvoke(() =>
                     {
                         try { WebView.CoreWebView2?.Reload(); } catch { }
@@ -440,9 +534,9 @@ namespace WpfApp1
                     WebView.CoreWebView2.SetVirtualHostNameToFolderMapping(
                         HostName, _webRoot, CoreWebView2HostResourceAccessKind.DenyCors);
 
-                    // Startup speed: clear the cache only when the build fingerprint referenced by index.html changes,
-                    // to avoid wiping the whole cache on every launch and slowing first paint (WebUIDist asset names change per build, a natural fingerprint).
-                    await ClearBrowsingDataIfStaleAsync();
+                    // Build asset names change on every build, so the page can load
+                    // immediately and stale cache cleanup runs after first paint.
+                    WebView.CoreWebView2.NavigationCompleted += (_, _) => ScheduleRoundedRegion();
 
                     var startPage = "";
                     var args = Environment.GetCommandLineArgs();
@@ -455,12 +549,14 @@ namespace WpfApp1
                         }
                     }
                     WebView.CoreWebView2.Navigate($"https://{HostName}/index.html#/{startPage}");
+                    _ = ClearBrowsingDataIfStaleAsync(1200);
+                    ScheduleRoundedRegion();
                 }
                 else
                 {
                     // Frontend artifacts missing: load the built-in error page
                     WebView.CoreWebView2.NavigateToString(
-                        "<html><body style='font-family:sans-serif;padding:40px;'><h2>WebUIDist 未找到</h2><p>请先执行 <code>npm run build</code> 生成前端产物。</p></body></html>");
+                        "<html><body style='font-family:sans-serif;padding:40px;'><h2>界面资源缺失</h2><p>请重新安装应用程序或联系维护者</p></body></html>");
                 }
             }
             catch (Exception ex)
@@ -470,30 +566,31 @@ namespace WpfApp1
                 try
                 {
                     WebView.CoreWebView2?.NavigateToString(
-                        "<html><body style='font-family:sans-serif;padding:40px;'><h2>WebView2 初始化失败</h2><p>" +
+                        "<html><body style='font-family:sans-serif;padding:40px;'><h2>WebView2 运行时初始化失败</h2><p>" +
                         System.Net.WebUtility.HtmlEncode(ex.Message) +
-                        "</p><p>请确认已安装 Microsoft Edge WebView2 Runtime。</p></body></html>");
+                        "</p><p>请确认已安装 Microsoft Edge WebView2 Runtime</p></body></html>");
                 }
                 catch { }
             }
         }
 
         /// <summary>Decide whether to clear the cache based on the index.html build fingerprint (changed fingerprint = new build)</summary>
-        private async Task ClearBrowsingDataIfStaleAsync()
+        private async Task ClearBrowsingDataIfStaleAsync(int delayMs = 0)
         {
             try
             {
+                if (delayMs > 0) await Task.Delay(delayMs);
                 var indexPath = Path.Combine(_webRoot, "index.html");
                 var stampFile = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
                     "VioletToolBox", "webui_index_fingerprint.txt");
                 var fingerprint = "";
                 if (File.Exists(indexPath))
                 {
-                    // Take the build asset names referenced in index.html (index-*.js/css) as the fingerprint
+                    // Take the build asset names referenced in index.html as the fingerprint
                     var html = File.ReadAllText(indexPath);
-                    foreach (System.Text.RegularExpressions.Match m in System.Text.RegularExpressions.Regex.Matches(html, @"(index-[A-Za-z0-9_-]+\.(?:js|css))"))
+                    foreach (System.Text.RegularExpressions.Match m in System.Text.RegularExpressions.Regex.Matches(html, @"(?:(?:index|frontend)-[A-Za-z0-9_-]+\.(?:js|css))"))
                     {
-                        fingerprint += m.Groups[1].Value + ";";
+                        fingerprint += m.Groups[0].Value + ";";
                     }
                 }
                 var last = File.Exists(stampFile) ? File.ReadAllText(stampFile).Trim() : "";
@@ -582,13 +679,14 @@ namespace WpfApp1
                     "basic.enableDiagPort" => await BasicEnableDiagPort(args),
                     "edl.detect" => await DetectEdlPortAsync(),
                     "edl.enterFirehose" => await EnterFirehoseAsync(args),
+                    "edl.cloudLoaders" => await EdlCloudLoadersAsync(),
+                    "edl.cloudDownload" => await EdlCloudDownloadAsync(args),
                     "edl.parseXml" => ParseRawProgramXml(args),
                     // ── General basics ──
                     "tool.paths" => GetToolPaths(),
                     "shell.openExternal" => OpenExternal(args),
                     "shell.openCmd" => await OpenCmdConsoleAsync(),
                     "shell.openDeviceManager" => OpenDeviceManager(),
-                    "upgrade.check" => UpgradeCheckImpl(),
                     // ── ROM zone ──
                     "rom.series" => await RomCatalogAsync(args, "series", includeBrand: true, includeSeries: false),
                     "rom.devices" => await RomCatalogAsync(args, "devices", includeBrand: true, includeSeries: true),
@@ -619,6 +717,7 @@ namespace WpfApp1
                     "mirror.keyEvent" => await MirrorKeyEventImpl(args),
                     "mirror.screenshot" => await MirrorScreenshotImpl(args),
                     "mirror.autoReconnect" => MirrorAutoReconnect(args),
+                    "mirror.autoMirror" => MirrorAutoMirror(args),
                     // ── Ouga fastboot flash ──
                     "ouga.detect" => await OugaDetectAsync(),
                     "ouga.loadImageFolder" => OugaLoadImageFolder(args),
@@ -651,9 +750,10 @@ namespace WpfApp1
                     "vf.loadRomFile" => await VfLoadRomFileImpl(args),
                     "edl.readTable" => await EdlReadTableAsync(args),
                     "edl.backupPartitions" => await EdlBackupPartitions(args),
+                    "edl.flashPreflight" => await Task.Run(() => EdlFlashPreflight(args)),
                     "edl.flashSelected" => await EdlFlashSelected(args),
                     "edl.erasePartitions" => await EdlErasePartitions(args),
-                    "edl.flashRom" => EdlFlashRom(args),
+                    "edl.flashRom" => await Task.Run(() => EdlFlashRom(args)),
                     "edl.stop" => EdlStop(),
                     "edl.factoryReset" => await EdlFactoryReset(args),
                     "edl.backupGpt" => await EdlBackupGpt(args),
@@ -691,6 +791,7 @@ namespace WpfApp1
                     "module.cancel" => ModuleCancel(),
                     // ── Offline patch / auto-root / Root manager ──
                     "patch.schemes" => PatchSchemesImpl(),
+                    "patch.gkiBuild" => await PatchGkiBuildImpl(args),
                     "patch.planOffline" => PatchPlanOfflineImpl(args),
                     "patch.offlineRun" => PatchOfflineRunImpl(args),
                     "patch.flashPatchedImage" => PatchFlashPatchedImageImpl(args),
@@ -721,6 +822,7 @@ namespace WpfApp1
                     "app.freezeMiuiUpdater" => await AppFreezeMiuiUpdaterImpl(args),
                     "app.restoreMiuiUpdater" => await AppRestoreMiuiUpdaterImpl(args),
                     "mcp.listTools" => McpListTools(),
+                    "skill.export" => SkillExport(),
                     _ => throw new InvalidOperationException($"未知方法: {method}")
                 };
             return result;
@@ -798,13 +900,21 @@ namespace WpfApp1
                     connected = false, connectionType = "", serial = "", deviceName = "",
                     deviceCode = "", androidVersion = "", unlockStatus = "", versionInfo = "", kernelVersion = "",
                     buildDate = "", abPartition = "-", cpuVendor = "", cpuCode = "", cpuName = "", os = "", selinux = "",
-                    batteryTemp = 0, storageUsedPercent = 0.0, storageUsed = "0.00GB", storageTotal = "0GB",
+                    batteryTemp = 0, batteryLevel = 0, storageUsedPercent = 0.0, storageUsed = "0.00GB", storageTotal = "0GB",
                     memoryUsedPercent = 0.0, memoryUsed = "0.00GB", memoryTotal = "0GB"
                 };
 
             var (serial, _) = FirstAdbDevice((await RunProcessAsync(_adbExe, "devices")).Out);
             if (serial == null)
                 return await ProbeFastbootDeviceAsync();
+
+            // The probes below are independent and read-only: run them concurrently so a
+            // refresh pays one adb round-trip instead of five sequential ones.
+            var propsTask = RunAdbAsync(serial, $"shell getprop");
+            var memTask = RunAdbAsync(serial, $"shell cat /proc/meminfo");
+            var batTask = RunAdbAsync(serial, $"shell dumpsys battery");
+            var dfTask = TolerateAsync(RunAdbAsync(serial, $"shell df /data"));
+            var cpuTask = TolerateAsync(RunAdbAsync(serial, $"shell cat /proc/cpuinfo"));
 
             var props = new Dictionary<string, string>();
             var keys = new[]
@@ -815,12 +925,12 @@ namespace WpfApp1
                 "ro.product.cpu.abilist", "ro.boot.selinux", "ro.boot.flash.locked",
                 "ro.kernel.version"
             };
-            var (allCode, allOut, _) = await RunAdbAsync(serial, $"shell getprop");
+            var (allCode, allOut, _) = await propsTask;
             if (allCode == 0)
             {
                 foreach (var line in allOut.Split('\n'))
                 {
-                    var m = System.Text.RegularExpressions.Regex.Match(line, @"\[(?<key>[^\]]+)\]:\s*\[(?<value>.*)\]");
+                    var m = PropLineRegex.Match(line);
                     if (m.Success) props[m.Groups["key"].Value] = m.Groups["value"].Value.Trim();
                 }
             }
@@ -833,33 +943,37 @@ namespace WpfApp1
                 }
             }
 
-            var (memCode, memOut, _) = await RunAdbAsync(serial, $"shell cat /proc/meminfo");
+            var (memCode, memOut, _) = await memTask;
             double memTotalGb = 0, memFreeGb = 0;
             if (memCode == 0)
             {
                 foreach (var line in memOut.Split('\n'))
                 {
-                    var m = System.Text.RegularExpressions.Regex.Match(line, @"MemTotal:\s*(\d+)");
+                    var m = MemTotalRegex.Match(line);
                     if (m.Success) memTotalGb = long.Parse(m.Groups[1].Value) / 1024.0 / 1024.0;
-                    m = System.Text.RegularExpressions.Regex.Match(line, @"MemAvailable:\s*(\d+)");
+                    m = MemAvailableRegex.Match(line);
                     if (m.Success) memFreeGb = long.Parse(m.Groups[1].Value) / 1024.0 / 1024.0;
                 }
             }
             var memUsedPercent = memTotalGb > 0 ? Math.Max(0, (memTotalGb - memFreeGb) / memTotalGb * 100) : 0;
 
-            var (batCode, batOut, _) = await RunAdbAsync(serial, $"shell dumpsys battery");
+            var (batCode, batOut, _) = await batTask;
             double temp = 0;
+            int batteryLevel = 0;
             if (batCode == 0)
             {
-                var m = System.Text.RegularExpressions.Regex.Match(batOut, @"temperature:\s*(\d+)");
+                var m = BatteryTempRegex.Match(batOut);
                 if (m.Success) temp = int.Parse(m.Groups[1].Value) / 10.0;
+                var levelMatch = BatteryLevelRegex.Match(batOut);
+                if (levelMatch.Success && int.TryParse(levelMatch.Groups[1].Value, out var parsedLevel))
+                    batteryLevel = Math.Clamp(parsedLevel, 0, 100);
             }
 
             // ── Real storage: adb shell df /data ──
             double storageUsedPercent = 0, storageUsedGb = 0, storageTotalGb = 0;
             try
             {
-                var (dfCode, dfOut, _) = await RunAdbAsync(serial, $"shell df /data");
+                var (dfCode, dfOut, _) = await dfTask;
                 if (dfCode == 0)
                 {
                     foreach (var line in dfOut.Split('\n'))
@@ -888,14 +1002,14 @@ namespace WpfApp1
             var cpuName = "";
             try
             {
-                var (ciCode, ciOut, _) = await RunAdbAsync(serial, $"shell cat /proc/cpuinfo");
+                var (ciCode, ciOut, _) = await cpuTask;
                 if (ciCode == 0)
                 {
-                    var hm = System.Text.RegularExpressions.Regex.Match(ciOut, @"Hardware\s*:\s*(.+)");
+                    var hm = CpuHardwareRegex.Match(ciOut);
                     if (hm.Success) cpuName = hm.Groups[1].Value.Trim();
                     else
                     {
-                        var nm = System.Text.RegularExpressions.Regex.Match(ciOut, @"model name\s*:\s*(.+)");
+                        var nm = CpuModelRegex.Match(ciOut);
                         if (nm.Success) cpuName = nm.Groups[1].Value.Trim();
                     }
                 }
@@ -903,7 +1017,7 @@ namespace WpfApp1
             catch { }
             var cpuVendor = "";
             if (cpuCode.Contains("qcom", StringComparison.OrdinalIgnoreCase) ||
-                cpuCode.StartsWith("msm") || System.Text.RegularExpressions.Regex.IsMatch(cpuCode, @"sm\d+"))
+                cpuCode.StartsWith("msm") || SnapdragonRegex.IsMatch(cpuCode))
                 cpuVendor = "Qualcomm";
             else if (cpuCode.StartsWith("mt", StringComparison.OrdinalIgnoreCase) ||
                      cpuCode.Contains("mtk", StringComparison.OrdinalIgnoreCase))
@@ -929,6 +1043,7 @@ namespace WpfApp1
                 abSlot = props.GetValueOrDefault("ro.boot.slot_suffix", ""),
                 selinux = props.GetValueOrDefault("ro.boot.selinux", ""),
                 temp,
+                batteryLevel,
                 memTotalGb,
                 memUsedPercent,
                 storageUsedPercent,
@@ -940,6 +1055,13 @@ namespace WpfApp1
             });
         }
 
+        private static async Task<(int Code, string Out, string Err)> TolerateAsync(
+            Task<(int Code, string Out, string Err)> task)
+        {
+            try { return await task; }
+            catch { return (-1, "", ""); }
+        }
+
         private static object BuildDevicePayload(dynamic? d)
         {
             if (d == null)
@@ -948,7 +1070,7 @@ namespace WpfApp1
                     connected = false, connectionType = "", serial = "", deviceName = "", deviceCode = "",
                     androidVersion = "", unlockStatus = "", versionInfo = "", kernelVersion = "", buildDate = "",
                     abPartition = "-", cpuVendor = "", cpuCode = "", cpuName = "", os = "", selinux = "",
-                    batteryTemp = 0, storageUsedPercent = 0.0, storageUsed = "0.00GB", storageTotal = "0GB",
+                    batteryTemp = 0, batteryLevel = 0, storageUsedPercent = 0.0, storageUsed = "0.00GB", storageTotal = "0GB",
                     memoryUsedPercent = 0.0, memoryUsed = "0.00GB", memoryTotal = "0GB",
                     fastbootProduct = "", fastbootUnlocked = "", fastbootSlot = ""
                 };
@@ -974,6 +1096,7 @@ namespace WpfApp1
                 os = "Android",
                 selinux = (string)d.selinux,
                 batteryTemp = (double)d.temp,
+                batteryLevel = (int)d.batteryLevel,
                 storageUsedPercent = OrDouble(d.storageUsedPercent),
                 storageUsed = gb(OrDouble(d.storageUsedGb)),
                 storageTotal = gb(OrDouble(d.storageTotalGb)),
@@ -1049,6 +1172,7 @@ namespace WpfApp1
                 os = "Fastboot",
                 selinux = "",
                 batteryTemp = 0,
+                batteryLevel = 0,
                 storageUsedPercent = 0.0,
                 storageUsed = "0.00GB",
                 storageTotal = "0GB",
@@ -1066,7 +1190,7 @@ namespace WpfApp1
             var mode = args.GetProperty("mode").GetString() ?? "system";
             var normalized = VioletToolBox.Core.RebootModes.Normalize(mode);
             if (!await TryAcquireDeviceOperationGateAsync())
-                return new { ok = false, reason = "busy", message = "有其它设备操作在进行，请等待当前操作完成后再试。" };
+                return new { ok = false, reason = "busy", message = "有其它设备操作在进行，请等待当前操作完成后再试" };
             try
             {
                 var serial = await RequireSingleAdbSerialAsync();
@@ -1091,7 +1215,7 @@ namespace WpfApp1
             if (command.ConfirmWord is not null) RequireConfirm(args, command.ConfirmWord);
 
             if (!await TryAcquireDeviceOperationGateAsync())
-                return new { ok = false, reason = "busy", message = "有其它设备操作在进行，请等待当前操作完成后再试。" };
+                return new { ok = false, reason = "busy", message = "有其它设备操作在进行，请等待当前操作完成后再试" };
             try
             {
                 if (command.Transport == RebootExtraTransport.Fastboot)
@@ -1123,14 +1247,14 @@ namespace WpfApp1
         {
             RequireConfirm(args, "SWITCH-SLOT");
             if (!await TryAcquireDeviceOperationGateAsync())
-                return new { ok = false, reason = "busy", message = "有其它设备操作在进行，请等待当前操作完成后再试。" };
+                return new { ok = false, reason = "busy", message = "有其它设备操作在进行，请等待当前操作完成后再试" };
             try
             {
                 var serial = await RequireSingleFastbootSerialAsync();
                 var current = await ReadFastbootVarAsync(serial, "current-slot");
                 var m = System.Text.RegularExpressions.Regex.Match(current, @"current-slot:\s*([ab])", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
                 if (!m.Success || !FastbootSlot.IsValid(m.Groups[1].Value))
-                    throw new InvalidOperationException("无法读取当前槽位（current-slot），已拒绝切换。");
+                    throw new InvalidOperationException("无法读取当前槽位（current-slot），已拒绝切换");
 
                 var target = FastbootSlot.Opposite(m.Groups[1].Value);
                 var (code, out_, err) = await RunProcessAsync(FastbootExe, $"-s {serial} set_active {target}", timeoutSeconds: 30);
@@ -1156,7 +1280,7 @@ namespace WpfApp1
                 throw new InvalidOperationException(reason);
 
             if (!await TryAcquireDeviceOperationGateAsync())
-                return new { ok = false, reason = "busy", message = "有其它设备操作在进行，请等待当前操作完成后再试。" };
+                return new { ok = false, reason = "busy", message = "有其它设备操作在进行，请等待当前操作完成后再试" };
             try
             {
                 var serial = await RequireSingleAdbSerialAsync();
@@ -1164,7 +1288,7 @@ namespace WpfApp1
                 if (tcpipCode != 0)
                 {
                     var detail = string.IsNullOrWhiteSpace(tcpipErr) ? tcpipOut : tcpipErr;
-                    throw new InvalidOperationException($"开启无线调试失败，请确认设备已通过 USB 连接并授权调试。{BridgeErrorText.Sanitize(detail)}");
+                    throw new InvalidOperationException($"开启无线调试失败，请确认设备已通过 USB 连接并授权调试；{BridgeErrorText.Sanitize(detail)}");
                 }
 
                 await Task.Delay(1500);
@@ -1298,13 +1422,15 @@ namespace WpfApp1
             var cmdArgs = args.GetProperty("args").EnumerateArray().Select(x => x.GetString() ?? "").ToArray();
             var cwd = args.TryGetProperty("cwd", out var cwdEl) && cwdEl.ValueKind == JsonValueKind.String ? cwdEl.GetString() : null;
             var exe = ResolveAllowedExecutable(cmd);
-            GuardExecCommand(exe, cmdArgs, args);
             var safeCwd = NormalizeWorkingDirectory(cwd);
+            GuardExecCommand(exe, cmdArgs, args, safeCwd);
             var serialize = ShouldSerializeDeviceCommand(exe, cmdArgs);
             if (serialize && !await TryAcquireDeviceOperationGateAsync())
-                return new { code = -1, @out = "", err = "有其它设备操作在进行，请等待当前操作完成后再试。" };
+                return new { code = -1, @out = "", err = "有其它设备操作在进行，请等待当前操作完成后再试" };
             try
             {
+                if (serialize && Path.GetFileName(exe).Equals("fastboot.exe", StringComparison.OrdinalIgnoreCase))
+                    await ValidateRawFastbootFlashAsync(exe, cmdArgs, safeCwd);
                 var timeoutSeconds = serialize ? 1800 : 60;
                 var (code, out_, err) = await RunProcessWithArgsAsync(exe, cmdArgs, safeCwd, timeoutSeconds);
                 return new { code, @out = out_, err };
@@ -1312,6 +1438,62 @@ namespace WpfApp1
             finally
             {
                 if (serialize) DeviceOperationGate.Release();
+            }
+        }
+
+        // Raw fastboot flash via cmd.exec must still prove the image fits the target
+        // partition before fastboot is allowed to touch the device.
+        private async Task ValidateRawFastbootFlashAsync(string exe, IReadOnlyList<string> cmdArgs, string? cwd)
+        {
+            var targets = GetFastbootFlashTargets(cmdArgs);
+            if (targets.Count == 0) return;
+
+            string? serial = null;
+            for (var i = 0; i < cmdArgs.Count; i++)
+            {
+                var token = cmdArgs[i].Trim();
+                if (token == "-s" && i + 1 < cmdArgs.Count) serial = cmdArgs[++i];
+                else if (token.StartsWith("-s", StringComparison.Ordinal) && token.Length > 2) serial = token[2..];
+            }
+            if (string.IsNullOrWhiteSpace(serial))
+                throw new InvalidOperationException("fastboot flash 必须通过 -s 指定唯一设备序列号，已拒绝");
+
+            foreach (var (partition, imagePath) in targets)
+            {
+                var full = Path.IsPathRooted(imagePath) || string.IsNullOrWhiteSpace(cwd)
+                    ? imagePath
+                    : Path.Combine(cwd, imagePath);
+                var imageSize = (ulong)new FileInfo(full).Length;
+                var target = partition;
+                ulong partitionSize = 0;
+                var resolved = false;
+                for (var attempt = 0; attempt < 2 && !resolved; attempt++)
+                {
+                    var (code, out_, err) = await RunProcessWithArgsAsync(
+                        exe, new[] { "-s", serial!, "getvar", $"partition-size:{target}" }, cwd, 15);
+                    var text = out_ + "\n" + err;
+                    var match = Regex.Match(text,
+                        $@"(?im)^\s*(?:\(bootloader\)\s*)?partition-size:{Regex.Escape(target)}:\s*(?<value>.+?)\s*$");
+                    if (code == 0 && match.Success && TryParseFastbootSize(match.Groups["value"].Value, out partitionSize) && partitionSize > 0)
+                    {
+                        resolved = true;
+                        break;
+                    }
+                    if (attempt == 0 && !partition.EndsWith("_a", StringComparison.OrdinalIgnoreCase) &&
+                        !partition.EndsWith("_b", StringComparison.OrdinalIgnoreCase))
+                    {
+                        var (sc, sout, serr) = await RunProcessWithArgsAsync(
+                            exe, new[] { "-s", serial!, "getvar", "current-slot" }, cwd, 15);
+                        var slotMatch = Regex.Match(sout + "\n" + serr, @"current-slot:\s*([ab])", RegexOptions.IgnoreCase);
+                        if (sc == 0 && slotMatch.Success) target = $"{partition}_{slotMatch.Groups[1].Value}";
+                        else break;
+                    }
+                }
+                if (!resolved || partitionSize == 0)
+                    throw new InvalidOperationException($"无法获取分区 {partition} 的容量，已拒绝 fastboot flash");
+                if (imageSize > partitionSize)
+                    throw new InvalidOperationException(
+                        $"镜像大小 {imageSize} 字节超过分区 {target} 容量 {partitionSize} 字节，已拒绝 fastboot flash");
             }
         }
 
@@ -1397,7 +1579,7 @@ namespace WpfApp1
             ProcessStartInfo psi, int timeoutSeconds, CancellationToken cancellationToken = default)
         {
             using var p = Process.Start(psi);
-            if (p is null) return (-1, "", "进程启动失败");
+            if (p is null) return (-1, "", "外部程序启动失败");
 
             var effectiveTimeoutSeconds = timeoutSeconds <= 0
                 ? DefaultUnboundedTimeoutSeconds
@@ -1419,8 +1601,8 @@ namespace WpfApp1
                     var exited = p.WaitForExit(3000);
                     var (stdout, stderr) = await ReadProcessOutputBoundedAsync(outTask, errTask);
                     var exitNote = exited
-                        ? $"进程超时({effectiveTimeoutSeconds}s)已终止"
-                        : $"进程超时({effectiveTimeoutSeconds}s)，终止后 3 秒内仍未退出，已放弃等待输出流";
+                        ? $"外部程序超时({effectiveTimeoutSeconds}s)已终止"
+                        : $"外部程序超时({effectiveTimeoutSeconds}s)，终止后 3 秒内仍未退出，已放弃等待输出流";
                     return (-1, stdout, stderr + $"\n[VioletToolBox] {exitNote}: {Path.GetFileName(psi.FileName)}");
                 }
                 delayCts.Cancel();
@@ -1437,7 +1619,7 @@ namespace WpfApp1
                     {
                         var (stdout, stderr) = await ReadProcessOutputBoundedAsync(outTask, errTask);
                         throw new InvalidOperationException(
-                            $"进程取消后 3 秒内未退出，已放弃等待输出流: {Path.GetFileName(psi.FileName)}\n{stdout}\n{stderr}");
+                            $"外部程序取消后 3 秒内未退出，已放弃等待输出流: {Path.GetFileName(psi.FileName)}\n{stdout}\n{stderr}");
                     }
                     await ReadProcessOutputBoundedAsync(outTask, errTask);
                     throw;
@@ -1476,7 +1658,7 @@ namespace WpfApp1
         {
             var bin = FindToolsDir();
             if (bin == null)
-                return new { port = (string?)null, error = _toolsDirHint ?? "缺少刷写组件，请按提示放置后重试。" };
+                return new { port = (string?)null, error = _toolsDirHint ?? "缺少刷写组件，请按提示放置后重试" };
             var ports = await DetectEdlPortsAsync();
             if (ports.Count == 0)
                 return new { port = (string?)null, error = (string?)"未检测到 9008 端口，请确认设备处于 EDL 模式" };
@@ -1586,7 +1768,7 @@ namespace WpfApp1
                 gateAcquired = true;
                 using var ownerScope = ProcessRunner.WithOwner("edl");
                 ct.ThrowIfCancellationRequested();
-                PushEvent("log", new { channel = "edl", level = "info", message = $"发送编程器 {Path.GetFileName(devprg)} 到 {port} ..." });
+                PushEvent("log", new { channel = "edl", level = "info", message = $"发送编程器 {Path.GetFileName(devprg)} 到 {port}" });
                 var ok = await svc.SendProgrammerAsync(port, devprg, ct);
                 if (!ok)
                 {
@@ -1597,7 +1779,7 @@ namespace WpfApp1
 
                 if (!string.IsNullOrEmpty(digest) && File.Exists(digest))
                 {
-                    PushEvent("log", new { channel = "edl", level = "info", message = "发送摘要 ..." });
+                    PushEvent("log", new { channel = "edl", level = "info", message = "发送摘要" });
                     if (!await svc.SendDigestsAsync(port, digest, ct))
                     {
                         PushEvent("log", new { channel = "edl", level = "error", message = "发送摘要失败" });
@@ -1607,7 +1789,7 @@ namespace WpfApp1
 
                 if (verify)
                 {
-                    PushEvent("log", new { channel = "edl", level = "info", message = "校验连接 ..." });
+                    PushEvent("log", new { channel = "edl", level = "info", message = "校验连接" });
                     if (!await svc.SendVerifyAsync(port, ct))
                     {
                         PushEvent("log", new { channel = "edl", level = "error", message = "Firehose 连接校验失败" });
@@ -1617,7 +1799,7 @@ namespace WpfApp1
 
                 if (!string.IsNullOrEmpty(sig) && File.Exists(sig))
                 {
-                    PushEvent("log", new { channel = "edl", level = "info", message = "发送签名表 ..." });
+                    PushEvent("log", new { channel = "edl", level = "info", message = "发送签名表" });
                     if (!await svc.SendSignatureAsync(port, sig, ct))
                     {
                         PushEvent("log", new { channel = "edl", level = "error", message = "发送签名表失败" });
@@ -1627,7 +1809,7 @@ namespace WpfApp1
 
                 if (verify)
                 {
-                    PushEvent("log", new { channel = "edl", level = "info", message = "初始化 SHA256 ..." });
+                    PushEvent("log", new { channel = "edl", level = "info", message = "初始化 SHA256" });
                     if (!await svc.SendSha256InitAsync(port, ct))
                     {
                         PushEvent("log", new { channel = "edl", level = "error", message = "Firehose SHA256 初始化失败" });
@@ -1635,7 +1817,7 @@ namespace WpfApp1
                     }
                 }
 
-                PushEvent("log", new { channel = "edl", level = "info", message = $"配置存储 ({storage}) ..." });
+                PushEvent("log", new { channel = "edl", level = "info", message = $"配置存储 ({storage})" });
                 if (!await svc.ConfigureAsync(port, ct))
                 {
                     PushEvent("log", new { channel = "edl", level = "error", message = "Firehose 存储配置失败" });

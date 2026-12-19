@@ -5,7 +5,7 @@
  * unsolicited messages such as log lines.
  */
 
-export interface BridgeEnvelope {
+interface BridgeEnvelope {
   id?: number;
   method?: string;
   args?: unknown;
@@ -33,6 +33,12 @@ const SHORT_TIMEOUT_MS = 30_000;
 const LONG_TIMEOUT_MS = 2 * 60 * 60_000;
 const LONG_OPS = new Set([
   "edl.enterFirehose",
+  // Device commands run with backend-side timeouts (60s/1800s); wait for the real result.
+  "cmd.exec",
+  // Preflight hashes package files listed in all_files_checksum.txt.
+  "edl.flashPreflight",
+  "edl.cloudLoaders",
+  "edl.cloudDownload",
   "edl.readTable",
   "edl.backupPartitions",
   "edl.flashSelected",
@@ -76,8 +82,17 @@ const LONG_OPS = new Set([
   "module.install",
   "module.installDetectApps",
   "app.rootInstall",
+  "app.installApks",
+  "app.freeze",
+  "app.unfreeze",
+  "app.clearData",
+  "app.freezeMiuiUpdater",
+  "app.restoreMiuiUpdater",
   "contacts.exportVcf",
   "repair.run",
+  "patch.gkiBuild",
+  "downgrade.packageMetadata",
+  "rom.repairNetwork",
   // Local XML parsing can take a while on large Oplus rawprogram sets.
   "edl.parseXml",
   // Catalog/version handlers await the ROM HTTP API synchronously (client

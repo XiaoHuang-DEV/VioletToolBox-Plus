@@ -31,7 +31,7 @@ namespace OplusEdlTool.Services
             {
                 if (!seen.Contains(need))
                     throw new InvalidOperationException(
-                        $"未通过破坏性操作确认：需要确认词「{need}」才能执行（已阻止）。");
+                        $"未通过破坏性操作确认：需要确认词「{need}」才能执行（已阻止）");
             }
         }
 
@@ -44,9 +44,9 @@ namespace OplusEdlTool.Services
             var seen = SplitTokens(confirm, FlashSelectedTokens);
             if (!seen.Contains("FLASH-BOOT"))
                 throw new InvalidOperationException(
-                    "未通过破坏性操作确认：需要输入确认词「FLASH-BOOT」才能执行（已阻止）。");
+                    "未通过破坏性操作确认：需要输入确认词「FLASH-BOOT」才能执行（已阻止）");
             if (formatDataAfter && !seen.Contains("ERASE"))
-                throw new InvalidOperationException("刷后格式化需要追加确认词「ERASE」，已阻止。");
+                throw new InvalidOperationException("刷后格式化需要追加确认词「ERASE」，已阻止");
         }
 
         private static HashSet<string> SplitTokens(string? confirm, IReadOnlySet<string> allowed)

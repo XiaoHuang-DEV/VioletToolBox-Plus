@@ -1,8 +1,8 @@
 # AVB 测试私钥夹具（tests/fixtures/avb/）
 
 本目录两枚 RSA 私钥仅作为单元测试夹具使用，**不随程序发布、不进 publish 目录、
-不进安装包**；`src/VioletToolBox.csproj` 已显式排除 `vendor/tools/pem/**`，发布产物
-不含任何私钥。
+不进安装包**。夹具属于测试工程 `tests/VioletToolBox.Tests`，不进入主程序发布产物；
+`src/VioletToolBox.csproj` 另显式移除 `vendor/tools/pem/**/*.pem`，发布产物不含任何私钥。
 
 ## 文件
 
@@ -28,4 +28,4 @@
 - 公开测试密钥，任何人可获取对应公钥，用它签名的镜像不具备任何信任保证，
   锁定 bootloader 必然校验失败。
 - **不得**用于生产设备签名或正式固件发布；正式签名请使用受保护的自有密钥，
-  并通过前端「自选签名密钥（.pem）」入口提供。
+  并通过界面「自选签名密钥（.pem）」入口提供。

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   Button,
   Card,
@@ -28,11 +28,7 @@ import type { DeviceInfo } from "../lib/api";
 import { validateDeviceRemotePath } from "../lib/devicePath";
 import { redactDetail, userMessage } from "../lib/userMessage";
 import { useI18n } from "../i18n";
-
-interface LogLine {
-  level: "info" | "success" | "warn" | "error";
-  text: string;
-}
+import { useLogLines, type LogLine } from "../lib/useLogLines";
 
 interface AppRow {
   pkg: string;
@@ -76,13 +72,10 @@ export default function AppMgr() {
   const [reading, setReading] = useState(false);
   const [confirmState, setConfirmState] = useState<ConfirmSpec | null>(null);
   const [progress, setProgress] = useState(0);
-  const [logs, setLogs] = useState<LogLine[]>([]);
+  const { logs, pushLog, clearLogs } = useLogLines();
   const logRef = useRef<HTMLDivElement>(null);
   const readSeqRef = useRef(0);
-
-  const pushLog = useCallback((level: LogLine["level"], text: string) => {
-    setLogs((l) => [...l.slice(-499), { level, text }]);
-  }, []);
+  const modeRef = useRef<ListMode>("all");
 
   useEffect(() => {
     logRef.current?.scrollTo({ top: logRef.current.scrollHeight });
@@ -130,11 +123,12 @@ export default function AppMgr() {
 
   // Read the list: run adb shell pm list packages, strip the "package:" prefix line by line.
   const readList = async (nextMode?: ListMode) => {
-    const m = nextMode ?? mode;
+    const m = nextMode ?? modeRef.current;
     if (!ensureReady()) return;
     const seq = ++readSeqRef.current;
     setReading(true);
     setRows([]);
+    setSelectedPkg(new Set());
     pushLog("info", t("appMgr.log.listing"));
     try {
       const args = [...serialArgs(), "shell", "pm", "list", "packages"];
@@ -183,9 +177,12 @@ export default function AppMgr() {
   };
 
   const onTabChange = (k: string) => {
+    if (busy) return;
     const m = k as ListMode;
+    modeRef.current = m;
     setMode(m);
     setPage(1);
+    setSelectedPkg(new Set());
     void readList(m);
   };
 
@@ -403,7 +400,7 @@ export default function AppMgr() {
       pushLog("error", t("appMgr.log.batchError", { label, error: userMessage((e as Error).message) }));
     }
     setBusy(false);
-    void readList();
+    void readList(modeRef.current);
   };
 
   const requestFreeze = () => {
@@ -532,7 +529,7 @@ export default function AppMgr() {
   return (
     <div className="mx-auto max-w-[1400px] px-6 py-6">
       {/* Header */}
-      <div className="mb-4 flex items-start justify-between">
+      <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
         <div>
           <h1 className="page-title">{t("appMgr.title")}</h1>
           <p className="page-subtitle">
@@ -557,8 +554,13 @@ export default function AppMgr() {
             <Package size={16} className="text-accent" /> {t("appMgr.card.list")}
           </h2>
           <div className="flex flex-wrap items-center gap-3">
-            <Tabs variant="secondary" className="w-auto shrink-0" selectedKey={mode} onSelectionChange={(k) => onTabChange(String(k))}>
-              <Tabs.List>
+            <Tabs
+              variant="secondary"
+              className={`w-auto shrink-0 ${busy ? "pointer-events-none opacity-60" : ""}`}
+              selectedKey={mode}
+              onSelectionChange={(k) => onTabChange(String(k))}
+            >
+              <Tabs.List aria-disabled={busy}>
                 <Tabs.Tab id="all" className="whitespace-nowrap">{t("appMgr.tab.all")}</Tabs.Tab>
                 <Tabs.Tab id="system" className="whitespace-nowrap">{t("appMgr.tab.system")}</Tabs.Tab>
                 <Tabs.Tab id="third" className="whitespace-nowrap">{t("appMgr.tab.third")}</Tabs.Tab>
@@ -730,7 +732,7 @@ export default function AppMgr() {
             variant="ghost"
             size="sm"
             isIconOnly
-            onPress={() => setLogs([])}
+            onPress={() => clearLogs()}
             aria-label={t("appMgr.log.clearAria")}
           >
             <Trash2 size={13} />

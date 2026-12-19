@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.IO.Compression;
 using System.Text;
 using System.Net;
 using System.Net.Http;
@@ -427,6 +428,68 @@ rwIDAQAB
             return value;
         }
 
+        /// <summary>
+        /// Validates an OTA assistant APK before installing it: must be a real ZIP/APK archive
+        /// with an AndroidManifest.xml entry and a sane size. Returns null when valid.
+        /// </summary>
+        internal static string? ValidateApkFile(string? path)
+        {
+            if (string.IsNullOrWhiteSpace(path)) return "APK 路径为空";
+            if (!path.EndsWith(".apk", StringComparison.OrdinalIgnoreCase))
+                return $"APK 扩展名非法: {Path.GetFileName(path)}";
+            FileInfo info;
+            try
+            {
+                info = new FileInfo(path);
+                if (!info.Exists) return $"找不到 APK 文件: {path}";
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+            {
+                return $"APK 文件不可访问: {ex.Message}";
+            }
+            const long maxApkBytes = 512L * 1024 * 1024;
+            if (info.Length < 1024 || info.Length > maxApkBytes)
+                return $"APK 大小异常: {info.Length} bytes";
+            try
+            {
+                using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+                Span<byte> magic = stackalloc byte[4];
+                if (stream.Read(magic) != 4 || magic[0] != 0x50 || magic[1] != 0x4B ||
+                    magic[2] != 0x03 || magic[3] != 0x04)
+                    return "APK 不是有效的 ZIP 包";
+                stream.Position = 0;
+                using var archive = new ZipArchive(stream, ZipArchiveMode.Read, leaveOpen: false);
+                if (!archive.Entries.Any(entry =>
+                        entry.FullName.Equals("AndroidManifest.xml", StringComparison.OrdinalIgnoreCase)))
+                    return "APK 缺少 AndroidManifest.xml";
+                return null;
+            }
+            catch (Exception ex) when (ex is InvalidDataException or IOException or UnauthorizedAccessException)
+            {
+                return $"APK 校验失败: {ex.Message}";
+            }
+        }
+
+        /// <summary>Download URLs must be absolute HTTP(S) URLs without embedded credentials.</summary>
+        internal static bool IsAllowedDownloadUrl(string? url, out string reason)
+        {
+            reason = string.Empty;
+            if (string.IsNullOrWhiteSpace(url) ||
+                !Uri.TryCreate(url, UriKind.Absolute, out var uri) ||
+                (uri.Scheme != Uri.UriSchemeHttps && uri.Scheme != Uri.UriSchemeHttp) ||
+                string.IsNullOrWhiteSpace(uri.Host))
+            {
+                reason = "下载地址不是有效的 HTTP(S) URL";
+                return false;
+            }
+            if (!string.IsNullOrEmpty(uri.UserInfo))
+            {
+                reason = "下载地址不允许包含凭据信息";
+                return false;
+            }
+            return true;
+        }
+
         private static string SanitizePackageName(string value)
         {
             var builder = new StringBuilder(value.Length);
@@ -580,7 +643,7 @@ rwIDAQAB
                 int read = await stream.ReadAsync(buffer, offset, length - offset);
                 if (read <= 0)
                 {
-                    throw new IOException("ADB 连接被意外关闭。");
+                    throw new IOException("ADB 连接被意外关闭");
                 }
 
                 offset += read;
@@ -631,7 +694,7 @@ rwIDAQAB
         {
             if (ident.Length != 4)
             {
-                throw new ArgumentException("SYNC ident 必须是 4 个字符。", nameof(ident));
+                throw new ArgumentException("SYNC ident 必须是 4 个字符", nameof(ident));
             }
 
             byte[] identBytes = Encoding.ASCII.GetBytes(ident);
@@ -681,7 +744,7 @@ rwIDAQAB
             {
                 TryKillProcess(p);
                 p.WaitForExit(3000);
-                throw new InvalidOperationException("adb start-server 超时（30s）。");
+                throw new InvalidOperationException("adb start-server 超时（30s）");
             }
             catch (OperationCanceledException)
             {
@@ -699,7 +762,7 @@ rwIDAQAB
             catch (TimeoutException)
             {
                 TryKillProcess(p);
-                throw new InvalidOperationException("adb start-server 输出管道未在 5s 内关闭。");
+                throw new InvalidOperationException("adb start-server 输出管道未在 5s 内关闭");
             }
             catch (OperationCanceledException)
             {
@@ -847,7 +910,7 @@ rwIDAQAB
             if (expectedSize <= 0)
             {
                 OnDownloadProgress?.Invoke(0, 0, "缺少文件大小信息，无法校验 MD5");
-                return (false, "查询结果未提供有效的文件大小，无法安全校验降级包。");
+                return (false, "查询结果未提供有效的文件大小，无法安全校验降级包");
             }
 
             if (actualSize != expectedSize)
@@ -855,13 +918,13 @@ rwIDAQAB
                 OnDownloadProgress?.Invoke(0, 0, "文件大小不匹配，未执行 MD5 校验");
                 return (
                     false,
-                    $"文件大小不匹配，预期 {expectedSize} 字节，实际 {actualSize} 字节。");
+                    $"文件大小不匹配，预期 {expectedSize} 字节，实际 {actualSize} 字节");
             }
 
             if (string.IsNullOrWhiteSpace(expectedMd5))
             {
                 OnDownloadProgress?.Invoke(0, 0, "缺少 MD5 信息，无法校验文件");
-                return (false, "查询结果未提供 MD5，无法安全校验降级包。");
+                return (false, "查询结果未提供 MD5，无法安全校验降级包");
             }
 
             const int hashBufferSize = 4 * 1024 * 1024;
@@ -909,7 +972,7 @@ rwIDAQAB
                 double percentage =
                     Math.Min(100.0, processedBytes * 100.0 / actualSize);
                 string progressText =
-                    $"正在校验 MD5 | " +
+                    $"正在校验 MD5 |" +
                     $"{processedBytes / (1024.0 * 1024 * 1024):0.00}GB/" +
                     $"{actualSize / (1024.0 * 1024 * 1024):0.00}GB | " +
                     $"{speed:0.0} MB/s";
@@ -924,7 +987,7 @@ rwIDAQAB
                 OnDownloadProgress?.Invoke(0, 0, "MD5 校验失败 | 文件读取不完整");
                 return (
                     false,
-                    $"MD5 校验期间文件读取不完整，预期 {actualSize} 字节，实际读取 {processedBytes} 字节。");
+                    $"MD5 校验期间文件读取不完整，预期 {actualSize} 字节，实际读取 {processedBytes} 字节");
             }
 
             byte[] hash = incrementalHash.GetHashAndReset();
@@ -935,7 +998,7 @@ rwIDAQAB
                 OnDownloadProgress?.Invoke(100, 0, "MD5 校验完成 | 结果不匹配");
                 return (
                     false,
-                    $"MD5 不匹配，预期 {expectedMd5.Trim()}，实际 {actualMd5}。");
+                    $"MD5 不匹配，预期 {expectedMd5.Trim()}，实际 {actualMd5}");
             }
 
             OnDownloadProgress?.Invoke(100, 0, "MD5 校验通过");
@@ -965,11 +1028,12 @@ rwIDAQAB
                 string apk = string.IsNullOrWhiteSpace(apkPath)
                     ? Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "OTA_113.apk")
                     : apkPath;
-                if (File.Exists(apk))
+                var apkError = ValidateApkFile(apk);
+                if (apkError is null)
                 {
                     Print(installApkBeforeQuery
-                        ? $"  正在安装用户选择的降级助手 APK: {Path.GetFileName(apk)}..."
-                        : "  正在安装内置降级助手 APK...");
+                        ? $"  正在安装用户选择的降级助手 APK: {Path.GetFileName(apk)}"
+                        : "  正在安装降级助手 APK");
                     var iRes = AdbCmd("install", "-r", apk);
                     if (iRes.rc == 0)
                         Print($"  ✓ OTA Assistant 已安装: {Path.GetFileName(apk)}");
@@ -981,13 +1045,13 @@ rwIDAQAB
                 }
                 else
                 {
-                    Print($"  ✗ 找不到 OTA Assistant APK 文件: {apk}");
+                    Print($"  ✗ OTA Assistant APK 校验失败: {apkError}");
                     return false;
                 }
             }
             else if (!assistantIsInstalled)
             {
-                Print("  ✗ 未安装 OTA Assistant；仅查询模式不会修改设备，请先正常安装后再查询。");
+                Print("  ✗ 未安装 OTA Assistant；仅查询模式不会修改设备，请先正常安装后再查询");
                 return false;
             }
             else
@@ -1050,7 +1114,7 @@ rwIDAQAB
                 OnDownloadProgress?.Invoke(
                     0,
                     0,
-                    $"aria2c {splitCount} 连接 | 正在连接服务器...");
+                    $"aria2c {splitCount} 连接 | 正在连接服务器");
 
                 Aria2DownloadResult aria2Result = await Aria2DownloadService.DownloadAsync(
                     url,
@@ -1097,7 +1161,7 @@ rwIDAQAB
                 }
 
                 string aria2Error = string.IsNullOrWhiteSpace(aria2Result.ErrorMessage)
-                    ? $"退出码 {aria2Result.ExitCode?.ToString() ?? "未知"}"
+                    ? $"退出码 {aria2Result.ExitCode?.ToString() ??"未知"}"
                     : aria2Result.ErrorMessage;
                 if (aria2Error.Length > 280)
                 {
@@ -1112,7 +1176,7 @@ rwIDAQAB
                 Print("  ⚠ 未找到 aria2c.exe，将使用单连接兼容下载");
             }
 
-            OnDownloadProgress?.Invoke(0, 0, "正在切换单连接兼容下载...");
+            OnDownloadProgress?.Invoke(0, 0, "正在切换单连接兼容下载");
             await DownloadPackageSingleConnectionAsync(url, localFile, totalSize, cancellationToken);
         }
 
@@ -1197,7 +1261,7 @@ rwIDAQAB
                     if (effectiveTotalSize > 0 && downloaded > effectiveTotalSize)
                     {
                         throw new InvalidDataException(
-                            $"下载响应超过声明大小: 声明 {effectiveTotalSize} 字节，已读取 {downloaded} 字节。");
+                            $"下载响应超过声明大小: 声明 {effectiveTotalSize} 字节，已读取 {downloaded} 字节");
                     }
 
                     await fileStream.WriteAsync(buffer.AsMemory(0, read), cancellationToken);
@@ -1284,7 +1348,7 @@ rwIDAQAB
         {
             if (Interlocked.CompareExchange(ref _running, 1, 0) != 0)
             {
-                throw new InvalidOperationException("降级工具已在运行中，请勿重复触发。");
+                throw new InvalidOperationException("降级工具已在运行中，请勿重复触发");
             }
 
             _runToken = cancellationToken;
@@ -1303,7 +1367,7 @@ rwIDAQAB
 
             if (string.IsNullOrEmpty(serial))
             {
-                Print("  ✗ 无法检测到设备序列号。请确认只连接一台设备、已开启 USB 调试，并已允许此电脑调试。");
+                Print("  ✗ 无法检测到设备序列号；请确认只连接一台设备、已开启 USB 调试，并已允许此电脑调试");
                 return false;
             }
             Print($"  序列号 (Serial): {serial}");
@@ -1342,7 +1406,7 @@ rwIDAQAB
                         break;
                     }
                     client.Close();
-                    Print($"  DUID 为空，5秒后重试...");
+                    Print($"  DUID 为空，5秒后重试");
                     await Task.Delay(5000, cancellationToken);
                     AdbCmd("shell", "am broadcast -a oplus.intent.action.OTA_ASSISTANT_PC_TOOL_RECEIVER -n com.color.otaassistant/.OtaAssistantReceiver");
                     await Task.Delay(2000, cancellationToken);
@@ -1367,7 +1431,7 @@ rwIDAQAB
             if (string.IsNullOrEmpty(duid) || duid == new string('0', 64))
             {
                 client?.Close();
-                Print("  ✗ 无法从手机端降级助手获取设备信息。请确认降级助手已正常安装并启动，然后重新连接设备再试。");
+                Print("  ✗ 无法从手机端降级助手获取设备信息；请确认降级助手已正常安装并启动，然后重新连接设备再试");
                 return false;
             }
 
@@ -1428,7 +1492,7 @@ rwIDAQAB
 
             if (options.QueryOnly)
             {
-                Print("\n  下载链接列表:");
+                Print("\n 下载链接列表:");
                 for (int i = 0; i < packages.Count; i++)
                 {
                     Print($"    [{i}] {packages[i]["downloadUrl"]}");
@@ -1443,7 +1507,10 @@ rwIDAQAB
                 return false;
             }
 
-            int pkgIdx = options.PkgIndex >= 0 && options.PkgIndex < packages.Count ? options.PkgIndex : 0;
+            if (options.PkgIndex < 0 || options.PkgIndex >= packages.Count)
+                throw new InvalidOperationException(
+                    $"pkgIndex {options.PkgIndex} 超出可用降级包范围（共 {packages.Count} 个）");
+            int pkgIdx = options.PkgIndex;
             Print($"  → 已选择 [{pkgIdx}] {packages[pkgIdx]["colorosVersion"]}");
 
             Print($"\n============================================================");
@@ -1452,6 +1519,8 @@ rwIDAQAB
 
             var pkg = packages[pkgIdx];
             string url = pkg["downloadUrl"]?.ToString() ?? throw new InvalidOperationException("降级包缺少 downloadUrl");
+            if (!IsAllowedDownloadUrl(url, out var urlError))
+                throw new InvalidOperationException(urlError);
             string otaName = SanitizePackageName(otaVersion);
             string filename = url.Split('/').Last();
             string ext = Path.GetExtension(filename);
@@ -1471,7 +1540,7 @@ rwIDAQAB
             if (!string.IsNullOrWhiteSpace(options.PushOnlyFile))
             {
                 Print($"  使用已存在的本地文件: {localFile}");
-                Print("  正在校验本地降级包的文件大小和 MD5...");
+                Print("  正在校验本地降级包的文件大小和 MD5");
                 var localValidation = await ValidatePackageFileAsync(localFile, totalSize, expectedMd5);
                 if (!localValidation.IsValid)
                 {
@@ -1486,7 +1555,7 @@ rwIDAQAB
                 bool existingFileIsValid = false;
                 if (File.Exists(localFile))
                 {
-                    Print("  正在校验已下载的降级包...");
+                    Print("  正在校验已下载的降级包");
                     var existingValidation = await ValidatePackageFileAsync(localFile, totalSize, expectedMd5);
                     existingFileIsValid = existingValidation.IsValid;
                     if (existingFileIsValid)
@@ -1504,13 +1573,13 @@ rwIDAQAB
                 if (!existingFileIsValid)
                 {
                     Directory.CreateDirectory(downloadDir);
-                    Print($"  正在下载: {url.Substring(0, Math.Min(80, url.Length))}...");
+                    Print($"  正在下载: {url.Substring(0, Math.Min(80, url.Length))}");
                     Print($"  文件大小: {totalSize / (1024.0 * 1024 * 1024):0.00} GB");
 
                     await DownloadPackageAsync(url, localFile, totalSize, cancellationToken);
                     downloadedThisRun = true;
 
-                    Print("  正在校验下载文件的大小和 MD5...");
+                    Print("  正在校验下载文件的大小和 MD5");
                     var downloadedValidation = await ValidatePackageFileAsync(localFile, totalSize, expectedMd5);
                     if (!downloadedValidation.IsValid)
                     {
@@ -1518,7 +1587,7 @@ rwIDAQAB
                         if (downloadedThisRun)
                         {
                             TryDeleteDownloadedArtifact(localFile);
-                            Print("  已清理本次下载的残缺包与 aria2 控制文件。");
+                            Print("  已清理本次下载的残缺包与 aria2 控制文件");
                         }
                         client?.Close();
                         return false;
@@ -1536,11 +1605,23 @@ rwIDAQAB
             // Compare the exact byte count instead of hunting for the size substring inside
             // ls output, and treat a failed stat (missing file) as "not pushed yet".
             var statRes = AdbCmd("shell", $"stat -c %s \"{remoteFile}\"");
+            // Only skip the push when both size and MD5 match the server metadata; a same-size
+            // stale or tampered file on /sdcard must be replaced rather than installed.
+            bool remoteMatches = false;
             if (statRes.rc == 0 &&
                 long.TryParse(statRes.stdout.Trim(), out var remoteBytes) &&
                 remoteBytes == totalSize)
             {
-                Print($"  ✓ 文件已在手机中，跳过推送: {remoteFile}");
+                var md5Res = AdbCmd("shell", $"md5sum \"{remoteFile}\"");
+                if (md5Res.rc == 0)
+                {
+                    var remoteMd5 = md5Res.stdout.Trim().Split(' ', '\t')[0];
+                    remoteMatches = string.Equals(remoteMd5, expectedMd5.Trim(), StringComparison.OrdinalIgnoreCase);
+                }
+            }
+            if (remoteMatches)
+            {
+                Print($"  ✓ 文件已在手机中且 MD5 一致，跳过推送: {remoteFile}");
             }
             else
             {
@@ -1561,7 +1642,7 @@ rwIDAQAB
             AdbCmd("shell", "am set-inactive com.color.otaassistant false");
             AdbCmd("shell", "cmd deviceidle whitelist +com.oplus.ota");
 
-            Print("  正在重新连接 Socket...");
+            Print("  正在重新连接 Socket");
             AdbForward(port);
             var reAuth = SocketConnectAndAuth(port);
             client = reAuth.Item1;
@@ -1590,7 +1671,7 @@ rwIDAQAB
             };
 
             string installJson = JsonConvert.SerializeObject(installBean);
-            Print($"\n  正在发送安装指令 (cmd 40006)...");
+            Print($"\n 正在发送安装指令 (cmd 40006)");
             var instResult = SendDowngradeInstall(s, kh, installJson);
 
             bool success = false;
@@ -1601,7 +1682,7 @@ rwIDAQAB
                 {
                     success = true;
                     Print("  ✓ 文件推送完成，安装指令发送完成");
-                    Print("  [提示] 请打开手机设置 → 系统与更新 → 软件更新 → 点击右上角三个点 → 选择本地安装。");
+                    Print("  [提示] 请打开手机设置 → 系统与更新 → 软件更新 → 点击右上角三个点 → 选择本地安装");
                     Print($"  [提示] OTA 降级包已存放于手机内部存储根目录：{remoteFile}");
                 }
                 else

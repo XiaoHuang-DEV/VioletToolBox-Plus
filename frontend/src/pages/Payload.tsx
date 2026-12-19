@@ -41,11 +41,7 @@ import {
   doneTimeoutMessage,
   type DoneWatchdog,
 } from "../lib/awaitDone";
-
-interface LogLine {
-  level: "info" | "success" | "warn" | "error";
-  text: string;
-}
+import { useLogLines, type LogLine } from "../lib/useLogLines";
 
 interface PayloadDoneEvent {
   ok?: boolean;
@@ -100,17 +96,13 @@ export default function Payload() {
   const [extracting, setExtracting] = useState(false);
   const [progress, setProgress] = useState(0);
   const [speed, setSpeed] = useState("");
-  const [logs, setLogs] = useState<LogLine[]>([]);
+  const { logs, pushLog, clearLogs } = useLogLines();
   const logRef = useRef<HTMLDivElement>(null);
   const activePayloadRef = useRef<number | null>(null);
   const payloadDoneBufferRef = useRef<DoneBuffer<PayloadDoneEvent>>(new DoneBuffer());
   const watchdogRef = useRef<DoneWatchdog | null>(null);
 
   const busy = parsing || extracting;
-
-  const pushLog = useCallback((level: LogLine["level"], text: string) => {
-    setLogs((l) => [...l.slice(-499), { level, text }]);
-  }, []);
 
   const applyPayloadDone = useCallback(
     (d: PayloadDoneEvent) => {
@@ -310,8 +302,11 @@ export default function Payload() {
 
   const stop = async () => {
     try {
-      await api.payloadCancel();
-      setExtracting(false);
+      const res = await api.payloadCancel();
+      if (res?.ok === false) {
+        pushLog("error", t("payload.log.stopFailed", { error: userMessage(res.error) || t("payload.log.unknownError") }));
+        return;
+      }
       setStatus("已请求停止"); // i18n-ignore: state-machine literal
       pushLog("warn", t("payload.log.stopRequested"));
     } catch (e) {
@@ -364,7 +359,7 @@ export default function Payload() {
   return (
     <div className="mx-auto max-w-[1400px] px-6 py-6">
       {/* Header */}
-      <div className="mb-4 flex items-start justify-between">
+      <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
         <div>
           <h1 className="page-title">Payload</h1>
           <p className="page-subtitle">
@@ -377,22 +372,22 @@ export default function Payload() {
       </div>
 
       <div className="flex min-h-0 flex-1 flex-col gap-3">
-        <div className="grid grid-cols-[minmax(0,1fr)_320px] gap-3">
+        <div className="grid grid-cols-1 gap-3 min-[1120px]:grid-cols-[minmax(0,1fr)_320px]">
           {/* Primary column: partition list (main action area) */}
           <Card className="flex min-w-0 flex-col">
-            <Card.Header className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-3">
-                <h2 className="card__title flex items-center gap-2 text-[15px]">
+            <Card.Header className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
+                <h2 className="card__title flex shrink-0 items-center gap-2 whitespace-nowrap text-[15px]">
                   <Layers size={16} className="text-accent" /> {genericMode ? t("payload.card.zipEntries") : t("payload.card.partitions")}
                 </h2>
-                <CheckboxOption isSelected={allSelected} onChange={toggleAll} aria-label={t("payload.card.selectAria")} className="gap-1.5 text-[12px] text-foreground/60">
+                <CheckboxOption isSelected={allSelected} onChange={toggleAll} aria-label={t("payload.card.selectAria")} className="shrink-0 gap-1.5 whitespace-nowrap text-[12px] text-foreground/60">
                   {t("payload.card.selectAll")}
                 </CheckboxOption>
-                <span className="text-[12px] text-foreground/45">
+                <span className="whitespace-nowrap text-[12px] text-foreground/45">
                   {t("payload.card.selectedCount", { selected: selectedCount, total: partitions.length })}
                 </span>
               </div>
-              <div className="relative w-52">
+              <div className="relative w-52 min-w-[140px] max-w-full shrink">
                 <Search size={14} className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-foreground/40 z-10" />
                 <TextField
                   value={search}
@@ -565,7 +560,7 @@ export default function Payload() {
               variant="ghost"
               size="sm"
               isIconOnly
-              onPress={() => setLogs([])}
+              onPress={() => clearLogs()}
               aria-label={t("payload.log.clearAria")}
             >
               <Trash2 size={14} />

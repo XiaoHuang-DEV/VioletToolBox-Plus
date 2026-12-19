@@ -87,7 +87,7 @@ internal static class SafePath
     public static string ValidateUserOutputDirectory(string? path, string parameterName = "outputDir")
     {
         if (string.IsNullOrWhiteSpace(path))
-            throw new ArgumentException("Output directory is required.", parameterName);
+            throw new ArgumentException("Output directory is required", parameterName);
 
         var full = ResolveFullPath(path);
         if (Path.GetPathRoot(full)?.Equals(full, StringComparison.OrdinalIgnoreCase) == true)
@@ -102,7 +102,7 @@ internal static class SafePath
     public static string ValidateUserOutputFile(string? path, string parameterName = "path")
     {
         if (string.IsNullOrWhiteSpace(path))
-            throw new ArgumentException("Output file path is required.", parameterName);
+            throw new ArgumentException("Output file path is required", parameterName);
 
         var full = ResolveFullPath(path);
         if (Directory.Exists(full))
@@ -129,7 +129,7 @@ internal static class SafePath
     public static string GetSafeFileName(string? name)
     {
         if (string.IsNullOrWhiteSpace(name))
-            throw new ArgumentException("File name is required.", nameof(name));
+            throw new ArgumentException("File name is required", nameof(name));
 
         var trimmed = name.Trim();
         if (Path.IsPathRooted(trimmed) ||
@@ -268,9 +268,9 @@ internal static class SafePath
     public static string CombineUnderRoot(string root, string relativeName)
     {
         if (string.IsNullOrWhiteSpace(root))
-            throw new ArgumentException("Root directory is required.", nameof(root));
+            throw new ArgumentException("Root directory is required", nameof(root));
         if (string.IsNullOrWhiteSpace(relativeName))
-            throw new ArgumentException("Relative path is required.", nameof(relativeName));
+            throw new ArgumentException("Relative path is required", nameof(relativeName));
 
         var normalizedRoot = ResolveFullPath(root);
         if (Path.IsPathRooted(relativeName) || relativeName.StartsWith(@"\\", StringComparison.Ordinal))
@@ -317,7 +317,7 @@ internal static class SafePath
     public static string ValidatePartitionName(string partitionName)
     {
         if (string.IsNullOrWhiteSpace(partitionName))
-            throw new InvalidOperationException("Partition name is required.");
+            throw new InvalidOperationException("Partition name is required");
 
         var name = partitionName.Trim();
         if (name.Length > 64 || !name.All(ch => char.IsAsciiLetterOrDigit(ch) || ch is '_' or '-' or '.'))

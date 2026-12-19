@@ -20,13 +20,12 @@
         <wv2:WebView2 x:Name="WebView"
                       Margin="1"
                       DefaultBackgroundColor="White" />
-        <!-- A native region clips the WebView2 HWND; this border occupies the
-             remaining 1px inset so the shell keeps a complete edge on every side. -->
+        <!-- DWM clips the top-level window with anti-aliased rounded corners; this
+             border occupies the 1 DIP inset and follows the same corner radius. -->
         <Border x:Name="WindowBorder"
                 BorderBrush="#66808080"
                 BorderThickness="1"
-                CornerRadius="19"
-                IsHitTestVisible="False"
-                SnapsToDevicePixels="True" />
+                CornerRadius="7"
+                IsHitTestVisible="False" />
     </Grid>
 </Window>

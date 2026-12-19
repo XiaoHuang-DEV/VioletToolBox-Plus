@@ -6,9 +6,9 @@
 
 import { translate, type I18nKey } from "../i18n/translate.ts";
 
-export type PatchFamily = "alpha" | "lkm" | "kp";
+type PatchFamily = "alpha" | "lkm" | "kp";
 
-export interface PatchSchemeOption {
+interface PatchSchemeOption {
   id: string;
   labelKey: I18nKey;
   family: PatchFamily;

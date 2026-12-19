@@ -83,6 +83,23 @@ public sealed class FirmwareIntegrityVerifierTests : IDisposable
         Assert.True(FirmwareIntegrityVerifier.Verify(images).Ok);
     }
 
+    [Fact]
+    public void ComputeFingerprintIsStableAndChangesWithContent()
+    {
+        var payload = Path.Combine(_root, "IMAGES", "boot.img");
+        Directory.CreateDirectory(Path.GetDirectoryName(payload)!);
+        File.WriteAllText(payload, "boot-image");
+
+        var first = FirmwareIntegrityVerifier.ComputeFingerprint(_root);
+        var second = FirmwareIntegrityVerifier.ComputeFingerprint(_root);
+        Assert.StartsWith("sha256:", first, StringComparison.Ordinal);
+        Assert.Equal(first, second);
+
+        File.WriteAllText(payload, "boot-image-modified");
+        var changed = FirmwareIntegrityVerifier.ComputeFingerprint(_root);
+        Assert.NotEqual(first, changed);
+    }
+
     private static string Md5(string content)
     {
 #pragma warning disable CA5351 // The package manifest format mandates MD5.

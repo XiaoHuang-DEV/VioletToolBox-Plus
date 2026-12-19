@@ -62,7 +62,7 @@ export default function About() {
   return (
     <div className="mx-auto max-w-[1400px] px-6 py-6">
       {/* Header */}
-      <div className="mb-4 flex items-start justify-between">
+      <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
         <div>
           <h1 className="page-title">{t("about.title")}</h1>
           <p className="page-subtitle">{t("about.subtitle")}</p>

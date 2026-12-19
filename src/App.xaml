@@ -4,21 +4,15 @@
              xmlns:local="clr-namespace:WpfApp1">
     <Application.Resources>
         <ResourceDictionary>
-            <ResourceDictionary.MergedDictionaries>
-                <!-- Under the WebView2 architecture the UI is fully rendered by the frontend; the HandyControl theme dictionaries have no consumers and are removed to minimize WPF startup parsing overhead.-->
-                <!-- UiProMax Design System (Minimalism + Soft UI) -->
-                <ResourceDictionary Source="Themes/Colors.xaml"/>
-                <ResourceDictionary Source="Themes/Controls.xaml"/>
-                <ResourceDictionary Source="Themes/PageStyles.xaml"/>
-            </ResourceDictionary.MergedDictionaries>
-
-                <!-- Font fallback: implicit styles ensure all TextBlock/Control use Noto Sans SC-->
-                <Style TargetType="TextBlock">
-                    <Setter Property="FontFamily" Value="pack://siteoforigin:,,,/fonts/NotoSansSC-Sub.otf#Noto Sans SC"/>
-                </Style>
-                <Style TargetType="Control">
-                    <Setter Property="FontFamily" Value="pack://siteoforigin:,,,/fonts/NotoSansSC-Sub.otf#Noto Sans SC"/>
-                </Style>
-                </ResourceDictionary>
+            <!-- The WebView2 shell and DisclaimerWindow define their own local resources,
+                 so the old WPF theme dictionaries had no consumers and only added XAML
+                 parse/instantiation cost to every launch. Keep only the shared font fallback. -->
+            <Style TargetType="TextBlock">
+                <Setter Property="FontFamily" Value="pack://siteoforigin:,,,/fonts/NotoSansSC-Sub.otf#Noto Sans SC"/>
+            </Style>
+            <Style TargetType="Control">
+                <Setter Property="FontFamily" Value="pack://siteoforigin:,,,/fonts/NotoSansSC-Sub.otf#Noto Sans SC"/>
+            </Style>
+        </ResourceDictionary>
     </Application.Resources>
 </Application>

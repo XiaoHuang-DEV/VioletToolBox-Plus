@@ -20,6 +20,12 @@ namespace WpfApp1
             "sec", "frp", "frp_bak", "devinfo", "apdp", "msadp"
         };
 
+        private static readonly HashSet<string> CriticalPartitions = new(StringComparer.OrdinalIgnoreCase)
+        {
+            "boot", "init_boot", "vendor_boot", "dtbo", "recovery", "vbmeta", "vbmeta_system",
+            "vbmeta_vendor", "super", "system", "system_ext", "vendor", "product", "odm", "abl", "xbl"
+        };
+
         public enum Verdict
         {
             Accepted,
@@ -55,18 +61,42 @@ namespace WpfApp1
         {
             var decisions = new List<Decision>();
             var skipped = new List<string>();
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
             if (packagePartitions is null || packagePartitions.Count == 0)
             {
-                return new Evaluation(decisions, skipped, true, "整包分区列表为空，拒绝刷写。");
+                return new Evaluation(decisions, skipped, true, "整包分区列表为空，拒绝刷写");
             }
 
             foreach (var (rawName, imageSize) in packagePartitions)
             {
                 var name = (rawName ?? string.Empty).Trim();
+                if (name.Length == 0)
+                {
+                    decisions.Add(new Decision(name, Verdict.Rejected, "整包分区名称为空，拒绝刷写", imageSize, 0));
+                    continue;
+                }
+                if (IsGptEntry(name))
+                {
+                    decisions.Add(new Decision(name, Verdict.Rejected,
+                        $"分区 {name} 属于 GPT 表条目，整包策略不允许作为普通镜像写入", imageSize, 0));
+                    continue;
+                }
+                if (!seen.Add(name))
+                {
+                    decisions.Add(new Decision(name, Verdict.Rejected,
+                        $"分区 {name} 在整包中重复出现，拒绝刷写", imageSize, 0));
+                    continue;
+                }
+                if (IsCriticalPartition(name) && imageSize == 0)
+                {
+                    decisions.Add(new Decision(name, Verdict.Rejected,
+                        $"关键分区 {name} 的镜像为空（0 字节），拒绝刷写", imageSize, 0));
+                    continue;
+                }
                 if (IsNeverWrite(name))
                 {
-                    decisions.Add(new Decision(name, Verdict.Skipped, "受保护分区，整包策略跳过。", imageSize, 0));
+                    decisions.Add(new Decision(name, Verdict.Skipped, "受保护分区，整包策略跳过", imageSize, 0));
                     if (!skipped.Contains(name, StringComparer.OrdinalIgnoreCase)) skipped.Add(name);
                     continue;
                 }
@@ -74,14 +104,14 @@ namespace WpfApp1
                 if (!TryGetCapacity(deviceCapacities, name, out var capacity))
                 {
                     decisions.Add(new Decision(name, Verdict.Rejected,
-                        $"分区 {name} 不存在于设备分区表，拒绝整包刷写。", imageSize, 0));
+                        $"分区 {name} 不存在于设备分区表，拒绝整包刷写", imageSize, 0));
                     continue;
                 }
 
                 if (imageSize > capacity)
                 {
                     decisions.Add(new Decision(name, Verdict.Rejected,
-                        $"镜像 {imageSize} 字节超过分区 {name} 容量 {capacity} 字节，拒绝刷写。", imageSize, capacity));
+                        $"镜像 {imageSize} 字节超过分区 {name} 容量 {capacity} 字节，拒绝刷写", imageSize, capacity));
                     continue;
                 }
 
@@ -94,6 +124,15 @@ namespace WpfApp1
                 : null;
 
             return new Evaluation(decisions, skipped, rejected.Count > 0, rejectReason);
+        }
+
+        private static bool IsGptEntry(string name) =>
+            Regex.IsMatch(name, @"^(PrimaryGPT|BackupGPT|gpt_main\w*|gpt_boot\w*|gpt_backup\w*)$", RegexOptions.IgnoreCase);
+
+        private static bool IsCriticalPartition(string name)
+        {
+            var baseName = BaseName(name);
+            return CriticalPartitions.Contains(baseName);
         }
 
         private static bool TryGetCapacity(

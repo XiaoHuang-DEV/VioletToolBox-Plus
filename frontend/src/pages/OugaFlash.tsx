@@ -43,12 +43,7 @@ import { LongTaskSession } from "../lib/longTaskSession";
 import { ougaRequiresProductBinding, isValidExpectedProduct } from "../lib/ougaProductBinding";
 import ConfirmDialog, { ConfirmSpec } from "../components/ConfirmDialog";
 import { useI18n, type I18nKey } from "../i18n";
-
-interface LogLine {
-  level: "info" | "success" | "warn" | "error";
-  text: string;
-  ts: number;
-}
+import { useLogLines, type LogLine } from "../lib/useLogLines";
 
 interface PartitionRow {
   name: string;
@@ -221,14 +216,10 @@ export default function OugaFlash() {
   const [confirmState, setConfirmState] = useState<ConfirmSpec | null>(null);
   const [progress, setProgress] = useState(0);
   const [fbSerial, setFbSerial] = useState<string | null>(null);
-  const [logs, setLogs] = useState<LogLine[]>([]);
+  const { logs, pushLog, clearLogs } = useLogLines();
   const logRef = useRef<HTMLDivElement>(null);
   const session = useMemo(() => new LongTaskSession(), []);
   const ougaDoneBufferRef = useRef<DoneBuffer<OugaDoneEvent>>(new DoneBuffer());
-
-  const pushLog = useCallback((level: LogLine["level"], text: string) => {
-    setLogs((l) => [...l.slice(-499), { level, text, ts: Date.now() }]);
-  }, []);
 
   const loadImageFolder = useCallback(
     async (dir: string) => {
@@ -270,6 +261,7 @@ export default function OugaFlash() {
         setProgress(100);
         pushLog("success", t("ougaFlash.log.done"));
         if (d.imagesDir) {
+          setExpectedProduct("");
           setImageDir(d.imagesDir);
           void loadImageFolder(d.imagesDir);
         }
@@ -394,6 +386,7 @@ export default function OugaFlash() {
     setPartitions([]);
     setSelectedKeys(new Set());
     setProgress(0);
+    setExpectedProduct("");
   };
 
   const changePackageMode = (mode: PackageMode) => {
@@ -1197,7 +1190,7 @@ export default function OugaFlash() {
                 </span>
                 <span className="min-w-0 flex-1">
                   <span className="block text-[12.5px] font-medium text-foreground/80">{t(item.titleKey)}</span>
-                  <span className="mt-0.5 block truncate text-[11.5px] text-foreground/45">{t(item.descKey)}</span>
+                  <span className="mt-0.5 block text-[11.5px] leading-snug text-foreground/45">{t(item.descKey)}</span>
                 </span>
                 <ArrowRight size={13} className="shrink-0 text-foreground/25 transition group-hover:text-accent" />
               </button>
@@ -1219,7 +1212,7 @@ export default function OugaFlash() {
             {busy ? t("ougaFlash.progress.busy") : progress >= 100 ? t("ougaFlash.progress.done") : t("ougaFlash.progress.idle")}
           </span>
           <Tooltip delay={0}>
-            <Button variant="ghost" size="sm" isIconOnly onPress={() => setLogs([])} aria-label={t("ougaFlash.log.clearAria")}>
+            <Button variant="ghost" size="sm" isIconOnly onPress={() => clearLogs()} aria-label={t("ougaFlash.log.clearAria")}>
               <Trash2 size={14} />
             </Button>
             <Tooltip.Content><p>{t("ougaFlash.log.clearTooltip")}</p></Tooltip.Content>

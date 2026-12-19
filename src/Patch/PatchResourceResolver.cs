@@ -32,7 +32,7 @@ namespace VioletToolBox.Patch
                 if (exists(root)) return root;
             }
             throw new DirectoryNotFoundException(
-                "未找到 KernelPatch 资源目录（kptools.exe / akpimg / fkpimg），请确认资源已随程序发布。");
+                "未找到 KernelPatch 资源目录（kptools.exe / akpimg / fkpimg），请确认资源已随程序发布");
         }
 
         /// <summary>
@@ -44,7 +44,7 @@ namespace VioletToolBox.Patch
             var exists = fileExists ?? File.Exists;
             var kptoolsPath = Path.Combine(root, KptoolsFileName);
             if (!exists(kptoolsPath))
-                throw new FileNotFoundException("未找到 KernelPatch 修补器 kptools.exe。", kptoolsPath);
+                throw new FileNotFoundException("未找到 KernelPatch 修补器 kptools.exe", kptoolsPath);
 
             var kpimgName = string.Equals(scheme, PatchScheme.FolkPatch, StringComparison.OrdinalIgnoreCase)
                 ? FkpimgFileName
@@ -52,7 +52,7 @@ namespace VioletToolBox.Patch
             var kpimgPath = Path.Combine(root, kpimgName);
             if (!exists(kpimgPath))
                 throw new FileNotFoundException(
-                    $"未找到 {scheme} 内核补丁文件 {kpimgName}。", kpimgPath);
+                    $"未找到 {scheme} 内核补丁文件 {kpimgName}", kpimgPath);
 
             return (kptoolsPath, kpimgPath);
         }
@@ -63,7 +63,7 @@ namespace VioletToolBox.Patch
             if (!PatchScheme.IsKernelPatchScheme(scheme)) return;
             var fileName = Path.GetFileName(sourceImagePath?.Trim() ?? string.Empty);
             if (fileName.Contains("init_boot", StringComparison.OrdinalIgnoreCase))
-                throw new InvalidOperationException($"{scheme} 只能修补 boot.img，不能使用 init_boot.img。");
+                throw new InvalidOperationException($"{scheme} 只能修补 boot.img，不能使用 init_boot.img");
         }
     }
 
@@ -92,7 +92,7 @@ namespace VioletToolBox.Patch
                 if (exists(root)) return root;
             }
             throw new DirectoryNotFoundException(
-                "未找到 LKM_Patch 资源目录（ksud.exe 与 KMI 模块），请确认资源已随程序发布。");
+                "未找到 LKM_Patch 资源目录（ksud.exe 与 KMI 模块），请确认资源已随程序发布");
         }
 
         /// <summary>Maps a scheme to its KMI folder inside LKM_Patch.</summary>
@@ -107,18 +107,18 @@ namespace VioletToolBox.Patch
         public static string SelectModulePath(string? scheme, string? kmi, string root, Func<string, bool>? fileExists = null)
         {
             if (!AutoRootKernelParser.IsValidKmi(kmi))
-                throw new InvalidOperationException($"无效的 LKM KMI: {kmi}。");
+                throw new InvalidOperationException($"无效的 LKM KMI: {kmi}");
 
             var exists = fileExists ?? File.Exists;
             var ksudPath = Path.Combine(root, KsudFileName);
             if (!exists(ksudPath))
-                throw new FileNotFoundException("未找到 LKM 修补器 ksud.exe。", ksudPath);
+                throw new FileNotFoundException("未找到 LKM 修补器 ksud.exe", ksudPath);
 
             var folder = ModuleFolder(scheme);
             var modulePath = Path.Combine(root, folder, kmi!.Trim() + "_kernelsu.ko");
             if (!exists(modulePath))
                 throw new FileNotFoundException(
-                    $"{scheme} 不支持当前 KMI {kmi}（缺少 {folder}/{kmi}_kernelsu.ko）。", modulePath);
+                    $"{scheme} 不支持当前 KMI {kmi}（缺少 {folder}/{kmi}_kernelsu.ko）", modulePath);
 
             return modulePath;
         }

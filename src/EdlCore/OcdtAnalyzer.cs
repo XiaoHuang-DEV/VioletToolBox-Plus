@@ -102,22 +102,22 @@ namespace OplusEdlTool.Services
         {
             ArgumentNullException.ThrowIfNull(data);
             if (fileLength < MinFileLength)
-                throw new InvalidDataException("OCDT镜像长度不足，无法读取TDCO配置。");
+                throw new InvalidDataException("OCDT镜像长度不足，无法读取TDCO配置");
             if (fileLength > MaxFileLength)
-                throw new InvalidDataException("所选文件超过64MB，不符合OCDT镜像特征。");
+                throw new InvalidDataException("所选文件超过64MB，不符合OCDT镜像特征");
             if (data.Length < MinFileLength)
-                throw new InvalidDataException("OCDT镜像长度不足，无法读取TDCO配置。");
+                throw new InvalidDataException("OCDT镜像长度不足，无法读取TDCO配置");
 
             var magic = Encoding.ASCII.GetString(data, 0, 4);
             if (!string.Equals(magic, "TDCO", StringComparison.Ordinal))
-                throw new InvalidDataException("无文件头，项目号为空，无效的OCDT。");
+                throw new InvalidDataException("无文件头，项目号为空，无效的OCDT");
 
             var version = BitConverter.ToUInt16(data, 4);
             var dataOffset = BitConverter.ToUInt32(data, 8);
             var dataLength = BitConverter.ToUInt32(data, 12);
             var configEnd = (ulong)dataOffset + dataLength;
             if (dataOffset > (ulong)data.LongLength || configEnd > (ulong)data.LongLength)
-                throw new InvalidDataException("TDCO配置偏移或长度超出文件范围。");
+                throw new InvalidDataException("TDCO配置偏移或长度超出文件范围");
 
             var encryptedConfig = new byte[52];
             Buffer.BlockCopy(data, 0x10, encryptedConfig, 0, encryptedConfig.Length);

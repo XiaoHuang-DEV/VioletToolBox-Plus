@@ -44,7 +44,7 @@ public static class LpMetadataTemplateReader
 
         uint headerSize = BinaryHelpers.ReadUInt32(initialHeader, 8);
         if (headerSize is not (LpConstants.HeaderV10Size or LpConstants.HeaderV12Size))
-            throw new NotSupportedException($"暂不支持 metadata header_size={headerSize}");
+            throw new NotSupportedException($"不支持 metadata header_size={headerSize}");
         uint tablesSize = BinaryHelpers.ReadUInt32(initialHeader, 44);
         ulong metadataLength = checked((ulong)headerSize + tablesSize);
         if (metadataLength > geometry.MetadataMaxSize)
@@ -128,7 +128,7 @@ public static class LpMetadataTemplateReader
         ushort minor = BinaryHelpers.ReadUInt16(metadata, 6);
         uint headerSize = BinaryHelpers.ReadUInt32(metadata, 8);
         if (major != 10 || minor > 2)
-            throw new NotSupportedException($"暂不支持 LP metadata {major}.{minor}");
+            throw new NotSupportedException($"不支持 LP metadata {major}.{minor}");
 
         byte[] header = metadata[..(int)headerSize].ToArray();
         byte[] expectedHeaderChecksum = header.AsSpan(12, 32).ToArray();

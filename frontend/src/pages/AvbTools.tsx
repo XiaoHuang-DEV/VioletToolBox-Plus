@@ -1,23 +1,30 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Button, Card, Chip, Input, Label, Select, ListBox, Alert } from "@heroui/react";
 import { ShieldCheck, FileSearch, FileSignature, FolderOpen, AlertTriangle } from "lucide-react";
 import { api, onHostEvent, type AvbAnalyzeResult } from "../lib/api";
 import { userMessage } from "../lib/userMessage";
-import { startDoneWatchdog, doneTimeoutMessage, type DoneWatchdog } from "../lib/awaitDone";
+import { DoneBuffer, startDoneWatchdog, doneTimeoutMessage, type DoneWatchdog } from "../lib/awaitDone";
 import { CheckboxOption } from "../components/Choice";
 import ConfirmDialog from "../components/ConfirmDialog";
 import { useI18n, type I18nKey } from "../i18n";
-
-interface LogLine {
-  level: "info" | "success" | "warn" | "error";
-  text: string;
-}
+import { useLogLines, type LogLine } from "../lib/useLogLines";
 
 interface AvbArtifact {
   partition: string;
   path: string;
   sha256: string;
   readback: string;
+}
+
+interface AvbDoneEvent {
+  ok?: boolean;
+  error?: string;
+  operationId?: number;
+  operation?: string;
+  epoch?: string;
+  outputDir?: string;
+  artifacts?: AvbArtifact[];
+  note?: string;
 }
 
 type SignMode = "nonChained" | "chained" | "aosp";
@@ -50,12 +57,10 @@ export default function AvbTools() {
   const [signOutputDir, setSignOutputDir] = useState("");
   const [confirmSpec, setConfirmSpec] = useState<{ action: () => void } | null>(null);
 
-  const [logs, setLogs] = useState<LogLine[]>([]);
+  const { logs, pushLog } = useLogLines(200);
   const pendingOpRef = useRef<number | null>(null);
   const watchdogRef = useRef<DoneWatchdog | null>(null);
-
-  const pushLog = (level: LogLine["level"], text: string) =>
-    setLogs((prev) => [...prev.slice(-199), { level, text }]);
+  const doneBufferRef = useRef(new DoneBuffer<AvbDoneEvent>());
 
   // Missing avb.done backstop: release the sign gate and warn that the backend
   // status is unknown instead of leaving the button permanently disabled.
@@ -72,6 +77,21 @@ export default function AvbTools() {
     watchdogRef.current = null;
   }, []);
 
+  const finishSign = useCallback((d: AvbDoneEvent) => {
+    watchdogRef.current?.clear();
+    watchdogRef.current = null;
+    pendingOpRef.current = null;
+    setSigning(false);
+    if (d.ok) {
+      pushLog("success", t("avb.log.signDone"));
+      if (d.outputDir) setSignOutputDir(d.outputDir);
+      if (d.artifacts) setArtifacts(d.artifacts);
+      if (d.note) pushLog("warn", d.note);
+    } else {
+      pushLog("error", userMessage(d.error) || t("avb.log.signFailed"));
+    }
+  }, [pushLog, t]);
+
   useEffect(() => {
     return onHostEvent((ev) => {
       if (ev.method === "log") {
@@ -82,29 +102,15 @@ export default function AvbTools() {
         return;
       }
       if (ev.method !== "avb.done") return;
-      const d = ev.args as {
-        ok?: boolean;
-        error?: string;
-        operationId?: number;
-        outputDir?: string;
-        artifacts?: AvbArtifact[];
-        note?: string;
-      } | null;
-      if (typeof d?.operationId !== "number" || pendingOpRef.current !== d.operationId) return;
-      watchdogRef.current?.clear();
-      watchdogRef.current = null;
-      pendingOpRef.current = null;
-      setSigning(false);
-      if (d.ok) {
-        pushLog("success", t("avb.log.signDone"));
-        if (d.outputDir) setSignOutputDir(d.outputDir);
-        if (d.artifacts) setArtifacts(d.artifacts);
-        if (d.note) pushLog("warn", d.note);
+      const d = ev.args as AvbDoneEvent | null;
+      if (typeof d?.operationId !== "number") return;
+      if (pendingOpRef.current === d.operationId) {
+        finishSign(d);
       } else {
-        pushLog("error", userMessage(d.error) || t("avb.log.signFailed"));
+        doneBufferRef.current.store({ ...d, operation: d.operation ?? "avb" });
       }
     });
-  }, [t]);
+  }, [pushLog, finishSign]);
 
   const pickFile = async (title: string, filter: string, setter: (p: string) => void) => {
     const r = await api.filePick(title, filter);
@@ -193,8 +199,14 @@ export default function AvbTools() {
             if (typeof r.operationId === "number") {
               pendingOpRef.current = r.operationId;
               watchdogRef.current?.clear();
-              watchdogRef.current = startDoneWatchdog("default", onSignWatchdogTimeout);
-              pushLog("info", t("avb.log.submitted"));
+              const buffered = doneBufferRef.current.take({ operationId: r.operationId });
+              doneBufferRef.current.clear();
+              if (buffered) {
+                finishSign(buffered);
+              } else {
+                watchdogRef.current = startDoneWatchdog("default", onSignWatchdogTimeout);
+                pushLog("info", t("avb.log.submitted"));
+              }
             } else {
               watchdogRef.current?.clear();
               watchdogRef.current = null;

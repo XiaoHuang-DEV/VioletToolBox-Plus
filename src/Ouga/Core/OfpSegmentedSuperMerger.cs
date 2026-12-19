@@ -60,7 +60,7 @@ public static class OfpSegmentedSuperMerger
     public static IReadOnlyList<string> FindSegments(string directory)
     {
         if (string.IsNullOrWhiteSpace(directory) || !Directory.Exists(directory))
-            throw new DirectoryNotFoundException("分段目录不存在。");
+            throw new DirectoryNotFoundException("分段目录不存在");
 
         List<SegmentFile> segments = FindSegments(directory, SearchOption.TopDirectoryOnly);
         if (segments.Count < 2)
@@ -79,7 +79,7 @@ public static class OfpSegmentedSuperMerger
                      .Distinct(StringComparer.OrdinalIgnoreCase))
         {
             if (!File.Exists(path))
-                throw new FileNotFoundException("所选 Super 分段文件不存在。", path);
+                throw new FileNotFoundException("所选 Super 分段文件不存在", path);
             if (!TryGetSegmentIndex(Path.GetFileName(path), out int index))
             {
                 throw new InvalidDataException(
@@ -190,7 +190,7 @@ public static class OfpSegmentedSuperMerger
     private static string[] ValidateAndSortSegments(List<SegmentFile> segments)
     {
         if (segments.Count < 2)
-            throw new InvalidDataException("请至少选择两个 Super 分段文件。");
+            throw new InvalidDataException("请至少选择两个 Super 分段文件");
 
         IGrouping<int, SegmentFile>? duplicate = segments
             .GroupBy(segment => segment.Index)
@@ -204,13 +204,13 @@ public static class OfpSegmentedSuperMerger
         segments.Sort((left, right) => left.Index.CompareTo(right.Index));
         int firstIndex = segments[0].Index;
         if (firstIndex is not 0 and not 1)
-            throw new InvalidDataException($"super 分段编号应从 0 或 1 开始，当前从 {firstIndex} 开始。");
+            throw new InvalidDataException($"super 分段编号应从 0 或 1 开始，当前从 {firstIndex} 开始");
 
         for (int i = 0; i < segments.Count; i++)
         {
             int expected = firstIndex + i;
             if (segments[i].Index != expected)
-                throw new InvalidDataException($"super 分段不连续，缺少编号 {expected}。");
+                throw new InvalidDataException($"super 分段不连续，缺少编号 {expected}");
         }
 
         return segments.Select(segment => segment.Path).ToArray();
@@ -251,7 +251,7 @@ public static class OfpSegmentedSuperMerger
         if (segments.Any(path =>
                 string.Equals(Path.GetFullPath(path), fullOutputPath, StringComparison.OrdinalIgnoreCase)))
         {
-            throw new InvalidOperationException("输出文件不能与任意 super 分段文件相同。");
+            throw new InvalidOperationException("输出文件不能与任意 super 分段文件相同");
         }
 
         Directory.CreateDirectory(Path.GetDirectoryName(fullOutputPath)!);
@@ -259,12 +259,12 @@ public static class OfpSegmentedSuperMerger
         for (int i = 1; i < segments.Count; i++)
         {
             if (IsSparseImage(segments[i]) != sourceIsSparse)
-                throw new InvalidDataException("检测到 Sparse 与 Raw 混合分段，无法安全合并。");
+                throw new InvalidDataException("检测到 Sparse 与 Raw 混合分段，无法安全合并");
         }
 
         progress?.Report(new OfpSuperMergeProgress(
             0,
-            $"检测到 {segments.Count} 个分段，格式：{(sourceIsSparse ? "Android Sparse" : "Raw")}"));
+            $"检测到 {segments.Count} 个分段，格式：{(sourceIsSparse ?"Android Sparse" : "Raw")}"));
 
         string temporaryPath = fullOutputPath + ".partial";
         TryDelete(temporaryPath);
@@ -302,7 +302,7 @@ public static class OfpSegmentedSuperMerger
             if (info.BlockSize != first.BlockSize || info.ExpandedLength != first.ExpandedLength)
             {
                 throw new InvalidDataException(
-                    $"{Path.GetFileName(info.Path)} 的 Sparse 布局与首个分段不一致。");
+                    $"{Path.GetFileName(info.Path)} 的 Sparse 布局与首个分段不一致");
             }
         }
 
@@ -439,7 +439,7 @@ public static class OfpSegmentedSuperMerger
         if (parsedOutputBytes != expandedLength)
         {
             throw new InvalidDataException(
-                $"{Path.GetFileName(path)} 的 Sparse 展开大小不匹配。");
+                $"{Path.GetFileName(path)} 的 Sparse 展开大小不匹配");
         }
 
         return new SparseSegmentInfo(
@@ -518,7 +518,7 @@ public static class OfpSegmentedSuperMerger
         if (output.Position != info.ExpandedLength)
         {
             throw new InvalidDataException(
-                $"{Path.GetFileName(info.Path)} 合并后的块位置不完整。");
+                $"{Path.GetFileName(info.Path)} 合并后的块位置不完整");
         }
     }
 
@@ -526,7 +526,7 @@ public static class OfpSegmentedSuperMerger
     {
         Stream stream = reader.BaseStream;
         if (stream.Length < 28)
-            throw new InvalidDataException("Sparse 分段文件过小。");
+            throw new InvalidDataException("Sparse 分段文件过小");
 
         uint magic = reader.ReadUInt32();
         ushort major = reader.ReadUInt16();
@@ -539,13 +539,13 @@ public static class OfpSegmentedSuperMerger
         reader.ReadUInt32();
 
         if (magic != SparseMagic)
-            throw new InvalidDataException("不是 Android Sparse 镜像。");
+            throw new InvalidDataException("不是 Android Sparse 镜像");
         if (major != 1)
-            throw new InvalidDataException($"不支持的 Sparse 主版本：{major}。");
+            throw new InvalidDataException($"不支持的 Sparse 主版本：{major}");
         if (fileHeaderSize < 28 || chunkHeaderSize < 12 || blockSize == 0)
-            throw new InvalidDataException("Sparse 文件头参数无效。");
+            throw new InvalidDataException("Sparse 文件头参数无效");
         if (fileHeaderSize > stream.Length)
-            throw new InvalidDataException("Sparse 文件头超出文件范围。");
+            throw new InvalidDataException("Sparse 文件头超出文件范围");
 
         stream.Position = fileHeaderSize;
         return new SparseHeader(chunkHeaderSize, blockSize, totalBlocks, totalChunks);
@@ -555,7 +555,7 @@ public static class OfpSegmentedSuperMerger
     {
         Stream stream = reader.BaseStream;
         if (stream.Position + header.ChunkHeaderSize > stream.Length)
-            throw new EndOfStreamException("Sparse chunk 头数据不完整。");
+            throw new EndOfStreamException("Sparse chunk 头数据不完整");
 
         ushort type = reader.ReadUInt16();
         reader.ReadUInt16();
@@ -564,11 +564,11 @@ public static class OfpSegmentedSuperMerger
         if (header.ChunkHeaderSize > 12)
             SeekForward(stream, header.ChunkHeaderSize - 12);
         if (totalSize < header.ChunkHeaderSize)
-            throw new InvalidDataException("Sparse chunk 大小无效。");
+            throw new InvalidDataException("Sparse chunk 大小无效");
 
         long dataSize = totalSize - header.ChunkHeaderSize;
         if (stream.Position + dataSize > stream.Length)
-            throw new EndOfStreamException("Sparse chunk 数据超出文件范围。");
+            throw new EndOfStreamException("Sparse chunk 数据超出文件范围");
 
         return new SparseChunk(type, blockCount, dataSize);
     }
@@ -584,7 +584,7 @@ public static class OfpSegmentedSuperMerger
             _ => false
         };
         if (!valid)
-            throw new InvalidDataException($"无效的 Sparse chunk：0x{chunk.Type:X4}。");
+            throw new InvalidDataException($"无效的 Sparse chunk：0x{chunk.Type:X4}");
     }
 
     private static void CopyExact(
@@ -604,7 +604,7 @@ public static class OfpSegmentedSuperMerger
                 int requested = (int)Math.Min(remaining, buffer.Length);
                 int read = input.Read(buffer, 0, requested);
                 if (read <= 0)
-                    throw new EndOfStreamException("分段文件数据提前结束。");
+                    throw new EndOfStreamException("分段文件数据提前结束");
                 output.Write(buffer, 0, read);
                 remaining -= read;
                 onCopied?.Invoke(read);
@@ -717,7 +717,7 @@ public static class OfpSegmentedSuperMerger
     private static string NormalizeOutputPath(string outputPath)
     {
         if (string.IsNullOrWhiteSpace(outputPath))
-            throw new ArgumentException("请设置合并后的输出文件。", nameof(outputPath));
+            throw new ArgumentException("请设置合并后的输出文件", nameof(outputPath));
         string trimmed = outputPath.Trim();
         return string.IsNullOrEmpty(Path.GetExtension(trimmed)) ? trimmed + ".img" : trimmed;
     }
@@ -736,14 +736,14 @@ public static class OfpSegmentedSuperMerger
             if (drive.DriveFormat.Equals("FAT32", StringComparison.OrdinalIgnoreCase) &&
                 requiredBytes > uint.MaxValue)
             {
-                throw new IOException("FAT32 不支持超过 4GB 的完整 Super 文件，请选择 NTFS 或 exFAT 分区。");
+                throw new IOException("FAT32 不支持超过 4GB 的完整 Super 文件，请选择 NTFS 或 exFAT 分区");
             }
 
             const long reserveBytes = 128L * 1024 * 1024;
             if (drive.AvailableFreeSpace < requiredBytes + reserveBytes)
             {
                 throw new IOException(
-                    $"输出磁盘空间不足，至少需要约 {FormatBytes(requiredBytes + reserveBytes)} 可用空间。");
+                    $"输出磁盘空间不足，至少需要约 {FormatBytes(requiredBytes + reserveBytes)} 可用空间");
             }
         }
         catch (ArgumentException)
@@ -770,7 +770,7 @@ public static class OfpSegmentedSuperMerger
     private static void SeekForward(Stream stream, long bytes)
     {
         if (bytes < 0 || stream.Position + bytes > stream.Length)
-            throw new EndOfStreamException("分段文件数据超出范围。");
+            throw new EndOfStreamException("分段文件数据超出范围");
         stream.Seek(bytes, SeekOrigin.Current);
     }
 

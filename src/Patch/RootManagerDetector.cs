@@ -53,7 +53,7 @@ namespace VioletToolBox.Patch
         public static string ResolveInstallCommand(string? label)
         {
             if (string.IsNullOrWhiteSpace(label))
-                throw new InvalidOperationException("未选择 ROOT 管理器。");
+                throw new InvalidOperationException("未选择 ROOT 管理器");
             if (label.Contains("KernelSU", StringComparison.OrdinalIgnoreCase) ||
                 label.Contains("SukiSU", StringComparison.OrdinalIgnoreCase))
                 return "ksud module install";

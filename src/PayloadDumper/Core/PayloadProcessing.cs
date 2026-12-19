@@ -75,7 +75,7 @@ public static class PayloadProcessing
             long totalSize = entry.Length;
             if (totalSize <= 0 || totalSize > MaxPayloadBytes)
                 throw new InvalidDataException($"payload.bin 大小异常: {totalSize} 字节（上限 {MaxPayloadBytes}）");
-            log?.Invoke($"正在从 ZIP 解压 payload.bin ({ToReadableSize(totalSize)})，可能需要几分钟...");
+            log?.Invoke($"正在从 ZIP 解压 payload.bin ({ToReadableSize(totalSize)})，可能需要几分钟");
             progress?.Report(0);
 
             string tempPath = Path.Combine(System.IO.Path.GetTempPath(), $"payload_{Guid.NewGuid():N}.bin");
@@ -134,7 +134,7 @@ public static class PayloadProcessing
     {
         if (string.IsNullOrWhiteSpace(pathOrUrl))
         {
-            throw new FileNotFoundException("找不到文件或不是有效 URL: ");
+            throw new FileNotFoundException("找不到文件或不是有效 URL:");
         }
 
         if (File.Exists(pathOrUrl))
@@ -269,7 +269,7 @@ public static class PayloadProcessing
                     return (new TempFileReader(tempPath), payloadSize);
                 }
 
-                throw new InvalidDataException("检测到输入是 ZIP，但无法定位 payload.bin。请先下载并解压得到 payload.bin 再导入。");
+                throw new InvalidDataException("检测到输入是 ZIP，但无法定位 payload.bin；请先下载并解压得到 payload.bin 再导入");
             }
 
         long sz = await source.GetSizeAsync(cancellationToken).ConfigureAwait(false);
@@ -285,7 +285,7 @@ public static class PayloadProcessing
         {
             if (header[0] == (byte)'P' && header[1] == (byte)'K')
             {
-                throw new InvalidDataException("检测到 ZIP 文件头(PK)。请确认选择的是 payload.bin，或选择包含 payload.bin 的 OTA ZIP。");
+                throw new InvalidDataException("检测到 ZIP 文件头(PK)；请确认选择的是 payload.bin，或选择包含 payload.bin 的 OTA ZIP");
             }
             throw new InvalidDataException("payload.bin magic 不正确");
         }
@@ -415,7 +415,7 @@ public static class PayloadProcessing
 
             if (source is not LocalFileReader lf)
             {
-                throw new InvalidDataException("远程 ZIP 的 metadata 可能被压缩，暂不支持直接提取。请先下载到本地再操作。");
+                throw new InvalidDataException("远程 ZIP 的 metadata 可能被压缩，不支持直接提取；请先下载到本地再操作");
             }
 
             return await Task.Run(() =>
@@ -469,10 +469,10 @@ public static class PayloadProcessing
         Directory.CreateDirectory(outDir);
 
         if (partitions.Count == 0)
-            throw new InvalidOperationException("未选择任何要提取的分区。");
+            throw new InvalidOperationException("未选择任何要提取的分区");
         var partitionUpdates = ctx.Manifest.Partitions.Where(p => partitions.Contains(p.PartitionName)).ToList();
         if (partitionUpdates.Count == 0)
-            throw new InvalidDataException("所选分区在 payload manifest 中不存在，未生成任何镜像。");
+            throw new InvalidDataException("所选分区在 payload manifest 中不存在，未生成任何镜像");
 
         long totalBytes = PayloadBounds.CheckedSum(
             partitionUpdates.SelectMany(p => p.Operations)
@@ -629,7 +629,7 @@ public static class PayloadProcessing
         long dataEnd = checked(dataOffset + dataLengthLong);
         if (dataEnd > ctx.PayloadSize)
             throw new InvalidDataException($"operation 数据超出 payload 文件: {dataEnd}/{ctx.PayloadSize}");
-        if (op.SrcSha256Hash is { Length: > 0 }) throw new NotSupportedException("暂不支持差分 OTA（包含 src_sha256_hash）");
+        if (op.SrcSha256Hash is { Length: > 0 }) throw new NotSupportedException("不支持差分 OTA（包含 src_sha256_hash）");
 
         long expectedOutputBytes = ComputeOperationOutputSizeBytes(ctx, op);
         string? tempPath = null;
@@ -691,9 +691,9 @@ public static class PayloadProcessing
                 case InstallOperation.Types.Type.SourceCopy:
                 case InstallOperation.Types.Type.SourceBsdiff:
                 case InstallOperation.Types.Type.BrotliBsdiff:
-                    throw new NotSupportedException("暂不支持差分 OTA（SOURCE_* 操作）");
+                    throw new NotSupportedException("不支持差分 OTA（SOURCE_* 操作）");
                 default:
-                    throw new NotSupportedException($"暂不支持的 operation: {op.Type}");
+                    throw new NotSupportedException($"不支持的 operation: {op.Type}");
             }
         }
         finally

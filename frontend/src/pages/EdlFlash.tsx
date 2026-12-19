@@ -41,6 +41,8 @@ import {
   Info,
   Bug,
   ChevronDown,
+  RefreshCw,
+  CloudDownload,
 } from "lucide-react";
 import { PageEmpty } from "../components/PageEmpty";
 import { CheckboxOption } from "../components/Choice";
@@ -58,12 +60,7 @@ import {
 import { ougaRequiresProductBinding } from "../lib/ougaProductBinding";
 import ConfirmDialog, { ConfirmSpec } from "../components/ConfirmDialog";
 import { useI18n, type I18nKey, type InterpolateParams } from "../i18n";
-
-interface LogLine {
-  level: "info" | "success" | "warn" | "error";
-  text: string;
-  ts: number;
-}
+import { useLogLines, type LogLine } from "../lib/useLogLines";
 
 interface EdlDoneEvent {
   ok: boolean;
@@ -71,6 +68,20 @@ interface EdlDoneEvent {
   operationId?: number;
   epoch?: string;
 }
+
+interface CloudLoaderOption {
+  displayName: string;
+  brandName: string;
+  folderName: string;
+  downloadUrl: string;
+  requiresOplusPackage: boolean;
+  sortOrder: number;
+  loaderType: string;
+  firehoseProfile: string;
+  authType: string;
+}
+
+const cloudLoaderKey = (o: CloudLoaderOption) => `${o.brandName}/${o.folderName}/${o.displayName}`;
 
 interface PartitionRow {
   name: string;
@@ -168,6 +179,11 @@ export default function EdlFlashPage({
   const [formatDataAfter, setFormatDataAfter] = useState(false);
   const [skipPatch, setSkipPatch] = useState(false);
   const [expectedProduct, setExpectedProduct] = useState("");
+  const [cloudLoaders, setCloudLoaders] = useState<CloudLoaderOption[]>([]);
+  const [cloudCatalogBusy, setCloudCatalogBusy] = useState(false);
+  const [cloudSelected, setCloudSelected] = useState("");
+  const [cloudDownloading, setCloudDownloading] = useState(false);
+  const [cloudProgress, setCloudProgress] = useState(0);
   // ── OCDT local tools (offline, no device) ──
   const [ocdtOpen, setOcdtOpen] = useState(false);
   const [ocdtInput, setOcdtInput] = useState("");
@@ -197,17 +213,13 @@ export default function EdlFlashPage({
   const [genOsigFile, setGenOsigFile] = useState("");
   const [genDir, setGenDir] = useState("");
   const [confirmState, setConfirmState] = useState<ConfirmSpec | null>(null);
-  const [logs, setLogs] = useState<LogLine[]>([]);
+  const { logs, pushLog, clearLogs } = useLogLines();
   const logRef = useRef<HTMLDivElement>(null);
   const edlDoneRef = useRef<{ id: number; epoch?: string; resolve: (ev: EdlDoneEvent) => void } | null>(null);
   const edlDoneBufferRef = useRef<DoneBuffer<EdlDoneEvent>>(new DoneBuffer());
   const watchdogRef = useRef<DoneWatchdog | null>(null);
   const activeOperationRef = useRef<number | null>(null);
   const rejectDoneRef = useRef<((err: Error) => void) | null>(null);
-
-  const pushLog = useCallback((level: LogLine["level"], text: string) => {
-    setLogs((l) => [...l.slice(-499), { level, text, ts: Date.now() }]);
-  }, []);
 
   const onWatchdogTimeout = useCallback(() => {
     watchdogRef.current = null;
@@ -327,6 +339,11 @@ export default function EdlFlashPage({
           pushLog((e?.level as LogLine["level"]) || "info", message);
         }
       }
+      if (ev.method === "edlCloudProgress") {
+        const p = ev.args as { percent?: number } | null | undefined;
+        if (typeof p?.percent === "number") setCloudProgress(clampPercent(p.percent));
+        return;
+      }
       if (ev.method === "progress") {
         const p = ev.args as { percent?: number; operationId?: number } | null | undefined;
         if (typeof p?.operationId === "number" &&
@@ -361,6 +378,58 @@ export default function EdlFlashPage({
   ) => {
     const r = await api.filePick(title, filter);
     if (r?.path) setter(r.path);
+  };
+
+  const loadCloudLoaders = useCallback(async () => {
+    setCloudCatalogBusy(true);
+    try {
+      const r = await api.edlCloudLoaders();
+      const loaders = r?.loaders ?? [];
+      setCloudLoaders(loaders);
+      setCloudSelected((prev) =>
+        prev && loaders.some((l) => cloudLoaderKey(l) === prev) ? prev : ""
+      );
+      if (loaders.length > 0) {
+        pushLog("info", t("edlFlash.cloud.catalogLoaded", { count: loaders.length }));
+      } else {
+        pushLog("warn", t("edlFlash.cloud.empty"));
+      }
+    } catch (e) {
+      pushLog("error", t("edlFlash.cloud.catalogFailed", { error: userMessage((e as Error).message) }));
+    } finally {
+      setCloudCatalogBusy(false);
+    }
+  }, [pushLog, t]);
+
+  useEffect(() => {
+    // Loading the cloud catalog toggles the local busy state and log after mount.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    void loadCloudLoaders();
+  }, [loadCloudLoaders]);
+
+  const applyCloudLoader = async () => {
+    const loader = cloudLoaders.find((l) => cloudLoaderKey(l) === cloudSelected);
+    if (!loader) {
+      pushLog("warn", t("edlFlash.cloud.needSelect"));
+      return;
+    }
+    setCloudDownloading(true);
+    setCloudProgress(0);
+    pushLog("info", t("edlFlash.cloud.downloading", { name: loader.displayName }));
+    try {
+      const r = await api.edlCloudDownload(loader);
+      if (r?.programmer) {
+        setDevprg(r.programmer);
+        setDigest(r.digest || "");
+        setSig(r.sig || "");
+      }
+      pushLog("success", t("edlFlash.cloud.downloaded", { name: loader.displayName }));
+    } catch (e) {
+      pushLog("error", t("edlFlash.cloud.loadFailedDetail", { error: userMessage((e as Error).message) }));
+    } finally {
+      setCloudDownloading(false);
+      setCloudProgress(0);
+    }
   };
 
   const runRebootToEdl = async () => {
@@ -527,6 +596,8 @@ export default function EdlFlashPage({
     );
     if (!picked?.path) return;
     setPartitions([]);
+    setRawXmls([]);
+    setExpectedProduct("");
     setOpBusy(true);
     pushLog("info", t("edlFlash.log.decrypting"));
     try {
@@ -564,6 +635,7 @@ export default function EdlFlashPage({
     setPartitions([]);
     setRawXmls(paths);
     setRomFolder(dir);
+    setExpectedProduct("");
     pushLog(
       "success",
       t("edlFlash.log.filesSelected", {
@@ -688,6 +760,38 @@ export default function EdlFlashPage({
     const flashMore =
       sel.length > 8 ? t("edlFlash.dialog.flashDescMore", { count: sel.length }) : "";
     const flashPhrase = formatDataAfter ? "FLASH-BOOT+ERASE" : "FLASH-BOOT";
+    const requiresBinding = ougaRequiresProductBinding(sel.map((x) => x.name)) || rawXmls.length > 0;
+    const productCode = expectedProduct.trim();
+    if (requiresBinding && !productCode) {
+      pushLog("error", t("edlFlash.error.expectedProductRequired"));
+      return;
+    }
+    // Static preflight first: never open the destructive confirm dialog when the
+    // selected images, LBA bounds, confirm word or package manifest are invalid.
+    setOpBusy(true);
+    try {
+      const pre = await api.edlFlashPreflight({
+        port: p,
+        partitions: sel,
+        imagesPath: romFolder || undefined,
+        options: { protectLun5, autoReboot, formatDataAfter },
+        storage,
+        confirm: flashPhrase,
+      });
+      const errors = pre?.errors ?? [];
+      if (!pre?.ok || pre.ready !== true || errors.length > 0) {
+        pushLog("error", t("edlFlash.log.preflightFailed"));
+        for (const err of errors) pushLog("error", err);
+        if (!pre?.ok || !errors.length) pushLog("error", t("edlFlash.error.preflightNotReady"));
+        return;
+      }
+      for (const warning of pre.warnings ?? []) pushLog("warn", warning);
+    } catch (e) {
+      pushLog("error", t("edlFlash.error.preflightFailedDetail", { error: userMessage((e as Error).message) }));
+      return;
+    } finally {
+      setOpBusy(false);
+    }
     setConfirmState({
       title: t("edlFlash.dialog.flashTitle", {
         count: sel.length,
@@ -714,6 +818,7 @@ export default function EdlFlashPage({
               partitions: sel,
               imagesPath: romFolder || undefined,
               options: { protectLun5, autoReboot, formatDataAfter },
+              expectedProduct: requiresBinding ? productCode : undefined,
               storage,
               confirm: flashPhrase,
             }),
@@ -1067,7 +1172,7 @@ export default function EdlFlashPage({
         </div>
       </div>
 
-      <div className="grid grid-cols-[320px_minmax(0,1fr)] gap-3">
+      <div className="grid grid-cols-1 gap-3 min-[1120px]:grid-cols-[320px_minmax(0,1fr)]">
         {/* Left side column: Firehose config (≤320px) */}
         <Card className="order-1">
           <Card.Header>
@@ -1077,9 +1182,73 @@ export default function EdlFlashPage({
           </Card.Header>
           <Card.Content className="flex flex-col gap-4">
             <div>
+              <Label>{t("edlFlash.cloud.title")}</Label>
+              <div className="mt-1.5 flex gap-2">
+                <Select
+                  className="min-w-0 flex-1"
+                  value={cloudSelected}
+                  onChange={(k) => setCloudSelected(String(k ?? ""))}
+                  placeholder={t("edlFlash.cloud.placeholder")}
+                  fullWidth
+                >
+                  <Select.Trigger>
+                    <Select.Value />
+                  </Select.Trigger>
+                  <Select.Popover>
+                    <ListBox>
+                      {cloudLoaders.map((l) => (
+                        <ListBox.Item key={cloudLoaderKey(l)} id={cloudLoaderKey(l)}>
+                          {l.displayName}
+                        </ListBox.Item>
+                      ))}
+                    </ListBox>
+                  </Select.Popover>
+                </Select>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  className="shrink-0"
+                  onPress={() => void loadCloudLoaders()}
+                  isDisabled={cloudCatalogBusy || cloudDownloading}
+                >
+                  <RefreshCw size={13} className={cloudCatalogBusy ? "animate-spin" : ""} />
+                  {t("edlFlash.cloud.refresh")}
+                </Button>
+              </div>
+              <div className="mt-2 flex gap-2">
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  fullWidth
+                  onPress={() => void applyCloudLoader()}
+                  isDisabled={!cloudSelected || cloudCatalogBusy || cloudDownloading}
+                  isPending={cloudDownloading}
+                >
+                  <CloudDownload size={13} />
+                  {t("edlFlash.cloud.buttonLoad")}
+                </Button>
+              </div>
+              {cloudCatalogBusy && (
+                <p className="mt-1 text-[11px] text-foreground/50">{t("edlFlash.cloud.loading")}</p>
+              )}
+              {!cloudCatalogBusy && cloudLoaders.length === 0 && (
+                <p className="mt-1 text-[11px] text-foreground/50">{t("edlFlash.cloud.empty")}</p>
+              )}
+              {cloudDownloading && (
+                <ProgressBar
+                  value={cloudProgress}
+                  color="accent"
+                  size="sm"
+                  aria-label={t("edlFlash.cloud.buttonLoad")}
+                  className="mt-2"
+                />
+              )}
+              <p className="mt-1 text-[11px] text-foreground/50">{t("edlFlash.cloud.hint")}</p>
+            </div>
+            <div>
               <Label>{t("edlFlash.label.devprg")}</Label>
               <div className="mt-1.5 flex gap-2">
-                <TextField value={devprg} onChange={setDevprg} isReadOnly className="flex-1">
+                <TextField value={devprg} onChange={setDevprg} isReadOnly className="min-w-0 flex-1">
                   <Input placeholder={t("edlFlash.placeholder.devprg")} />
                 </TextField>
                 <Button
@@ -1224,6 +1393,10 @@ export default function EdlFlashPage({
                     onPress={async () => {
                       const r = await api.folderPick(t("edlFlash.pick.romFolder"));
                       if (r?.path) {
+                        // A different folder invalidates both the parsed XML list and its table.
+                        setPartitions([]);
+                        setRawXmls([]);
+                        setExpectedProduct("");
                         setRomFolder(r.path);
                         pushLog("success", t("edlFlash.log.romDir"));
                       }
@@ -1283,7 +1456,7 @@ export default function EdlFlashPage({
         </Card>
 
         {/* OCDT local tools: offline analyze / generate, no device access */}
-        <Card className="order-3 col-span-2 flex flex-col">
+        <Card className="order-3 col-span-1 flex flex-col min-[1120px]:col-span-2">
           <Card.Header className="flex items-center justify-between gap-2">
             <h2 className="card__title flex items-center gap-2 text-[15px]">
               <Cpu size={16} className="text-accent" /> {t("edlFlash.card.ocdt")}
@@ -1583,8 +1756,8 @@ export default function EdlFlashPage({
               <Wrench size={16} className="text-accent" /> {t("edlFlash.card.extras")}
             </h2>
           </Card.Header>
-          <Card.Content className="grid grid-cols-3 gap-2.5">
-            <Button variant="danger" size="sm" className="justify-center" onPress={factoryReset} isDisabled={opBusy}>
+          <Card.Content className="grid grid-cols-2 gap-2.5 min-[1120px]:grid-cols-3">
+            <Button variant="danger" size="sm" className="h-auto min-w-0 justify-center whitespace-normal py-1.5 leading-snug" onPress={factoryReset} isDisabled={opBusy}>
               <RotateCcw size={13} />
               {t("edlFlash.button.factoryReset")}
             </Button>
@@ -1592,7 +1765,7 @@ export default function EdlFlashPage({
               <Button
                 variant="secondary"
                 size="sm"
-                className="justify-center"
+                className="h-auto min-w-0 justify-center whitespace-normal py-1.5 leading-snug"
                 onPress={writeGpt}
                 isDisabled={opBusy || rawXmls.length === 0 || !romFolder}
               >
@@ -1600,15 +1773,15 @@ export default function EdlFlashPage({
                 {t("edlFlash.button.writeGpt")}
               </Button>
             )}
-            <Button variant="secondary" size="sm" className="justify-center" onPress={backupGpt} isDisabled={opBusy}>
+            <Button variant="secondary" size="sm" className="h-auto min-w-0 justify-center whitespace-normal py-1.5 leading-snug" onPress={backupGpt} isDisabled={opBusy}>
               <Save size={13} />
               {t("edlFlash.button.backupGpt")}
             </Button>
-            <Button variant="secondary" size="sm" className="justify-center" onPress={backupModem} isDisabled={opBusy}>
+            <Button variant="secondary" size="sm" className="h-auto min-w-0 justify-center whitespace-normal py-1.5 leading-snug" onPress={backupModem} isDisabled={opBusy}>
               <Save size={13} />
               {t("edlFlash.button.backupModem")}
             </Button>
-            <Button variant="outline" size="sm" className="justify-center" onPress={forceOem} isDisabled={opBusy}>
+            <Button variant="outline" size="sm" className="h-auto min-w-0 justify-center whitespace-normal py-1.5 leading-snug" onPress={forceOem} isDisabled={opBusy}>
               <LockOpen size={13} />
               {t("edlFlash.button.forceOem")}
             </Button>
@@ -1616,7 +1789,7 @@ export default function EdlFlashPage({
               <Button
                 variant="outline"
                 size="sm"
-                className="justify-center"
+                className="h-auto min-w-0 justify-center whitespace-normal py-1.5 leading-snug"
                 onPress={() => setSlotOpen(true)}
                 isDisabled={opBusy}
               >
@@ -1628,7 +1801,7 @@ export default function EdlFlashPage({
               <Button
                 variant="outline"
                 size="sm"
-                className="justify-center"
+                className="h-auto min-w-0 justify-center whitespace-normal py-1.5 leading-snug"
                 onPress={readVersionInfo}
                 isDisabled={opBusy}
               >
@@ -1637,17 +1810,17 @@ export default function EdlFlashPage({
               </Button>
             )}
             {profile.showsBugReport && (
-              <Button variant="ghost" size="sm" className="justify-center" onPress={openBugReport}>
+              <Button variant="ghost" size="sm" className="h-auto min-w-0 justify-center whitespace-normal py-1.5 leading-snug" onPress={openBugReport}>
                 <Bug size={13} />
                 {t("edlFlash.button.bugReport")}
               </Button>
             )}
-            <Button variant="outline" size="sm" className="justify-center" onPress={runExportLogs}>
+            <Button variant="outline" size="sm" className="h-auto min-w-0 justify-center whitespace-normal py-1.5 leading-snug" onPress={runExportLogs}>
               <FileText size={13} />
               {t("edlFlash.button.exportLogs")}
             </Button>
             {profile.showsInlineLunFormat && (
-              <div className="flex items-center gap-2.5">
+              <div className="col-span-2 flex min-w-0 flex-wrap items-center gap-2.5 min-[1120px]:col-span-1">
                 <TextField className="w-16" value={lunInput} onChange={(v) => setLunInput(v)}>
                   <Input placeholder="LUN" aria-label={t("edlFlash.aria.lun")} />
                 </TextField>
@@ -1658,7 +1831,7 @@ export default function EdlFlashPage({
               </div>
             )}
             {profile.showsVersionInfo && versionTitle && (
-              <div className="col-span-3 rounded-xl border border-foreground/10 bg-foreground/[0.03] p-3">
+              <div className="col-span-2 rounded-xl border border-foreground/10 bg-foreground/[0.03] p-3 min-[1120px]:col-span-3">
                 <div className="mb-1 flex items-center gap-2 text-[12.5px] font-medium">
                   <Info size={13} className="text-accent" />
                   {versionTitle}
@@ -1722,7 +1895,7 @@ export default function EdlFlashPage({
                 ? t("edlFlash.progress.busy", { percent: progress.toFixed(0) })
                 : t("edlFlash.progress.idle")}
           </span>
-          <Tooltip delay={0}><Button variant="ghost" size="sm" isIconOnly onPress={() => setLogs([])} aria-label={t("edlFlash.log.clearAria")}>
+          <Tooltip delay={0}><Button variant="ghost" size="sm" isIconOnly onPress={() => clearLogs()} aria-label={t("edlFlash.log.clearAria")}>
             <Trash2 size={14} />
           </Button><Tooltip.Content><p>{t("edlFlash.log.clearTooltip")}</p></Tooltip.Content></Tooltip>
         </div>

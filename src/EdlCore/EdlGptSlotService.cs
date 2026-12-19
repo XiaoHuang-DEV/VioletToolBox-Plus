@@ -49,7 +49,7 @@ namespace OplusEdlTool.Services
         {
             var images = await ReadSlotGptImagesAsync(cancellationToken);
             if (images.Count == 0)
-                throw new InvalidOperationException("未在 GPT 中识别到 A/B 槽位信息。");
+                throw new InvalidOperationException("未在 GPT 中识别到 A/B 槽位信息");
 
             var slots = images
                 .Select(image => image.DetectedSlot)
@@ -58,9 +58,9 @@ namespace OplusEdlTool.Services
                 .ToList();
 
             if (slots.Count == 0)
-                throw new InvalidOperationException("未在 GPT 中识别到 A/B 槽位信息。");
+                throw new InvalidOperationException("未在 GPT 中识别到 A/B 槽位信息");
             if (slots.Count > 1)
-                throw new InvalidOperationException("各 LUN 的当前槽位不一致，已停止读取。");
+                throw new InvalidOperationException("各 LUN 的当前槽位不一致，已停止读取");
 
             var current = slots[0]!.ToLowerInvariant();
             _log("info", $"当前槽位: {current.ToUpperInvariant()}");
@@ -71,11 +71,11 @@ namespace OplusEdlTool.Services
         {
             var normalizedTarget = (targetSlot ?? string.Empty).Trim().ToLowerInvariant();
             if (normalizedTarget != "a" && normalizedTarget != "b")
-                throw new InvalidOperationException("目标槽位只能是 A 或 B。");
+                throw new InvalidOperationException("目标槽位只能是 A 或 B");
 
             var images = await ReadSlotGptImagesAsync(cancellationToken);
             if (images.Count == 0)
-                throw new InvalidOperationException("未在 GPT 中识别到 A/B 槽位信息。");
+                throw new InvalidOperationException("未在 GPT 中识别到 A/B 槽位信息");
 
             var slots = images
                 .Select(image => image.DetectedSlot)
@@ -83,20 +83,20 @@ namespace OplusEdlTool.Services
                 .Distinct(StringComparer.OrdinalIgnoreCase)
                 .ToList();
             if (slots.Count > 1)
-                throw new InvalidOperationException("各 LUN 的当前槽位不一致，已停止切换。");
+                throw new InvalidOperationException("各 LUN 的当前槽位不一致，已停止切换");
 
             var currentSlot = slots.FirstOrDefault()?.ToLowerInvariant() ?? string.Empty;
             if (!string.IsNullOrEmpty(currentSlot))
                 _log("info", $"当前槽位: {currentSlot.ToUpperInvariant()}");
             if (currentSlot == normalizedTarget)
             {
-                _log("info", $"当前已经是槽位 {normalizedTarget.ToUpperInvariant()}，无需切换。");
+                _log("info", $"当前已经是槽位 {normalizedTarget.ToUpperInvariant()}，无需切换");
                 return currentSlot;
             }
 
             var switchable = images.Where(image => image.HasSlotPairs).ToList();
             if (switchable.Count == 0)
-                throw new InvalidOperationException("GPT 中不存在完整的 A/B 分区对，无法切换。");
+                throw new InvalidOperationException("GPT 中不存在完整的 A/B 分区对，无法切换");
 
             var primaryOriginals = new Dictionary<int, byte[]>();
             foreach (var image in switchable)
@@ -105,7 +105,7 @@ namespace OplusEdlTool.Services
 
                 var changedPairs = SwitchPrimaryGptSlot(image.Image, image.SectorSize, normalizedTarget);
                 if (changedPairs <= 0)
-                    throw new InvalidOperationException($"LUN{image.Lun} 未修改任何 A/B 分区条目。");
+                    throw new InvalidOperationException($"LUN{image.Lun} 未修改任何 A/B 分区条目");
 
                 var verifySlot = DetectSlotFromPrimaryGpt(
                     image.Image,
@@ -115,12 +115,12 @@ namespace OplusEdlTool.Services
                 if (verifyConflict ||
                     !string.Equals(verifySlot, normalizedTarget, StringComparison.OrdinalIgnoreCase))
                 {
-                    throw new InvalidOperationException($"LUN{image.Lun} 修改后的 GPT 槽位校验失败。");
+                    throw new InvalidOperationException($"LUN{image.Lun} 修改后的 GPT 槽位校验失败");
                 }
                 if (!ValidatePrimaryGptCrc(image.Image, image.SectorSize, out var crcError))
                     throw new InvalidOperationException($"LUN{image.Lun}: {crcError}");
 
-                _log("info", $"修改 LUN{image.Lun} GPT...OK");
+                _log("info", $"修改 LUN{image.Lun} GPTOK");
             }
 
             // Retain the untouched backup table bytes before any write so a failed
@@ -131,7 +131,7 @@ namespace OplusEdlTool.Services
                 backupSnapshots[image.Lun] = await TryCaptureBackupSnapshotAsync(image, cancellationToken);
             }
 
-            _log("info", "写入修改后的 GPT...");
+            _log("info", "写入修改后的 GPT");
             var outcomes = new Dictionary<int, GptWriteOutcome>();
             foreach (var image in switchable)
             {
@@ -212,17 +212,17 @@ namespace OplusEdlTool.Services
             if (results.Any(result => result.RollbackFailed))
             {
                 throw new InvalidOperationException(
-                    "部分 LUN GPT 回滚失败，主备表可能分叉，请重新进入 EDL 检查。");
+                    "部分 LUN GPT 回滚失败，主备表可能分叉，请重新进入 EDL 检查");
             }
             if (results.Any(result => result.Unrestorable))
             {
                 throw new InvalidOperationException(
-                    "备表写入后校验失败且未捕获到原始备表，主备 GPT 已分叉，请重新进入 EDL 修复。");
+                    "备表写入后校验失败且未捕获到原始备表，主备 GPT 已分叉，请重新进入 EDL 修复");
             }
             if (results.Any(result => result.NeedsRollback))
             {
                 throw new InvalidOperationException(
-                    "槽位切换失败，原始 GPT 已按快照回滚，启动槽位未改动。");
+                    "槽位切换失败，原始 GPT 已按快照回滚，启动槽位未改动");
             }
 
             var isUfs = !string.Equals(_service.StorageType, "emmc", StringComparison.OrdinalIgnoreCase);
@@ -230,11 +230,11 @@ namespace OplusEdlTool.Services
                 ? (normalizedTarget == "a" ? 1 : 2)
                 : 0;
             if (!await _service.SendSetBootableStorageDriveAsync(_port, bootValue, cancellationToken))
-                throw new InvalidOperationException($"设置启动槽位 value={bootValue} 失败。");
+                throw new InvalidOperationException($"设置启动槽位 value={bootValue} 失败");
 
             _log("success",
                 $"槽位已从 {currentSlot.ToUpperInvariant()} 切换到 {normalizedTarget.ToUpperInvariant()}，" +
-                "请重新进入 EDL 或重启设备以生效。");
+                "请重新进入 EDL 或重启设备以生效");
             return normalizedTarget;
         }
 
@@ -249,7 +249,7 @@ namespace OplusEdlTool.Services
             for (var lun = 0; lun <= maxLun; lun++)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                _log("info", $"读取 LUN{lun} GPT 槽位信息...");
+                _log("info", $"读取 LUN{lun} GPT 槽位信息");
                 var gptData = await _service.ReadSectorRangeAsync(
                     _port, lun, GptPrimaryStartSector, GptReadSectors, _rwMode, cancellationToken);
                 if (gptData == null || gptData.Length < 512)
@@ -282,7 +282,7 @@ namespace OplusEdlTool.Services
                     out var hasSlotPairs,
                     out var slotConflict);
                 if (slotConflict)
-                    throw new InvalidOperationException("GPT 中的 A/B 槽位标记互相冲突。");
+                    throw new InvalidOperationException("GPT 中的 A/B 槽位标记互相冲突");
                 if (string.IsNullOrEmpty(detectedSlot))
                 {
                     _log("info", $"LUN{lun} 无 A/B 槽位标记，跳过");
@@ -299,11 +299,11 @@ namespace OplusEdlTool.Services
                     DetectedSlot = detectedSlot,
                     HasSlotPairs = hasSlotPairs
                 });
-                _log("success", $"读取 LUN{lun} GPT...OK");
+                _log("success", $"读取 LUN{lun} GPTOK");
             }
 
             if (slots.Count > 1)
-                throw new InvalidOperationException("各 LUN 的当前槽位不一致，已停止操作。");
+                throw new InvalidOperationException("各 LUN 的当前槽位不一致，已停止操作");
             return images;
         }
 
@@ -372,7 +372,7 @@ namespace OplusEdlTool.Services
                     out var entryArrayOffset,
                     out var entryArrayLength))
             {
-                throw new InvalidOperationException("GPT 分区项结构异常。");
+                throw new InvalidOperationException("GPT 分区项结构异常");
             }
 
             var changedPairs = 0;
@@ -391,7 +391,7 @@ namespace OplusEdlTool.Services
                 if (!gptImage.AsSpan(aEntryOffset, 16).SequenceEqual(gptImage.AsSpan(bEntryOffset, 16)))
                 {
                     throw new InvalidOperationException(
-                        $"GPT 分区 {item.Key} 的 A/B 槽类型 GUID 不一致，拒绝自动切槽。");
+                        $"GPT 分区 {item.Key} 的 A/B 槽类型 GUID 不一致，拒绝自动切槽");
                 }
 
                 var isBootPair = item.Key.Equals("boot", StringComparison.OrdinalIgnoreCase);
@@ -719,7 +719,7 @@ namespace OplusEdlTool.Services
 
         private void WarnBackupNotMirrored(int lun, string reason)
         {
-            _log("warn", $"LUN{lun}：仅更新主 GPT，备份 GPT 未同步，主备可能分叉（{reason}）。");
+            _log("warn", $"LUN{lun}：仅更新主 GPT，备份 GPT 未同步，主备可能分叉（{reason}）");
         }
 
         private sealed class GptBackupSnapshot
@@ -850,7 +850,7 @@ namespace OplusEdlTool.Services
                 if (target.OriginalBytes.Length == 0)
                 {
                     plan.RollbackFailed = true;
-                    _log("error", $"LUN{image.Lun} 回滚 {target.Role} 缺少原始快照，无法还原。");
+                    _log("error", $"LUN{image.Lun} 回滚 {target.Role} 缺少原始快照，无法还原");
                     continue;
                 }
 
@@ -859,14 +859,14 @@ namespace OplusEdlTool.Services
                 if (!ok)
                 {
                     plan.RollbackFailed = true;
-                    _log("error", $"LUN{image.Lun} 回滚 {target.Role} 写入失败。");
+                    _log("error", $"LUN{image.Lun} 回滚 {target.Role} 写入失败");
                     continue;
                 }
 
                 if (!await VerifyRollbackBytesAsync(target, image.SectorSize, cancellationToken))
                 {
                     plan.RollbackFailed = true;
-                    _log("error", $"LUN{image.Lun} 回滚 {target.Role} 读回校验不一致。");
+                    _log("error", $"LUN{image.Lun} 回滚 {target.Role} 读回校验不一致");
                 }
             }
             plan.RolledBack = !plan.RollbackFailed;

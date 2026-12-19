@@ -36,7 +36,7 @@ namespace OplusEdlTool.Services
         {
             var dir = Decrypt(opsFilePath, outputDir);
             if (dir == null)
-                throw new InvalidDataException("未知密钥档位：该 OPS 未命中 MBox4 / MBox5 / MBox6 密钥表，无法解包。");
+                throw new InvalidDataException("未知密钥档位：该 OPS 未命中 MBox4 / MBox5 / MBox6 密钥表，无法解包");
             return new OpsExtractResult(dir, _extractedFiles.ToArray(), _mboxVersion);
         }
 
@@ -59,11 +59,11 @@ namespace OplusEdlTool.Services
                 if (xml != null) { Log($"Found valid key ({version})"); break; }
             }
 
-            if (xml == null) { Log("Unsupported key!"); return null; }
+            if (xml == null) { Log("Unsupported key"); return null; }
 
             var settingsPath = Path.Combine(extractPath, "settings.xml");
             if (File.Exists(settingsPath))
-                throw new InvalidOperationException("输出目录已存在 settings.xml，拒绝覆盖用户文件。");
+                throw new InvalidOperationException("输出目录已存在 settings.xml，拒绝覆盖用户文件");
             File.WriteAllText(settingsPath, xml);
             _extractedFiles.Add(settingsPath);
             

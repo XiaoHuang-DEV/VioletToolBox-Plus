@@ -1,6 +1,6 @@
 export const NOTICE_DISMISS_KEY = "vtb.notice.dismissed.v1";
 
-export interface DismissibleNotice {
+interface DismissibleNotice {
   text: string;
   url?: string;
 }

@@ -66,29 +66,6 @@ namespace OplusEdlTool.Services
 
         private string BuildDevicePath(string com) => "\\\\.\\" + com;
         
-        public async Task<string> WaitForEdlPortAsync(CancellationToken cancellationToken = default)
-        {
-            var bin = FindToolsDir();
-            while (!cancellationToken.IsCancellationRequested)
-            {
-                var res = await ProcessRunner.RunAsync(Path.Combine(bin, "lsusb.exe"), "", bin, null, onPercent,
-                    cancellationToken: cancellationToken);
-                var m = Regex.Match(res.Item2, @"Qualcomm HS-USB QDLoader 9008 \(COM(?<n>\d+)\)");
-                if (m.Success) return "COM" + m.Groups["n"].Value;
-                
-                try
-                {
-                    await Task.Delay(1000, cancellationToken);
-                }
-                catch (OperationCanceledException)
-                {
-                    break;
-                }
-            }
-            
-            cancellationToken.ThrowIfCancellationRequested();
-            return string.Empty;
-        }
         public async Task<bool> SendProgrammerAsync(string port, string devprgPath, CancellationToken cancellationToken = default)
         {
             // Multi-image Sahara manifest (sahara_config.xml) maps each image_id to a
@@ -221,7 +198,7 @@ namespace OplusEdlTool.Services
         private async Task<string?> ReadSectorsAsync(string port, int lun, ulong startSector, ulong numSectors, int sectorSize, string fileName, string rwmode, string? outputDirectory = null, CancellationToken cancellationToken = default)
         {
             if (numSectors == 0)
-                throw new InvalidOperationException("Read sector count must be greater than zero.");
+                throw new InvalidOperationException("Read sector count must be greater than zero");
 
             var tools = FindToolsDir();
             var workDir = GetWorkDir();
@@ -266,12 +243,12 @@ namespace OplusEdlTool.Services
                 if (System.Text.Encoding.ASCII.GetString(hdr, 0, 8) != "EFI PART") continue;
                 var headerSize = BitConverter.ToUInt32(hdr, 12);
                 if (headerSize < 92 || headerSize > (uint)sectorSize)
-                    throw new InvalidOperationException($"LUN{lun} GPT 头长度异常：{headerSize}。");
+                    throw new InvalidOperationException($"LUN{lun} GPT 头长度异常：{headerSize}");
                 var headerCrc = BitConverter.ToUInt32(hdr, 16);
                 var headerCopy = hdr.AsSpan(0, (int)headerSize).ToArray();
                 headerCopy[16] = 0; headerCopy[17] = 0; headerCopy[18] = 0; headerCopy[19] = 0;
                 if (Crc32.Compute(headerCopy) != headerCrc)
-                    throw new InvalidOperationException($"LUN{lun} GPT 头 CRC32 校验失败，拒绝采信分区表。");
+                    throw new InvalidOperationException($"LUN{lun} GPT 头 CRC32 校验失败，拒绝采信分区表");
                 var peLba = BitConverter.ToUInt64(hdr, 72);
                 var peCount = BitConverter.ToUInt32(hdr, 80);
                 var peSize = BitConverter.ToUInt32(hdr, 84);
@@ -290,9 +267,9 @@ namespace OplusEdlTool.Services
                 var ent = await File.ReadAllBytesAsync(entPath, cancellationToken);
                 if ((ulong)ent.Length > MaxEntryBytes) continue;
                 if ((ulong)ent.Length < bytesToRead)
-                    throw new InvalidOperationException($"LUN{lun} GPT 条目区读取不完整，拒绝采信分区表。");
+                    throw new InvalidOperationException($"LUN{lun} GPT 条目区读取不完整，拒绝采信分区表");
                 if (Crc32.Compute(ent.AsSpan(0, (int)bytesToRead).ToArray()) != entryCrc)
-                    throw new InvalidOperationException($"LUN{lun} GPT 条目区 CRC32 校验失败，拒绝采信分区表。");
+                    throw new InvalidOperationException($"LUN{lun} GPT 条目区 CRC32 校验失败，拒绝采信分区表");
                 var peSizeInt = (int)peSize;
                 for (int i = 0; i < peCount; i++)
                 {
@@ -337,15 +314,15 @@ namespace OplusEdlTool.Services
             // the caller-supplied range.
             var deviceTable = await ReadPartitionTableAsync(port, rwmode, cancellationToken);
             if (deviceTable == null || deviceTable.Count == 0)
-                throw new InvalidOperationException($"无法读取设备分区表，已拒绝备份分区 {part.Name}。");
+                throw new InvalidOperationException($"无法读取设备分区表，已拒绝备份分区 {part.Name}");
 
             var matches = deviceTable
                 .Where(e => e.Name.Equals(part.Name, StringComparison.OrdinalIgnoreCase))
                 .ToList();
             if (matches.Count == 0)
-                throw new InvalidOperationException($"分区 {part.Name} 不存在于设备 GPT，已拒绝备份。");
+                throw new InvalidOperationException($"分区 {part.Name} 不存在于设备 GPT，已拒绝备份");
             if (matches.Count > 1)
-                throw new InvalidOperationException($"分区 {part.Name} 在设备 GPT 中匹配到多个条目，已拒绝备份。");
+                throw new InvalidOperationException($"分区 {part.Name} 在设备 GPT 中匹配到多个条目，已拒绝备份");
 
             var actual = matches[0];
             if (actual.Lun != part.Lun ||
@@ -356,7 +333,7 @@ namespace OplusEdlTool.Services
                 throw new InvalidOperationException(
                     $"分区 {part.Name} 的 LUN/LBA/容量与设备 GPT 不一致" +
                     $"（请求 LUN{part.Lun} {part.FirstLBA}-{part.LastLBA}/{part.SizeBytes}B，" +
-                    $"实际 LUN{actual.Lun} {actual.FirstLBA}-{actual.LastLBA}/{actual.SizeBytes}B），已拒绝备份。");
+                    $"实际 LUN{actual.Lun} {actual.FirstLBA}-{actual.LastLBA}/{actual.SizeBytes}B），已拒绝备份");
             }
 
             var maxSizeBytes = EdlPartitionRules.MaxSizeBytes(part.FirstLBA, part.LastLBA, sectorSize, part.Name);
@@ -452,24 +429,6 @@ namespace OplusEdlTool.Services
                 // Best-effort cleanup: a deletion failure must not replace the original exception.
                 try { Directory.Delete(work, true); } catch { }
             }
-        }
-        public async Task<string?> ReadByXmlAsync(string port, List<string> xmls, string rwmode, CancellationToken cancellationToken = default)
-        {
-            var tools = FindToolsDir();
-            var workDir = GetWorkDir();
-            var dirname = "readback_xml_" + DateTimeOffset.UtcNow.ToUnixTimeSeconds();
-            var outDir = Path.Combine(workDir, dirname);
-            Directory.CreateDirectory(outDir);
-            var device = BuildDevicePath(port);
-            var xmlArg = string.Join(",", xmls);
-            var args = $"--port=\"{device}\" --memoryname={StorageType} --sendxml=\"{xmlArg}\" --convertprogram2read --mainoutputdir=\"{outDir}\" --skip_configure --showpercentagecomplete --special_rw_mode={rwmode} --noprompt";
-            
-            // Debug log only in verbose mode
-            if (ProcessRunner.VerboseLogging) onLine?.Invoke($"[DEBUG] fh_loader args: {args}");
-            
-            var res = await ProcessRunner.RunAsync(Path.Combine(tools, "fh_loader.exe"), args, workDir, onLine, onPercent,
-                cancellationToken: cancellationToken);
-            return res.Item1 == 0 ? outDir : null;
         }
 
         public List<PartitionXmlInfo> ReadPartitionXmlInfo(string xmlPath) => ParseFullPartitionInfoFromXml(xmlPath);
@@ -603,15 +562,6 @@ namespace OplusEdlTool.Services
         public sealed record PatchXmlResult(int Total, int Success, int Failed, int Missing);
         public sealed record PatchXmlPlan(int Total, int Missing, IReadOnlyList<string> PatchPaths);
 
-        /// <summary>Resolves the patch XML that belongs to a rawprogram XML by its numeric index.</summary>
-        public static string? FindPatchXmlPath(string rawProgramXmlPath, string imagesPath)
-        {
-            var fileName = Path.GetFileName(rawProgramXmlPath).ToLowerInvariant();
-            if (!fileName.StartsWith("rawprogram") || !fileName.EndsWith(".xml")) return null;
-            var numberText = fileName.Substring("rawprogram".Length, fileName.Length - "rawprogram".Length - ".xml".Length);
-            if (!int.TryParse(numberText, out var number)) return null;
-            return Path.Combine(imagesPath, $"patch{number}.xml");
-        }
 
         /// <summary>
         /// Preflights the patch set before any partition is written. A completely absent
@@ -716,7 +666,7 @@ namespace OplusEdlTool.Services
             string port, int lun, ulong startSector, byte[] image, string rwmode, CancellationToken cancellationToken = default)
         {
             if (image.Length == 0)
-                throw new InvalidOperationException("Raw image is empty.");
+                throw new InvalidOperationException("Raw image is empty");
 
             var sectorSize = StorageType == "emmc" ? 512 : 4096;
             if (image.Length % sectorSize != 0)
@@ -889,7 +839,7 @@ namespace OplusEdlTool.Services
             // it must not be treated as "no critical partitions present".
             var table = await ReadPartitionTableAsync(port, rwmode, cancellationToken);
             if (table == null || table.Count == 0)
-                throw new InvalidOperationException($"无法读取设备分区表，拒绝格式化 LUN{lun}（fail-closed）。");
+                throw new InvalidOperationException($"无法读取设备分区表，拒绝格式化 LUN{lun}（fail-closed）");
             var entries = table.Where(p => p.Lun == lun).Select(p => p.Name).ToList();
             var rejectionReason = FormatLunRules.RejectionReason(lun, entries);
             if (rejectionReason != null)
@@ -1028,52 +978,6 @@ namespace OplusEdlTool.Services
             File.WriteAllText(xmlPath, content);
             return xmlPath;
         }
-        public async Task<string?> BackupSuperPartitionAsync(string port, string rwmode, string outputDir, CancellationToken cancellationToken = default)
-        {
-            var sectorSize = StorageType == "emmc" ? 512 : 4096;
-            onLine?.Invoke("Reading GPT to get super partition info...");
-            var superInfo = await ReadSuperPartitionInfoAsync(port, rwmode, cancellationToken);
-            if (superInfo == null)
-            {
-                onLine?.Invoke("Failed to get super partition info");
-                return null;
-            }
-
-            var (startSector, numSectors) = superInfo.Value;
-            var outputFileName = "super.bin";
-            var xmlPath = CreateSuperPartitionXml(startSector, numSectors, sectorSize, outputFileName);
-            onLine?.Invoke($"Created super partition XML: start_sector={startSector}, num_sectors={numSectors}");
-            var tools = FindToolsDir();
-            var device = BuildDevicePath(port);
-            var args = $"--port=\"{device}\" --memoryname={StorageType} --sendxml=\"{xmlPath}\" --convertprogram2read --mainoutputdir=\"{outputDir}\" --skip_configure --showpercentagecomplete --special_rw_mode={rwmode} --noprompt";
-
-            onLine?.Invoke("Starting super partition backup (this may take a while)...");
-            var res = await ProcessRunner.RunAsync(Path.Combine(tools, "fh_loader.exe"), args, tools, onLine, onPercent,
-                cancellationToken: cancellationToken);
-            
-            if (res.Item1 != 0)
-            {
-                onLine?.Invoke("Failed to backup super partition");
-                return null;
-            }
-
-            var outputPath = Path.Combine(outputDir, outputFileName);
-            
-            var portTraceFile = Path.Combine(outputDir, "port_trace.txt");
-            if (File.Exists(portTraceFile))
-            {
-                try { File.Delete(portTraceFile); } catch { }
-            }
-            
-            if (File.Exists(outputPath))
-            {
-                onLine?.Invoke($"Super partition backed up successfully: {outputPath}");
-                return outputPath;
-            }
-
-            onLine?.Invoke("Super partition backup file not found");
-            return null;
-        }
 
         public static bool IsSuperPartition(PartitionEntry part)
         {
@@ -1114,15 +1018,15 @@ namespace OplusEdlTool.Services
                 throw new InvalidOperationException($"镜像为空，拒绝写入: {filePath}");
             if ((ulong)fileSize > partition.SizeBytes)
                 throw new InvalidOperationException(
-                    $"镜像超出分区容量：{partition.Name} 分区 {partition.SizeBytes:N0} bytes，镜像 {fileSize:N0} bytes。已阻止写入。");
+                    $"镜像超出分区容量：{partition.Name} 分区 {partition.SizeBytes:N0} bytes，镜像 {fileSize:N0} bytes；已阻止写入");
             if ((ulong)fileSize % (ulong)sectorSize != 0)
                 throw new InvalidOperationException(
-                    $"镜像未按 {sectorSize} 字节扇区对齐：{partition.Name} 镜像 {fileSize:N0} bytes。已阻止写入。");
+                    $"镜像未按 {sectorSize} 字节扇区对齐：{partition.Name} 镜像 {fileSize:N0} bytes；已阻止写入");
 
             var actualNumSectors = (fileSize + sectorSize - 1) / sectorSize;
             if ((ulong)actualNumSectors > partitionSectors)
                 throw new InvalidOperationException(
-                    $"镜像扇区数超出分区边界：{partition.Name} 可用 {partitionSectors} sectors，镜像需要 {actualNumSectors} sectors。已阻止写入。");
+                    $"镜像扇区数超出分区边界：{partition.Name} 可用 {partitionSectors} sectors，镜像需要 {actualNumSectors} sectors；已阻止写入");
 
             var fileName = System.Security.SecurityElement.Escape(Path.GetFileName(filePath)) ?? "";
             var partitionName = System.Security.SecurityElement.Escape(partition.Name) ?? "";

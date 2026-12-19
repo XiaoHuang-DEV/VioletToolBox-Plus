@@ -20,7 +20,7 @@ public sealed class BatchTaskSummary
     public void Add(string target, bool ok, string? error = null)
     {
         if (string.IsNullOrWhiteSpace(target))
-            throw new ArgumentException("Batch item target is required.", nameof(target));
+            throw new ArgumentException("Batch item target is required", nameof(target));
         _items.Add((target, ok, error ?? ""));
         if (ok) Success++;
     }

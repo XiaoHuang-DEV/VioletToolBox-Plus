@@ -2,6 +2,85 @@
 
 > 格式遵循 Keep a Changelog 1.1.0，版本号遵循 Semantic Versioning 2.0.0。
 
+## 4.1.0（2026-12-19）
+
+4.0.0 之后的首个功能更新，包含刷机能力与 MCP 工具补齐、中文 / English / 日本語界面文案规范化、主窗口圆角修复及文档体系整理。安装包与校验文件为 `VioletToolBox-4.1.0-x64-Setup.exe` 与 `SHA256SUMS.txt`
+
+### 新增
+
+- 刷机前只读静态检查：新增调用入口 `edl.flashPreflight` 与 MCP 工具 `edl_flash_preflight`，按 `edl.flashSelected` 相同参数校验分区写入守卫、确认词语法（`formatDataAfter` 时需追加 `ERASE`）、分区 LUN 与容量、镜像是否存在/为空/超容量/扇区对齐、固件清单完整性及 `protectLun5` 跳过 `userdata` 的提示，返回 `{ ok, ready, errors, warnings, partitions }`，不访问设备、不写文件、无副作用，确认词不正确只写入 `errors`
+- 可视刷写 MCP 工具补齐：新增 `vf_detect`、`vf_read_table`、`vf_read_partitions`、`vf_backup_gpt`、`vf_write_selected`、`vf_erase_selected`、`vf_replay_script`、`vf_backup_batch`、`vf_stop`，与既有 `vf_load_rom_folder`、`vf_load_rom_file`、`vf_parse_script` 一起覆盖可视刷写全部调用能力
+- 新增刷机 Agent Skill：`skills/violet-toolbox-flash/SKILL.md`，配套 `references/tools.md`、`references/workflows.md`、`references/confirm-words.md`，覆盖 MCP 接入、刷机路径选择、逐工具参数、确认词、长任务事件轮询与安全边界
+- MCP 页新增「已注册工具」卡片：显示筛选数量与工具总数，支持按工具名或确认词搜索，标注破坏性操作与确认词，列表可滚动查看
+- MCP 工具与界面能力对齐：补齐设备、EDL、欧加、ROOT 修补、AVB、投屏、文件传输与应用管理共 39 个工具，`ToolRegistry` 注册 145 个设备与固件工具，另有 `violet_get_events` 事件查询工具，合计 146 个；桌面工具目录与 MCP 服务共用同一清单，Agent Skill 参考文档同步更新
+- Agent 接入页集成 `violet-toolbox-flash` Skill：支持预览入口与参考文档、复制单文件或完整 Skill 文本，以及通过 `skill.export` 导出 ZIP 包；Markdown 源文件同时嵌入程序集，安装包裁剪独立 `.md` 后仍可导出
+- MCP 参数校验补充嵌套对象属性的递归校验：嵌套字段的必填、类型与枚举按 Schema 声明逐项检查
+- 界面新增完整日语本地化：`ja.ts` 与中文词典键集同步，标题栏按简体中文 → English → 日本語循环切换，日语词典独立分块按需加载
+- 投屏页新增「自动投屏」开关：开启后每 2 秒检测已连接设备且当前无投屏会话时按当前参数自动启动，与自动重连协调并在停止投屏时一并关闭
+- ROOT 修补页新增 GKI 制作入口：程序调用随包 `GKIPatch.bat` 将 `boot.img` 与可选内核重新打包为 `boot-new.img`，程序目录缺少 `magiskboot.exe` 时明确报错
+- EDL 页新增云端引导包入口：移植上游 `violettool.top/firehose/` 清单获取、授权链接签名、下载解压与本地缓存（支持 oneplus 旧目录回退），加载后自动回填编程器、摘要与签名路径
+
+### 改进
+
+- 界面长任务白名单补充 `cmd.exec`、`edl.flashPreflight`、`edl.cloudLoaders`、`edl.cloudDownload`、`patch.gkiBuild`、`downgrade.packageMetadata`、`rom.repairNetwork`、`app.installApks`、`app.freeze`、`app.unfreeze`、`app.clearData`、`app.freezeMiuiUpdater`、`app.restoreMiuiUpdater`，避免长耗时调用提前超时
+- ROOT 修补页 GKI 制作新增「修补 DTB」与「Kernel hexpatch」选项，并传递 `patchDtb` / `wantInitramfs` 参数
+- EDL 与欧加线刷切换 ROM/包时清理旧分区表、raw XML 与 `expectedProduct` 绑定，避免旧包状态污染新任务
+- 修复英文、日文窄窗口下页头与扩展按钮布局换行问题，并清理 3 个无引用词典键
+- 主页设备信息刷新改为并发执行 5 条只读 adb 探测（属性、内存、电量、存储、CPU），并复用预编译正则解析结果
+- 界面页面日志统一使用 `useLogLines`：19 个页面共用日志状态、写入与清空逻辑，日志在 16ms 窗口内合并批量刷新，保留条数受统一上限控制，降低高频输出下的整页重渲染
+- EDL 输出解析优化：进度百分比与分区行匹配使用预编译正则和静态跳过表，百分比解析改用 `ValueSpan` 直接读取，trace 文件监控复用 64KB 缓冲并采用无缓冲异步读取
+- MCP 调用性能优化：参数过滤按工具 Schema 缓存编译结果（最多 512 个，非法 Schema 不缓存），过滤结果由 `Utf8JsonWriter` 直接写出；工具目录改为惰性构建并复用不可变只读结果；工具 Schema 解析为独立的 `JsonElement`，去掉启动时的 `JsonNode` 往返
+- 对齐 MCP 刷机工具契约：`edl_flash_partitions` 补齐 `expectedProduct` 与 `FLASH-BOOT`/`FLASH-BOOT+ERASE` 确认词枚举，`edl_flash_rom` 的 `xmls` 支持路径字符串或 `{path}` 对象，`ouga_flash_start` 补齐 `abTargetSlot` 与 `aftersalesMode` 一致性约束
+- MCP 服务说明与 MCP、架构、可视刷写文档同步可视刷写工具、确认词、事件契约、未暴露入口边界与 Agent Skill 入口
+- 英文与日语界面词典改为独立分块按需加载：中文词典直接加载，存在非中文语言偏好或切换语言时才加载对应语言块，加载完成前回退中文，加载失败可重试
+- 简体中文、English、日本語界面文案统一改写为专业严谨表述，移除句末句号、口语、开发状态与内部实现信息；原生窗口提示与程序错误文本同步规范
+- 主页设备信息新增电量百分比字段 `batteryLevel`，投屏窗口标题可选取电量
+- EDL 刷机前接入只读静态预检：提交前校验分区守卫、LBA/镜像与确认词，预检未通过时不再弹出确认框；需要机型绑定的分区或 rawprogram XML 时强制要求机型/项目号
+- 隐藏 ROOT 方案改为单选：程序校验必须且只能选择一个已知方案，GKI 方案输出安卓 12+ 与备份原厂内核提示
+- 投屏页与 EDL 页窄窗口布局改为单列自适应，EDL 附加工具与 LUN 控件在窄屏下不再溢出
+- 启动与切换性能优化：主页随壳同步加载，图标独立分包并内联碎小公共块以减少首屏和切页请求；路由空闲预取与悬停预热、已访问页面同步切换并加入轻量页面过渡；非中文词典后台预热并异步过渡切换
+- WPF 启动优化：移除无消费者的 `Themes` 资源字典，免责声明显示期间并行预热 WebView2 环境，首次启动缓存清理延后到首屏加载之后执行
+
+### 修复
+
+- 主窗口圆角改用 DWM 抗锯齿圆角并隐藏系统边框，正常窗口与最大化状态按 DPI 更新圆角偏好；系统不支持 DWM 圆角时回退 20 DIP 区域裁切；子窗口区域按窗口状态同步清理
+- 备份页读取联系人失败时显式报错并清空列表，不再保留旧数据或静默失败
+- 移除界面未使用的 `upgradeCheck` 与 `vfLoadRomFolder` 包装并补齐对应测试
+- 整包刷写策略补充重复分区、GPT 表条目与空关键分区守卫；缺少 `all_files_checksum.txt` 的整包不再静默跳过校验，改为计算并记录包内容 SHA-256 指纹与告警
+- 降级助手补充 APK 结构校验与下载地址协议校验，拒绝越界 `pkgIndex`；跳过 ADB 推送前同时核对手机端文件大小与 MD5
+- MCP 参数过滤递归剔除嵌套对象与数组元素中未声明的键并记录丢弃路径
+- 修复 `cmd.exec` 原始 fastboot 守卫的绕过面：`--set-active` 不再跳过后续 flash/erase 校验，同一命令出现第二个破坏性动作时直接拒绝；`fastboot flash` 现在校验本地镜像存在、为常规非空文件、必须通过 `-s` 指定设备且不超过分区容量
+- 修复 `edl.flashRom` 在写入 GPT 前缺少整包前置校验的问题：所选镜像与 rawprogram 条目补充重复项、LBA 范围、容量、扇区对齐与重叠检查；`edl.flashSelected` 写入前强制执行完整 `FlashPreflight`（含固件清单校验）
+- 修复售后空 Super 修补（`repair.run`）未核对设备机型的问题：写前强制比对 `fastboot getvar product` 与所选机型，确认后刷写前再次核对序列号与机型
+- 修复 ROOT 修补镜像刷写入口只做参数校验却返回成功的问题：确认后按当前槽位解析目标分区、校验分区容量并执行 fastboot 刷写
+- 修复 Ouga FastbootD 修复刷写前未检查停机锁状态与镜像容量的问题
+- 修复 EDL 预检、整包解析与单分区刷写校验阻塞界面线程的问题：整包 MD5 校验与参数校验移至后台线程执行
+- MCP `download_start` 补齐 `outputPath` 参数声明，`outputDir` 与 `outputPath` 二选一；为设备重启、网络修复、进入 Firehose、应答修补确认等工具补标 Destructive
+- 清理界面零引用的 `upgrade.check` 路由与桩处理器，补充 MCP 审计表遗漏的 `extraSusfs`/`manager` 键与工具清单说明
+- 适配新版 .NET SDK 分析器规则：网络探测超时改用 `WaitAsync`，修正 Super 合并的候选路径拼接与相关测试写法
+- 修正 MCP 参数校验遗漏嵌套字段的问题，嵌套对象属性的类型、枚举与必填约束现在完整生效
+- 修复 `edl_flash_partitions` 将确认词固定为 `FLASH-BOOT` 导致开启 `options.formatDataAfter` 时合法 `FLASH-BOOT+ERASE` 被拒绝的冲突
+- 修复 `ouga_flash_start` 在 `aftersalesMode` 与旧布尔开关同时传入且不一致时被静默覆盖的问题，改为明确拒绝冲突输入
+- 补齐 `AvbTools` 页面日志处理函数的依赖，避免旧回调在依赖变更后继续使用
+- 投屏页「停止投屏」只停止本工具跟踪的 scrcpy 会话，不再全局结束用户自行启动的 scrcpy
+- 自动重连开关调用失败时恢复原状态并记录错误，按程序返回的启用状态同步界面
+- 修复 `frontend/scripts/check-i18n.mjs` 在 Windows 路径分隔符下无法命中词典白名单、把日语与中文词典误计为残留文本的问题
+- 放宽刷机前热路径测试的文件监控等待上限，避免 Windows 冷启动或高负载时偶发超时
+
+### 工程
+
+- 版本基线切到 4.1.0，安装包名称、文件版本与产品版本由 `installer/VioletToolBox.iss` 统一生成
+- 移除未接线的 `src/EdlDynamicSuper/` 动态 Super 规划与 LP 构建模块及其专属模糊测试，保留 `src/GlobalUsings.cs` 的全局 `System.IO` 引用与仍在使用的 `LpMetadataParser` 测试
+- 文档目录补充多语种 README 入口，移除公开导出脚本中对不存在文档的悬空排除项
+- MCP 文档与架构文档同步工具数量：145 个设备与固件工具加 `violet_get_events`，共 146 个
+- 补充刷机前检查、MCP Schema 缓存与参数过滤、输出解析、界面日志 Hook 的自动化测试
+- 补充可视刷写 MCP 工具参数与确认词、`ouga_flash_start` 售后模式冲突、Agent Skill 工具清单一致性的契约测试
+- 补充仓库入口与各目录契约文档，统一 README 命名与上游归属说明，移除遗留的开发快捷方式 `assets/VioletToolBox-dev.lnk`
+- 补充自动投屏决策、隐藏根方案校验、EDL 云端清单解析/签名/下载缓存与 GKI 相关自动化测试
+- 修正路线图与上游不符的表述，补齐 English、繁體中文、日本語、한국어、हिन्दी、Tiếng Việt 多语种 README 与语言索引
+- 文档整理：历史变更汇总迁移至 `docs/_archive/`，更新根目录与多语种 README、架构、MCP、设备安全、可视刷写、打包与设备侧验收文档，移除过时计数与内部实现表述，全部文档链接通过检查
+- 新增键同步到 zh/en/ja 词典与 `check-i18n` 校验脚本，日语词典纳入覆盖检查
+
 ## 4.0.0（2026-12-13）
 
 自 v3.3.1 起的全部变化。3.3.2 曾打包装载但因界面残留内部信息撤下，未对外发布，其内容并入本版。发布物见 GitHub 发行页 v4.0.0。

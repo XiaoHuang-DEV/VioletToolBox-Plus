@@ -21,6 +21,7 @@ export interface DeviceInfo {
   os: string;
   selinux: string;
   batteryTemp: number;
+  batteryLevel: number;
   storageUsedPercent: number;
   storageUsed: string;
   storageTotal: string;
@@ -54,6 +55,7 @@ export const EMPTY_DEVICE: DeviceInfo = {
   os: "",
   selinux: "",
   batteryTemp: 0,
+  batteryLevel: 0,
   storageUsedPercent: 0,
   storageUsed: "0.00GB",
   storageTotal: "0GB",
@@ -65,7 +67,7 @@ export const EMPTY_DEVICE: DeviceInfo = {
   fastbootSlot: "",
 };
 
-export interface BatchReport {
+interface BatchReport {
   ok: boolean;
   total: number;
   success: number;
@@ -81,7 +83,7 @@ export interface McpToolInfo {
   confirm: string | null;
 }
 
-export interface McpToolsResult {
+interface McpToolsResult {
   tools: McpToolInfo[];
   count: number;
   destructiveCount: number;
@@ -112,7 +114,7 @@ export interface AvbAnalyzeResult {
 
 export type VfMode = "adb" | "fastboot" | "none";
 
-export interface VfDevice {
+interface VfDevice {
   ok: boolean;
   mode: VfMode;
   serial: string;
@@ -139,15 +141,17 @@ export interface VfPartition {
   file: string;
 }
 
-export interface VfTableResult {
+interface VfTableResult {
   ok: boolean;
   mode: "adb" | "fastboot";
   serial: string;
   product: string;
   partitions: VfPartition[];
+  error?: string;
+  message?: string;
 }
 
-export interface VfStartResult {
+interface VfStartResult {
   ok: boolean;
   operationId?: number;
 }
@@ -166,12 +170,14 @@ export interface VfScriptStep {
   raw: string;
 }
 
-export interface VfScriptResult {
+interface VfScriptResult {
   ok: boolean;
   steps: VfScriptStep[];
   hasSetActiveA: boolean;
   hasOemLock: boolean;
   imagesDir: string;
+  error?: string;
+  message?: string;
 }
 
 export interface VfDoneEvent {
@@ -197,7 +203,7 @@ export interface RomLinkOption {
   isPrimary: boolean;
 }
 
-export interface RomDownloadLinkResult {
+interface RomDownloadLinkResult {
   links: string[];
   requestHeaders: Record<string, string>;
   resolveRoute: string;
@@ -232,7 +238,7 @@ export const api = {
   deviceSwitchSlot: (confirm: string) =>
     invoke<{ ok: boolean; previous: string; target: string }>("device.switchSlot", { confirm }),
   deviceWirelessConnect: (endpoint: string) =>
-    invoke<{ ok: boolean; endpoint: string; detail: string }>("device.wirelessConnect", { endpoint }),
+    invoke<{ ok: boolean; endpoint: string; detail: string; reason?: string; message?: string }>("device.wirelessConnect", { endpoint }),
   deviceList: () =>
     invoke<{ ok: boolean; adb: string[]; fastboot: string[] }>("device.list"),
   deviceSelect: (serial: string) =>
@@ -344,7 +350,9 @@ export const api = {
     invoke<{ ok: boolean; path?: string; error?: string }>("mirror.screenshot", { serial }),
   mirrorAutoReconnect: (enabled: boolean, params?: Record<string, unknown>) =>
     invoke<{ ok: boolean; enabled: boolean }>("mirror.autoReconnect", { enabled, params }),
-  mirrorStop: () => invoke<{ ok: boolean }>("mirror.stop"),
+  mirrorAutoMirror: (enabled: boolean, params?: Record<string, unknown>) =>
+    invoke<{ ok: boolean; enabled: boolean }>("mirror.autoMirror", { enabled, params }),
+  mirrorStop: () => invoke<{ ok: boolean; autoMirror?: boolean }>("mirror.stop"),
 
   // ── OPPO/OnePlus/Realme flash ──
   ougaDetect: () => invoke<{ serials: string[] }>("ouga.detect"),
@@ -409,13 +417,6 @@ export const api = {
     partitions?: VfPartition[];
   }) => invoke<VfStartResult>("vf.backupBatch", args),
   vfStop: () => invoke<{ ok: boolean; cancelled: boolean }>("vf.stop"),
-  vfLoadRomFolder: (dir: string) =>
-    invoke<{
-      romPath: string;
-      imagesPath: string;
-      isThirdParty: boolean;
-      xmlFiles: { name: string; path: string }[];
-    }>("vf.loadRomFolder", { dir }),
   vfLoadRomFile: (file: string) =>
     invoke<{
       romPath: string;
@@ -435,6 +436,56 @@ export const api = {
     exportXml: boolean;
     storage?: "ufs" | "emmc";
   }) => invoke("edl.backupPartitions", args),
+  edlFlashPreflight: (args: {
+    port?: string;
+    partitions: unknown[];
+    imagesPath?: string;
+    protectLun5?: boolean;
+    autoReboot?: boolean;
+    options?: { protectLun5?: boolean; autoReboot?: boolean; formatDataAfter?: boolean };
+    storage?: "ufs" | "emmc";
+    confirm?: string;
+  }) => invoke<{
+    ok: boolean;
+    ready: boolean;
+    errors: string[];
+    warnings: string[];
+    partitions: { name: string; ok: boolean; reason: string }[];
+  }>("edl.flashPreflight", args),
+  edlCloudLoaders: () =>
+    invoke<{
+      ok: boolean;
+      loaders: {
+        displayName: string;
+        brandName: string;
+        folderName: string;
+        downloadUrl: string;
+        requiresOplusPackage: boolean;
+        sortOrder: number;
+        loaderType: string;
+        firehoseProfile: string;
+        authType: string;
+      }[];
+    }>("edl.cloudLoaders"),
+  edlCloudDownload: (args: {
+    displayName: string;
+    brandName: string;
+    folderName: string;
+    downloadUrl: string;
+    requiresOplusPackage?: boolean;
+    sortOrder?: number;
+    loaderType?: string;
+    firehoseProfile?: string;
+    authType?: string;
+  }) =>
+    invoke<{
+      ok: boolean;
+      programmer: string;
+      digest: string;
+      sig: string;
+      cacheDir: string;
+      fromCache: boolean;
+    }>("edl.cloudDownload", args),
   edlFlashSelected: (args: {
     port: string;
     partitions: unknown[];
@@ -617,7 +668,7 @@ export const api = {
     entries?: string[];
   }) =>
     invoke<{ ok: boolean; error?: string; operationId?: number }>("payload.extract", args),
-  payloadCancel: () => invoke("payload.cancel"),
+  payloadCancel: () => invoke<{ ok?: boolean; error?: string }>("payload.cancel"),
   transferCancel: () => invoke<{ ok: boolean; cancelled: boolean; message?: string }>("transfer.cancel"),
 
   // ── OPPO/OnePlus/Realme flash ──
@@ -720,10 +771,6 @@ export const api = {
     invoke<{ ok: boolean; error?: string; operationId?: number }>("module.installDetectApps", { apps, confirm: "INSTALL-DETECT" }),
   moduleCancel: () =>
     invoke<{ ok: boolean; cancelled: boolean; message?: string }>("module.cancel"),
-
-  // ── About ──
-  upgradeCheck: () =>
-    invoke<{ hasUpdate: boolean; version: string; error?: string }>("upgrade.check"),
 
   // ── Backup assistant ──
   contactsExportVcf: (savePath: string) =>
@@ -865,6 +912,13 @@ export const api = {
     }>("patch.planOffline", args),
   patchOfflineRun: (args: { sourceImage: string; scheme: string; kmi?: string }) =>
     invoke<{ ok: boolean; operationId?: number; error?: string }>("patch.offlineRun", args),
+  patchGkiBuild: (args: {
+    bootImage: string;
+    kernel?: string;
+    outputDir: string;
+    patchDtb?: boolean;
+    wantInitramfs?: boolean;
+  }) => invoke<{ ok: boolean; outputPath: string; error?: string }>("patch.gkiBuild", args),
   patchFlashPatchedImage: (args: { patchedImage: string; partition: string; confirm: string }) =>
     invoke<{ ok: boolean; operationId?: number; error?: string }>("patch.flashPatchedImage", args),
   patchAutoRootProbe: () =>
@@ -915,4 +969,7 @@ export const api = {
 
   // ── MCP registry list (read-only; mirrors the backend ToolRegistry) ──
   mcpListTools: () => invoke<McpToolsResult>("mcp.listTools"),
+  // Export the bundled Agent Skill folder as a zip chosen by the user.
+  skillExport: () =>
+    invoke<{ ok: boolean; cancelled?: boolean; path?: string; error?: string }>("skill.export"),
 };

@@ -11,10 +11,10 @@ public sealed record ArbRiskConclusion(int DeviceArb, int FirmwareArb, bool Risk
     public const int Unknown = -1;
 
     public static ArbRiskConclusion UnknownDevice(int firmwareArb)
-        => new(Unknown, firmwareArb, false, "当前设备 ARB 未读取到，无法判定熔断风险。");
+        => new(Unknown, firmwareArb, false, "当前设备 ARB 未读取到，无法判定熔断风险");
 
     public static ArbRiskConclusion UnknownFirmware(int deviceArb)
-        => new(deviceArb, Unknown, false, "固件 ARB 未解析到，无法判定熔断风险。");
+        => new(deviceArb, Unknown, false, "固件 ARB 未解析到，无法判定熔断风险");
 }
 
 /// <summary>
@@ -33,11 +33,11 @@ public static class ArbRiskEvaluator
 
         if (firmwareArb < deviceArb)
             return new ArbRiskConclusion(deviceArb, firmwareArb, true,
-                $"固件 ARB {firmwareArb} 低于设备已熔断 ARB {deviceArb}，刷入将触发防回滚熔断，存在变砖风险。");
+                $"固件 ARB {firmwareArb} 低于设备已熔断 ARB {deviceArb}，刷入将触发防回滚熔断，存在无法开机风险");
 
         return new ArbRiskConclusion(deviceArb, firmwareArb, false,
             firmwareArb == deviceArb
-                ? $"固件 ARB {firmwareArb} 与设备 ARB {deviceArb} 持平，无回滚降级风险。"
-                : $"固件 ARB {firmwareArb} 高于设备 ARB {deviceArb}，无回滚降级风险。");
+                ? $"固件 ARB {firmwareArb} 与设备 ARB {deviceArb} 持平，无回滚降级风险"
+                : $"固件 ARB {firmwareArb} 高于设备 ARB {deviceArb}，无回滚降级风险");
     }
 }

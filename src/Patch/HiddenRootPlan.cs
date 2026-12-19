@@ -78,6 +78,40 @@ namespace VioletToolBox.Patch
     }
 
     /// <summary>
+    /// Validates the hidden-root scheme selection. Exactly one known scheme is
+    /// required; the GKI scheme carries the upstream Android 12+ warning.
+    /// </summary>
+    public static class HiddenRootSchemePolicy
+    {
+        public static readonly string[] KnownSchemes = { "alpha28", "alpha29", "suki-lkm", "suki-gki" };
+
+        public const string GkiWarning =
+            "警告：仅支持安卓 12 及以上设备；建议线刷后使用，避免产生过多 ROOT 痕迹；GKI 模式完成后需自行伪装内核版本，并提前备份原厂内核信息；本功能仅供学习交流，请勿用于非法用途";
+
+        /// <summary>Returns a blocking error message, or null when the selection is valid.</summary>
+        public static string? Validate(IEnumerable<string>? schemeIds)
+        {
+            var ids = (schemeIds ?? Enumerable.Empty<string>())
+                .Select(Normalize)
+                .Where(id => id.Length > 0)
+                .Distinct(StringComparer.Ordinal)
+                .ToList();
+            if (ids.Count == 0)
+                return "请选择一个隐藏方案（只能选择一个）";
+            if (ids.Count > 1)
+                return "只能选择一个隐藏方案";
+            if (!KnownSchemes.Contains(ids[0], StringComparer.Ordinal))
+                return $"未知的隐藏方案: {ids[0]}";
+            return null;
+        }
+
+        public static string Normalize(string? schemeId) =>
+            (schemeId ?? string.Empty).Trim().ToLowerInvariant().Replace("_", "-");
+
+        public static bool IsGkiScheme(string? schemeId) => Normalize(schemeId) == "suki-gki";
+    }
+
+    /// <summary>
     /// Builds the device-side sequence that replaces /data/adb/ksu/.feature_config
     /// from a staged copy when `ksud feature set selinux_hide 1` cannot persist.
     /// The sequence runs inside `su -c` on the device; it is not a raw cmd.exec shell.
@@ -85,8 +119,6 @@ namespace VioletToolBox.Patch
     public static class SukiSuFeatureConfig
     {
         public const string StagedPath = "/data/local/tmp/.feature_config";
-        public const string DeviceConfigDir = "/data/adb/ksu";
-        public const string DeviceConfigPath = "/data/adb/ksu/.feature_config";
 
         /// <summary>Compound su sequence that atomically swaps the staged config into place and verifies it.</summary>
         public static string ReplaceSequence() =>

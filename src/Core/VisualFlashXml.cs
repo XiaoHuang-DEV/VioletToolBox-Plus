@@ -29,14 +29,14 @@ internal static class VisualFlashXml
             .OrderBy(entry => entry.StartSector)
             .ToList();
         if (ordered.Count == 0)
-            throw new ArgumentException("XML 至少需要一个分区条目。", nameof(entries));
+            throw new ArgumentException("XML 至少需要一个分区条目", nameof(entries));
 
         foreach (var entry in ordered)
         {
             if (entry.SectorSize <= 0 || entry.SectorCount == 0)
-                throw new ArgumentOutOfRangeException(nameof(entries), "分区扇区大小或扇区数无效。");
+                throw new ArgumentOutOfRangeException(nameof(entries), "分区扇区大小或扇区数无效");
             if (string.IsNullOrWhiteSpace(entry.FileName) || string.IsNullOrWhiteSpace(entry.Label))
-                throw new ArgumentException("分区文件名和标签不能为空。", nameof(entries));
+                throw new ArgumentException("分区文件名和标签不能为空", nameof(entries));
         }
 
         var root = new XElement("data",

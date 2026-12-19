@@ -23,6 +23,7 @@ const WHITELIST = {
     // The dictionaries themselves are the translation source.
     "src/i18n/zh.ts",
     "src/i18n/en.ts",
+    "src/i18n/ja.ts",
   ]),
   phrases: new Set([
     // Brand / proper nouns that must stay verbatim in both languages.
@@ -73,7 +74,7 @@ const files = walk(SRC_DIR).sort();
 const findings = [];
 
 for (const file of files) {
-  const rel = relative(ROOT, file);
+  const rel = relative(ROOT, file).replaceAll("\\", "/");
   if (WHITELIST.files.has(rel)) continue;
   const lines = readFileSync(file, "utf8").split(/\r?\n/);
   let inBlock = false;

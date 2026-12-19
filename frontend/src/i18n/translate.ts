@@ -7,9 +7,11 @@
  * `setLang`, which keeps both views on the same language.
  */
 import { zh, type Lang, type Translation } from "./zh.ts";
-import en from "./en.ts";
 
-const DICTS: Record<Lang, Translation> = { zh, en };
+// Non-Chinese dictionaries ship as their own chunks: Chinese is the default UI
+// language, so each translation is only fetched when a session actually uses it.
+const loaded: Partial<Record<Lang, Translation>> = {};
+const loads: Partial<Record<Lang, Promise<void>>> = {};
 
 // Fixed localStorage key; unknown or missing values fall back to zh.
 const STORAGE_KEY = "vt.ui-language";
@@ -17,12 +19,40 @@ const STORAGE_KEY = "vt.ui-language";
 export type I18nKey = keyof Translation;
 export type InterpolateParams = Record<string, string | number | undefined>;
 
+function normalizeLang(value: string | null): Lang {
+  return value === "en" || value === "ja" ? value : "zh";
+}
+
 export function readStoredLang(): Lang {
   try {
-    return localStorage.getItem(STORAGE_KEY) === "en" ? "en" : "zh";
+    return normalizeLang(localStorage.getItem(STORAGE_KEY));
   } catch {
     return "zh";
   }
+}
+
+/**
+ * Load the dictionary for `lang` when it is shipped separately. Resolves
+ * immediately for the bundled Chinese dictionary and after a completed load
+ * for English or Japanese; a failed load is not cached so a later call can retry.
+ */
+export function ensureLang(lang: Lang): Promise<void> {
+  if (lang === "zh" || loaded[lang] !== undefined) return Promise.resolve();
+  if (loads[lang] === undefined) {
+    const loader: Promise<{ default: Translation }> =
+      lang === "en" ? import("./en.ts") : import("./ja.ts");
+    const load = loader.then(
+      (mod) => {
+        loaded[lang] = mod.default;
+      },
+      (error: unknown) => {
+        delete loads[lang];
+        throw error;
+      }
+    );
+    loads[lang] = load;
+  }
+  return loads[lang];
 }
 
 // Resolved once at import; Node-side tests have no storage and land on zh.
@@ -42,7 +72,8 @@ export function interpolate(template: string, params?: InterpolateParams): strin
  * itself so a missing entry still renders something identifiable.
  */
 export function resolve(lang: Lang, key: I18nKey, params?: InterpolateParams): string {
-  const template = DICTS[lang][key] ?? zh[key] ?? key;
+  const dict = loaded[lang] ?? zh;
+  const template = dict[key] ?? zh[key] ?? key;
   return interpolate(template, params);
 }
 

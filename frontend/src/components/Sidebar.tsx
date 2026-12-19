@@ -26,7 +26,7 @@ import { useState } from "react";
 import { Button } from "@heroui/react";
 import { useI18n, type I18nKey } from "../i18n";
 
-export interface NavItem {
+interface NavItem {
   key: string;
   /** Dictionary key for the visible label; resolved at render so the language switch applies. */
   labelKey: I18nKey;
@@ -35,7 +35,7 @@ export interface NavItem {
   groupKey: I18nKey;
 }
 
-export const NAV_ITEMS: NavItem[] = [
+const NAV_ITEMS: NavItem[] = [
   { key: "home", labelKey: "nav.home", icon: <Home size={17} />, groupKey: "nav.group.common" },
   { key: "cast", labelKey: "nav.cast", icon: <MonitorPlay size={17} />, groupKey: "nav.group.common" },
   { key: "ai", labelKey: "nav.ai", icon: <PlugZap size={17} />, groupKey: "nav.group.common" },
@@ -72,9 +72,11 @@ const GROUP_ORDER: I18nKey[] = [
 export default function Sidebar({
   active,
   onSelect,
+  onPrefetch,
 }: {
   active: string;
   onSelect: (key: string) => void;
+  onPrefetch?: (key: string) => void;
 }) {
   const { t } = useI18n();
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({
@@ -127,19 +129,25 @@ export default function Sidebar({
                 {showItems && (
                   <div className="flex flex-col gap-0.5">
                     {g.items.map((item) => (
-                      <Button
+                      <div
                         key={item.key}
-                        variant="ghost"
-                        fullWidth
-                        aria-current={isActive(item.key) ? "page" : undefined}
-                        onPress={() => onSelect(item.key)}
-                        className={`nav-item flex justify-start gap-2.5 px-2.5 text-[13px] ${
-                          isActive(item.key) ? "nav-item--active" : ""
-                        }`}
+                        className="flex"
+                        onPointerEnter={() => onPrefetch?.(item.key)}
+                        onFocus={() => onPrefetch?.(item.key)}
                       >
-                        <span className="nav-item__icon">{item.icon}</span>
-                        <span className="truncate">{t(item.labelKey)}</span>
-                      </Button>
+                        <Button
+                          variant="ghost"
+                          fullWidth
+                          aria-current={isActive(item.key) ? "page" : undefined}
+                          onPress={() => onSelect(item.key)}
+                          className={`nav-item flex justify-start gap-2.5 px-2.5 text-[13px] ${
+                            isActive(item.key) ? "nav-item--active" : ""
+                          }`}
+                        >
+                          <span className="nav-item__icon">{item.icon}</span>
+                          <span className="truncate">{t(item.labelKey)}</span>
+                        </Button>
+                      </div>
                     ))}
                   </div>
                 )}

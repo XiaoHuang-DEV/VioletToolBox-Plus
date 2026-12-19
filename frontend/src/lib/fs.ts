@@ -18,7 +18,7 @@ export interface FsEntry {
   previewable: boolean;
 }
 
-export interface FsLocationPreset {
+interface FsLocationPreset {
   labelKey: I18nKey;
   path: string;
   root: boolean;
@@ -39,7 +39,7 @@ const NAME_METACHARS = [
 const PREVIEW_EXTENSIONS = new Set([".jpg", ".jpeg", ".png", ".bmp", ".gif"]);
 
 /** Maximum entry name length in UTF-8 bytes, matching the backend policy. */
-export const MAX_ENTRY_NAME_BYTES = 255;
+const MAX_ENTRY_NAME_BYTES = 255;
 
 /**
  * Validate a single-segment entry name. Returns a reason when rejected so the

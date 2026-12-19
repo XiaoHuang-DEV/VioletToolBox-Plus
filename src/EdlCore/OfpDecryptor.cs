@@ -63,7 +63,7 @@ namespace OplusEdlTool.Services
             var dir = Decrypt(ofpFilePath, outputDir);
             if (dir == null)
                 throw new InvalidDataException(
-                    $"未知密钥档位：该 OFP 的加密档位未命中内置 QC 六表 / MTK 九表（含 {UnsupportedMtkRawTier} 原始档位），无法解包。");
+                    $"未知密钥档位：该 OFP 的加密档位未命中QC 六表 / MTK 九表（含 {UnsupportedMtkRawTier} 原始档位），无法解包");
             return new OfpExtractResult(dir, _extractedFiles.ToArray(), _matchedTier);
         }
 
@@ -307,13 +307,13 @@ namespace OplusEdlTool.Services
             var (pagesize, key, iv, xml) = ExtractXml(ofpFilePath);
             if (pagesize == 0 || key == null || iv == null || xml == null)
             {
-                Log($"未知密钥档位：未命中内置 QC 六表 / MTK 九表（含 {UnsupportedMtkRawTier} 原始档位），无法解包。");
+                Log($"未知密钥档位：未命中QC 六表 / MTK 九表（含 {UnsupportedMtkRawTier} 原始档位），无法解包");
                 return null;
             }
 
             var profilePath = Path.Combine(extractPath, "ProFile.xml");
             if (File.Exists(profilePath))
-                throw new InvalidOperationException("输出目录已存在 ProFile.xml，拒绝覆盖用户文件。");
+                throw new InvalidOperationException("输出目录已存在 ProFile.xml，拒绝覆盖用户文件");
             File.WriteAllText(profilePath, xml);
             _extractedFiles.Add(profilePath);
             Log("Saved ProFile.xml");
@@ -485,7 +485,7 @@ namespace OplusEdlTool.Services
                 foreach (var entry in archive.Entries)
                 {
                     if (++entryCount > maxEntries)
-                        throw new InvalidDataException($"OFP ZIP 条目数超过上限 {maxEntries}。");
+                        throw new InvalidDataException($"OFP ZIP 条目数超过上限 {maxEntries}");
                     var destination = SafePath.CombineUnderRoot(extractPath, entry.FullName);
                     if (entry.Name.Length == 0)
                     {
@@ -503,7 +503,7 @@ namespace OplusEdlTool.Services
                     }
                     Directory.CreateDirectory(Path.GetDirectoryName(destination) ?? extractPath);
                     if (entry.IsEncrypted)
-                        throw new InvalidDataException("The entry is encrypted or password-protected.");
+                        throw new InvalidDataException("The entry is encrypted or password-protected");
                     using var input = entry.Open();
                     using var output = new FileStream(destination, FileMode.CreateNew, FileAccess.Write, FileShare.None);
                     var buffer = new byte[81920];
@@ -515,7 +515,7 @@ namespace OplusEdlTool.Services
                         fileBytes += read;
                         totalBytes += read;
                         if (fileBytes > maxFileBytes || totalBytes > maxTotalBytes)
-                            throw new InvalidDataException("OFP ZIP 解压体积超过预算，已停止。");
+                            throw new InvalidDataException("OFP ZIP 解压体积超过预算，已停止");
                         output.Write(buffer, 0, read);
                     }
                     _extractedFiles.Add(destination);
@@ -548,7 +548,7 @@ namespace OplusEdlTool.Services
             switch (ex)
             {
                 case InvalidDataException ide when LooksEncrypted(ide.Message):
-                    Log($"ZIP 条目加密或受密码保护：{ide.Message}。Password-protected ZIPs require external library.");
+                    Log($"ZIP 条目加密或受密码保护：{ide.Message}；Password-protected ZIPs require external library");
                     break;
                 case InvalidDataException ide:
                     Log($"ZIP 数据损坏或超出解压限制：{ide.Message}");

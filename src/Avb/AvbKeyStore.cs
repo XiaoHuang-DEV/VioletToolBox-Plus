@@ -27,7 +27,7 @@ namespace WpfApp1.Avb
         /// release package intentionally ships no AOSP test private key.
         /// </summary>
         public const string MissingBundledKeyMessage =
-            "本发布包不随附 AOSP 测试私钥，请自选 vbmeta 签名密钥文件（.pem/.pk8）。";
+            "未随附 AOSP 测试私钥，请选择 vbmeta 签名密钥文件（.pem/.pk8）";
 
         /// <summary>
         /// Ordered candidate roots for the legacy bundled PEM directory: published
@@ -90,9 +90,9 @@ namespace WpfApp1.Avb
         public static RSA LoadPrivateKey(string pemPath, int expectedBits)
         {
             if (string.IsNullOrWhiteSpace(pemPath))
-                throw new ArgumentException("缺少 PEM 私钥路径。", nameof(pemPath));
+                throw new ArgumentException("缺少 PEM 私钥路径", nameof(pemPath));
             if (!File.Exists(pemPath))
-                throw new FileNotFoundException("未找到 AVB 私钥文件。", pemPath);
+                throw new FileNotFoundException("未找到 AVB 私钥文件", pemPath);
 
             var bytes = File.ReadAllBytes(pemPath);
             var text = System.Text.Encoding.ASCII.GetString(bytes);
@@ -109,7 +109,7 @@ namespace WpfApp1.Avb
                 else
                 {
                     throw new InvalidDataException(
-                        $"私钥格式不支持（{Path.GetFileName(pemPath)}）：仅接受 PEM 装甲的 RSA/PKCS#8 私钥（.pem）；原始 DER .pk8 请先转为 PEM。");
+                        $"私钥格式不支持（{Path.GetFileName(pemPath)}）：仅接受 PEM 装甲的 RSA/PKCS#8 私钥（.pem）；原始 DER .pk8 请先转为 PEM");
                 }
             }
             catch (Exception ex)
@@ -123,7 +123,7 @@ namespace WpfApp1.Avb
             {
                 rsa.Dispose();
                 throw new InvalidDataException(
-                    $"AVB 私钥位数不符：期望 {expectedBits} 位，实际 {actualBits} 位（{Path.GetFileName(pemPath)}），已拒绝。");
+                    $"AVB 私钥位数不符：期望 {expectedBits} 位，实际 {actualBits} 位（{Path.GetFileName(pemPath)}），已拒绝");
             }
 
             return rsa;

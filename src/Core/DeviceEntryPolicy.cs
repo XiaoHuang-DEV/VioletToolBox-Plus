@@ -78,7 +78,7 @@ public static class DeviceEntryPolicy
         var trimmed = name.Trim();
         if (trimmed is "." or "..")
         {
-            reason = "名称不能为 . 或 ..";
+            reason = "名称不能为 . 或";
             return false;
         }
         if (trimmed.IndexOfAny(NameMetachars) >= 0)

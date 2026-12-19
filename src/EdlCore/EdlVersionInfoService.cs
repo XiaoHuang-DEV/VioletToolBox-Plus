@@ -42,7 +42,7 @@ namespace OplusEdlTool.Services
         {
             var table = await _service.ReadPartitionTableAsync(_port, _rwMode, cancellationToken);
             if (table == null || table.Count == 0)
-                throw new InvalidOperationException("读取设备分区表失败，无法读取版本信息。");
+                throw new InvalidOperationException("读取设备分区表失败，无法读取版本信息");
 
             var superPartition = table.FirstOrDefault(part =>
                     part.Name.Equals("super", StringComparison.OrdinalIgnoreCase))
@@ -52,7 +52,7 @@ namespace OplusEdlTool.Services
             BuildPropResult result;
             if (superPartition != null)
             {
-                _log("info", "解析 super 动态分区元数据...");
+                _log("info", "解析 super 动态分区元数据");
                 var reader = CreatePartitionReader(superPartition, cancellationToken);
                 var parser = new EdlBuildPropReader();
                 result = parser.ReadFromSuper(
@@ -75,13 +75,13 @@ namespace OplusEdlTool.Services
                     .Take(MaxVersionPartitions)
                     .ToList();
                 if (versionPartitions.Count == 0)
-                    throw new InvalidOperationException("设备上未找到可读取版本信息的系统分区。");
+                    throw new InvalidOperationException("设备上未找到可读取版本信息的系统分区");
 
                 var parser = new EdlBuildPropReader();
                 for (var index = 0; index < versionPartitions.Count; index++)
                 {
                     var partition = versionPartitions[index];
-                    _log("info", $"解析 {partition.Name} 版本信息...");
+                    _log("info", $"解析 {partition.Name} 版本信息");
                     try
                     {
                         parser.ReadFromPhysical(
@@ -104,7 +104,7 @@ namespace OplusEdlTool.Services
             }
 
             if (result.Properties.Count == 0)
-                throw new InvalidOperationException("未能从设备分区中读取到 build.prop。");
+                throw new InvalidOperationException("未能从设备分区中读取到 build.prop");
 
             LogSummary(result);
             _service.ReportProgress(100);

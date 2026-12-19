@@ -184,6 +184,44 @@ public sealed class WholeRomPolicyTests
     }
 
     [Fact]
+    public void Duplicate_Partition_IsRejected()
+    {
+        var package = new List<(string Name, ulong ImageSize)>
+        {
+            ("boot", 32UL * 1024 * 1024),
+            ("BOOT", 32UL * 1024 * 1024),
+        };
+
+        var result = WholeRomPolicy.Evaluate(package, Capacities);
+
+        Assert.True(result.Blocked);
+        Assert.Contains(result.Decisions, d => d.Verdict == WholeRomPolicy.Verdict.Rejected && d.Partition == "BOOT");
+    }
+
+    [Fact]
+    public void GptTableEntry_IsRejected()
+    {
+        var capacities = new Dictionary<string, ulong>(Capacities) { ["PrimaryGPT"] = 1024 * 1024 };
+        var package = new List<(string Name, ulong ImageSize)> { ("PrimaryGPT", 1024) };
+
+        var result = WholeRomPolicy.Evaluate(package, capacities);
+
+        Assert.True(result.Blocked);
+        Assert.Equal(WholeRomPolicy.Verdict.Rejected, result.Decisions[0].Verdict);
+    }
+
+    [Fact]
+    public void Empty_CriticalPartitionImage_IsRejected()
+    {
+        var package = new List<(string Name, ulong ImageSize)> { ("boot_a", 0) };
+
+        var result = WholeRomPolicy.Evaluate(package, Capacities);
+
+        Assert.True(result.Blocked);
+        Assert.Equal(WholeRomPolicy.Verdict.Rejected, result.Decisions[0].Verdict);
+    }
+
+    [Fact]
     public void SlotSuffix_MatchesBaseNameCapacity()
     {
         var package = new List<(string Name, ulong ImageSize)>

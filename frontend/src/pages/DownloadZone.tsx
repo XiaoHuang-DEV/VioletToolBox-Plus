@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   Button,
   Card,
@@ -33,11 +33,7 @@ import { PageEmpty } from "../components/PageEmpty";
 import { api, onHostEvent } from "../lib/api";
 import { userMessage } from "../lib/userMessage";
 import { useI18n, type I18nKey } from "../i18n";
-
-interface LogLine {
-  level: "info" | "success" | "warn" | "error";
-  text: string;
-}
+import { useLogLines, type LogLine } from "../lib/useLogLines";
 
 interface ResourceItem {
   name: string;
@@ -105,13 +101,9 @@ export default function DownloadZone() {
   const [search, setSearch] = useState("");
   const [zoneStatus, setZoneStatus] = useState<"idle" | "ready" | "error">("idle");
   const [loadError, setLoadError] = useState("");
-  const [logs, setLogs] = useState<LogLine[]>([]);
+  const { logs, pushLog, clearLogs } = useLogLines(200);
   const logRef = useRef<HTMLDivElement>(null);
   const loadSeqRef = useRef(0);
-
-  const pushLog = useCallback((level: LogLine["level"], text: string) => {
-    setLogs((l) => [...l.slice(-199), { level, text }]);
-  }, []);
 
   useEffect(() => {
     logRef.current?.scrollTo({ top: logRef.current.scrollHeight });
@@ -209,7 +201,7 @@ export default function DownloadZone() {
   return (
     <div className="mx-auto max-w-[1400px] px-6 py-6">
       {/* Header */}
-      <div className="mb-4 flex items-start justify-between">
+      <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
         <div>
           <h1 className="page-title">{t("downloadZone.title")}</h1>
           <p className="page-subtitle">
@@ -384,7 +376,7 @@ export default function DownloadZone() {
               variant="ghost"
               size="sm"
               isIconOnly
-              onPress={() => setLogs([])}
+              onPress={() => clearLogs()}
               aria-label={t("downloadZone.log.clearAria")}
             >
               <Trash2 size={14} />

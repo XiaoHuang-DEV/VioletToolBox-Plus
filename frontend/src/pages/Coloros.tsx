@@ -28,13 +28,8 @@ import { clampPercent } from "../lib/percent";
 import { userMessage } from "../lib/userMessage";
 import { startDoneWatchdog, startDoneWatchdogBudget, doneTimeoutMessage, type DoneWatchdog } from "../lib/awaitDone";
 import ConfirmDialog, { ConfirmSpec } from "../components/ConfirmDialog";
-import { useI18n } from "../i18n";
-
-interface LogLine {
-  level: "info" | "success" | "warn" | "error";
-  text: string;
-  ts: number;
-}
+import { useI18n, type I18nKey } from "../i18n";
+import { useLogLines, type LogLine } from "../lib/useLogLines";
 
 // Mirrors DowngradeTool.OnPackagesFound -> downgrade.packages event args.packages.
 interface DowngradePackage {
@@ -76,14 +71,11 @@ export default function Coloros() {
   const [running, setRunning] = useState(false);
   const [confirmState, setConfirmState] = useState<ConfirmSpec | null>(null);
   const [progress, setProgress] = useState(0);
-  const [progressText, setProgressText] = useState(t("coloros.status.ready"));
-  const [logs, setLogs] = useState<LogLine[]>([]);
+  const [progressState, setProgressState] = useState<{ key?: I18nKey; text?: string }>({ key: "coloros.status.ready" });
+  const progressText = progressState.key ? t(progressState.key) : progressState.text ?? "";
+  const { logs, pushLog, clearLogs } = useLogLines();
   const logRef = useRef<HTMLDivElement>(null);
   const watchdogRef = useRef<DoneWatchdog | null>(null);
-
-  const pushLog = useCallback((level: LogLine["level"], text: string) => {
-    setLogs((l) => [...l.slice(-499), { level, text, ts: Date.now() }]);
-  }, []);
 
   const onWatchdogTimeout = useCallback(() => {
     watchdogRef.current = null;
@@ -165,7 +157,7 @@ export default function Coloros() {
       if (ev.method === "downgrade.progress") {
         const p = ev.args as { pct?: number; speed?: number; text?: string } | null | undefined;
         if (typeof p?.pct === "number") setProgress(clampPercent(p.pct));
-        if (p?.text) setProgressText(p.text);
+        if (p?.text) setProgressState({ text: p.text });
         bumpWatchdog();
       }
       if (ev.method === "downgrade.packages") {
@@ -187,10 +179,10 @@ export default function Coloros() {
         setRunning(false);
         if (d?.ok) {
           setProgress(100);
-          setProgressText(t("coloros.status.done"));
+          setProgressState({ key: "coloros.status.done" });
           pushLog("success", t("coloros.log.done"));
         } else {
-          setProgressText(t("coloros.status.failed"));
+          setProgressState({ key: "coloros.status.failed" });
           pushLog("error", t("coloros.log.failed", { error: userMessage(d?.error) || t("coloros.error.unknown") }));
         }
       }
@@ -242,7 +234,7 @@ export default function Coloros() {
     if (running) return;
     setRunning(true);
     setProgress(0);
-    setProgressText(queryOnly ? t("coloros.status.startQuery") : t("coloros.status.startDowngrade"));
+    setProgressState({ key: queryOnly ? "coloros.status.startQuery" : "coloros.status.startDowngrade" });
     pushLog("info", queryOnly ? t("coloros.log.startQuery") : t("coloros.log.startDowngrade"));
     try {
       await api.downgradeRun({
@@ -271,7 +263,7 @@ export default function Coloros() {
       pushLog("info", queryOnly ? t("coloros.log.queryAccepted") : t("coloros.log.downgradeAccepted"));
     } catch (e) {
       pushLog("error", t("coloros.error.flowFailed", { error: userMessage((e as Error).message) }));
-      setProgressText(t("coloros.status.failed"));
+      setProgressState({ key: "coloros.status.failed" });
       setRunning(false);
     }
   };
@@ -292,8 +284,17 @@ export default function Coloros() {
   const selected = packages.find((p) => p.index === selectedIndex) || null;
 
   const onSelectionChange = (keys: "all" | Set<unknown>) => {
+    if (keys === "all") {
+      if (packages.length > 0) setSelectedIndex(packages[0].index);
+      return;
+    }
     const k = [...keys][0];
-    if (k != null) setSelectedIndex(Number(k));
+    if (k == null) {
+      setSelectedIndex(null);
+      return;
+    }
+    const next = Number(k);
+    setSelectedIndex(Number.isFinite(next) ? next : null);
   };
 
   // Compact config row: input flex-1, browse button right-aligned on the same row.
@@ -317,7 +318,7 @@ export default function Coloros() {
   return (
     <div className="mx-auto flex max-w-[1400px] flex-col gap-3 px-6 py-6">
       {/* Header: title | status chip + page-level primary action */}
-      <div className="flex items-start justify-between">
+      <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h1 className="page-title">{t("coloros.title")}</h1>
           <p className="page-subtitle">{t("coloros.subtitle")}</p>
@@ -334,7 +335,7 @@ export default function Coloros() {
                 api.downgradeCancel()
                   .then(() => {
                     pushLog("warn", t("coloros.log.stopRequested"));
-                    setProgressText(t("coloros.status.stopping"));
+                    setProgressState({ key: "coloros.status.stopping" });
                   })
                   .catch((e: Error) => pushLog("error", t("coloros.error.stopFailed", { error: userMessage(e.message) })));
               }}
@@ -371,7 +372,7 @@ export default function Coloros() {
         </div>
       </div>
 
-      <div className="grid grid-cols-[minmax(0,1fr)_320px] gap-3">
+      <div className="grid grid-cols-1 gap-3 min-[1120px]:grid-cols-[minmax(0,1fr)_320px]">
         {/* Main column: downgradable versions */}
         <Card className="flex min-w-0 flex-col">
           <Card.Header className="flex items-center justify-between gap-2">
@@ -515,7 +516,7 @@ export default function Coloros() {
             variant="ghost"
             size="sm"
             isIconOnly
-            onPress={() => setLogs([])}
+            onPress={() => clearLogs()}
             aria-label={t("coloros.log.clearAria")}
           >
             <Trash2 size={14} />

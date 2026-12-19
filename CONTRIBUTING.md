@@ -1,12 +1,14 @@
 # 参与开发
 
+先读 [AGENTS.md](AGENTS.md) 的目录路由和 [CONTEXT.md](CONTEXT.md) 的构建管线与门禁，再动代码。
+
 ## 约定
 
-- 代码、注释、提交信息用英文；用户可见文案用中文
+- 代码、注释、提交信息用英文；用户可见文案按简体中文、English、日本語维护
 - 不提交 `bin`、`obj`、`dist`、`node_modules`、安装包、日志和临时调试文件
 - 安装包只从 `dist\publish` 构建，不从仓库根目录打包；规则见 [docs/PACKAGING.md](docs/PACKAGING.md)
 - 设备写入相关改动先读 [docs/DEVICE-SAFETY.md](docs/DEVICE-SAFETY.md)，并说明失败路径
-- 不在代码里写未经实测的设备协议假设；不能验证的行为标为未实测
+- 不在代码里写未经证实的设备协议假设；无法确认的结论不得写成既定事实
 
 ## 本地检查
 
@@ -21,6 +23,8 @@ npm run lint
 npx tsc --noEmit
 npm test
 npm run build
+node scripts/check-i18n.mjs --strict
+node ../scripts/check-i18n-keys.mjs .
 ```
 
 后端与前端测试全绿后再提交

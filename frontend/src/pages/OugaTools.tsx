@@ -16,17 +16,15 @@ import { userMessage } from "../lib/userMessage";
 import ConfirmDialog, { ConfirmSpec } from "../components/ConfirmDialog";
 import { RadioOption } from "../components/Choice";
 import { useI18n } from "../i18n";
-
-interface LogLine {
-  level: "info" | "success" | "warn" | "error";
-  text: string;
-  ts: number;
-}
+import { useLogLines, type LogLine } from "../lib/useLogLines";
+import { DoneBuffer } from "../lib/awaitDone";
 
 interface DoneEvent {
   ok?: boolean;
   error?: string;
   operationId?: number;
+  operation?: string;
+  epoch?: string;
 }
 
 interface FlashScriptRow {
@@ -43,13 +41,14 @@ interface FlashScriptRow {
  */
 export default function OugaTools() {
   const { t } = useI18n();
-  const [logs, setLogs] = useState<LogLine[]>([]);
+  const { logs, pushLog, clearLogs } = useLogLines();
   const logRef = useRef<HTMLDivElement>(null);
   const [busy, setBusy] = useState(false);
   const [progress, setProgress] = useState(0);
   const [confirmState, setConfirmState] = useState<ConfirmSpec | null>(null);
   const pendingOpRef = useRef<number | null>(null);
   const busyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const doneBufferRef = useRef<DoneBuffer<DoneEvent>>(new DoneBuffer());
 
   // FBD repair (OUGA-05)
   const [fbdDir, setFbdDir] = useState("");
@@ -83,10 +82,6 @@ export default function OugaTools() {
   const [batSlot, setBatSlot] = useState("");
   const [batRows, setBatRows] = useState<FlashScriptRow[]>([{ name: "", file: "", slot: "" }]);
 
-  const pushLog = useCallback((level: LogLine["level"], text: string) => {
-    setLogs((l) => [...l.slice(-499), { level, text, ts: Date.now() }]);
-  }, []);
-
   useEffect(() => {
     logRef.current?.scrollTo({ top: logRef.current.scrollHeight });
   }, [logs]);
@@ -108,6 +103,26 @@ export default function OugaTools() {
     }, 2 * 60 * 60_000);
   }, [clearBusyFallback, pushLog, t]);
 
+  const finishOugaTask = useCallback((d: DoneEvent) => {
+    pendingOpRef.current = null;
+    clearBusyFallback();
+    setBusy(false);
+    if (d.ok) pushLog("success", t("ougaTools.log.done"));
+    else pushLog("error", userMessage(d.error) || t("ougaTools.error.failed"));
+  }, [clearBusyFallback, pushLog, t]);
+
+  const acceptOugaTask = useCallback((operationId: number, infoKey: "ougaTools.info.fbdSubmitted" | "ougaTools.info.brickSubmitted") => {
+    pendingOpRef.current = operationId;
+    const buffered = doneBufferRef.current.take({ operationId });
+    doneBufferRef.current.clear();
+    if (buffered) {
+      finishOugaTask(buffered);
+      return;
+    }
+    armBusyFallback();
+    pushLog("info", t(infoKey));
+  }, [armBusyFallback, finishOugaTask, pushLog, t]);
+
   useEffect(() => {
     return onHostEvent((ev) => {
       if (ev.method === "log") {
@@ -122,16 +137,15 @@ export default function OugaTools() {
       }
       if (ev.method === "ouga.done") {
         const d = ev.args as DoneEvent | null | undefined;
-        if (typeof d?.operationId === "number" && pendingOpRef.current === d.operationId) {
-          pendingOpRef.current = null;
-          clearBusyFallback();
-          setBusy(false);
-          if (d.ok) pushLog("success", t("ougaTools.log.done"));
-          else pushLog("error", userMessage(d.error) || t("ougaTools.error.failed"));
+        if (typeof d?.operationId !== "number") return;
+        if (pendingOpRef.current === d.operationId) {
+          finishOugaTask(d);
+        } else {
+          doneBufferRef.current.store({ ...d, operation: d.operation ?? "ouga" });
         }
       }
     });
-  }, [pushLog, clearBusyFallback, t]);
+  }, [pushLog, finishOugaTask]);
 
   useEffect(() => clearBusyFallback, [clearBusyFallback]);
 
@@ -173,9 +187,7 @@ export default function OugaTools() {
               return;
             }
             if (typeof r.operationId === "number") {
-              pendingOpRef.current = r.operationId;
-              armBusyFallback();
-              pushLog("info", t("ougaTools.info.fbdSubmitted"));
+              acceptOugaTask(r.operationId, "ougaTools.info.fbdSubmitted");
             } else {
               setBusy(false);
             }
@@ -238,9 +250,7 @@ export default function OugaTools() {
               return;
             }
             if (typeof r.operationId === "number") {
-              pendingOpRef.current = r.operationId;
-              armBusyFallback();
-              pushLog("info", t("ougaTools.info.brickSubmitted"));
+              acceptOugaTask(r.operationId, "ougaTools.info.brickSubmitted");
             } else {
               setBusy(false);
             }
@@ -377,7 +387,7 @@ export default function OugaTools() {
 
   return (
     <div className="mx-auto flex min-h-full max-w-[1400px] flex-col px-6 py-6">
-      <div className="mb-4 flex items-start justify-between">
+      <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
         <div>
           <h1 className="page-title">{t("ougaTools.title")}</h1>
           <p className="page-subtitle">{t("ougaTools.subtitle")}</p>
@@ -594,7 +604,7 @@ export default function OugaTools() {
           <FileText size={15} className="text-accent" />
           <span className="text-[13px] font-medium">{t("ougaTools.log.title")}</span>
           <div className="flex-1 px-2"><ProgressBar value={progress} color={progress >= 100 ? "success" : "accent"} size="md" /></div>
-          <Button variant="ghost" size="sm" isIconOnly onPress={() => setLogs([])} aria-label={t("ougaTools.log.clearAria")}><Terminal size={14} /></Button>
+          <Button variant="ghost" size="sm" isIconOnly onPress={() => clearLogs()} aria-label={t("ougaTools.log.clearAria")}><Terminal size={14} /></Button>
         </div>
         <div ref={logRef} className="mono-log min-h-24 max-h-48 overflow-y-auto p-3 text-[11.5px] leading-relaxed">
           {logs.length === 0 ? <p className="text-foreground/40">{t("ougaTools.log.empty")}</p> : logs.map((l, i) => (

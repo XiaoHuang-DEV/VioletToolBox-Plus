@@ -142,25 +142,6 @@ namespace OplusEdlTool.Services
             }
         }
 
-        public string? FindSuperDefJson(string romBaseDir)
-        {
-            var metaDir = Path.Combine(romBaseDir, "META");
-            if (!Directory.Exists(metaDir))
-            {
-                _onLog?.Invoke("META folder not found");
-                return null;
-            }
-
-            var jsonFiles = Directory.GetFiles(metaDir, "super_def.*.json");
-            if (jsonFiles.Length == 0)
-            {
-                _onLog?.Invoke("super_def.*.json not found in META folder");
-                return null;
-            }
-
-            _onLog?.Invoke($"Found config: {Path.GetFileName(jsonFiles[0])}");
-            return jsonFiles[0];
-        }
 
         public async Task<bool> MergeSuperAsync(string imagesDir, SuperConfig config, string? romBaseDir = null)
         {
@@ -419,7 +400,7 @@ namespace OplusEdlTool.Services
             }
 
             var rootFull = Path.GetFullPath(rootDir);
-            var candidate = Path.GetFullPath(Path.Combine(rootFull, Path.Combine(segments)));
+            var candidate = Path.GetFullPath(Path.Combine(segments.Prepend(rootFull).ToArray()));
             var rootPrefix = rootFull.TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
             if (!candidate.StartsWith(rootPrefix, StringComparison.OrdinalIgnoreCase))
                 return false;

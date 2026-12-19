@@ -1,6 +1,5 @@
 using System;
 using System.Text.Json;
-using System.Text.Json.Nodes;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Logging.Abstractions;
 using ModelContextProtocol.Protocol;
@@ -22,12 +21,6 @@ namespace WpfApp1.MCP
         public const string ServerName = "violet-toolbox";
         public static string ServerVersion => BuildInfo.Version;
 
-        private const string EventQuerySchema = """
-            {"type":"object","properties":{
-              "afterSeq":{"type":"number","description":"只返回序号大于 afterSeq 的事件；不填返回缓冲区全部事件（最多 2000 条）"}},
-             "additionalProperties":false}
-            """;
-
         public static async Task RunStdioAsync(WebUIWindow window)
         {
             window.WarmToolsForMcp();
@@ -44,11 +37,12 @@ namespace WpfApp1.MCP
                     Tools = new ToolsCapability(),
                 },
                 ServerInstructions =
-                    "VioletToolBox（紫罗兰工具箱）MCP 服务器：可查询/操作本机 ADB 设备（状态、重启、投屏），" +
-                    "执行 EDL 9008 刷机（分区备份/刷写/擦除/整包），欧加线刷，ROM 资源查询与下载，" +
-                    "payload 解包，模块安装，文件传输与应用管理。长任务（刷写/解包/下载/修补）调用后立即返回，" +
-                    "进度与完成事件用 violet_get_events 轮询（事件 method 含 log/progress/*.done/*.confirm）。" +
-                    "设备处于 EDL 模式时先用 edl_detect 获取串口号；刷写类操作不可逆，请谨慎调用。",
+                    "VioletToolBox（紫罗兰工具箱）MCP 服务：查询与操作本机 ADB/Fastboot 设备（状态、重启、投屏、文件传输、应用管理）" +
+                    "；执行 EDL 9008 刷机（检测、分区表读取、分区备份/刷写/擦除、整包刷写、GPT 与基带指纹备份）、欧加 Fastboot 线刷、小米官方线刷、可视刷写（读表、回读、写入、擦除与脚本回放）、TWRP 分区操作" +
+                    "；以及 ROM 资源查询与下载、payload 解包、模块安装、脱机修补与 AVB 重签" +
+                    "；刷写前优先使用只读预检（edl_flash_preflight、vf_detect、vf_read_table、vf_parse_script、edl_parse_xml、edl_read_partition_table 等）核对参数、分区门禁与镜像，EDL 模式下先用 edl_detect 获取串口号" +
+                    "；长任务（刷写、回读、备份、解包、下载、传输、修补）调用后立即返回，进度与完成事件用 violet_get_events 根据上次 lastSeq 轮询" +
+                    "；写入、擦除、格式化、回锁、脚本回放等破坏性操作不可逆，必须按工具说明传入有效 confirm 确认词（如 FLASH-BOOT、FLASH-BOOT+ERASE、ERASE、FLASH-ROM、OUGA-FLASH、XIAOMI-FLASH、SWITCH-SLOT、WIPE-DATA、BL-LOCK），不确定时先只读检查并向用户确认",
                 ToolCollection = new McpServerPrimitiveCollection<McpServerTool>(StringComparer.Ordinal),
             };
 
@@ -70,27 +64,29 @@ namespace WpfApp1.MCP
                 // Observed: McpServerToolCreateOptions.SchemaCreateOptions.TransformSchemaNode does not propagate to the
                 // tool InputSchema (the SDK generates an empty-object schema), so the protocol model is overwritten directly here to ensure the MCP client
                 // sees the full parameter contract (required/enum/defaults, etc.).
-                tool.ProtocolTool.InputSchema = JsonSerializer.SerializeToElement(JsonNode.Parse(def.InputSchema));
+                tool.ProtocolTool.InputSchema = McpSchemaElement.Parse(def.InputSchema);
                 options.ToolCollection.Add(tool);
             }
 
-            // ── Register the event-query meta tool ──
-            var evtTool = McpServerTool.Create(
-                (RequestContext<CallToolRequestParams> ctx) => QueryEventsAsync(buffer, ctx),
-                new McpServerToolCreateOptions
+            // ── Register meta tools from the shared catalog (same list as ToolCatalogView) ──
+            foreach (var meta in McpMetaTools.All)
+            {
+                var tool = meta.Name switch
                 {
-                    Name = "violet_get_events",
-                    Description =
-                        "查询 VioletToolBox 桥接层产生的事件流（log / progress / *.done / *.confirm 等）。" +
-                        "调用 edl_flash_partitions、edl_backup_partitions、edl_flash_rom、repair_run、ouga_flash_start、" +
-                        "ouga_unpack_payload、payload_extract、download_start、transfer_push/pull、module_* " +
-                        "等长任务后，轮询本工具获取后台进度与完成状态：afterSeq 传上次返回的 lastSeq 只取新事件，" +
-                        "不传返回缓冲区全部事件（最多 2000 条）。事件 args 结构示例：{ channel, level, message }（log）、{ percent }（progress）、" +
-                        "{ ok, error }（*done）、{ requestId, message }（*confirm，需配合 repair_confirm 等应答）。",
-                    Idempotent = true,
-                });
-            evtTool.ProtocolTool.InputSchema = JsonSerializer.SerializeToElement(JsonNode.Parse(EventQuerySchema));
-            options.ToolCollection.Add(evtTool);
+                    McpMetaTools.EventsName => McpServerTool.Create(
+                        (RequestContext<CallToolRequestParams> ctx) => QueryEventsAsync(buffer, ctx),
+                        new McpServerToolCreateOptions
+                        {
+                            Name = meta.Name,
+                            Description = meta.Description,
+                            Destructive = meta.Destructive,
+                            Idempotent = meta.Idempotent,
+                        }),
+                    _ => throw new InvalidOperationException($"Unsupported meta tool: {meta.Name}"),
+                };
+                tool.ProtocolTool.InputSchema = McpSchemaElement.Parse(meta.InputSchema);
+                options.ToolCollection.Add(tool);
+            }
 
             await server.RunAsync();
         }
@@ -119,7 +115,7 @@ namespace WpfApp1.MCP
                     return Task.FromResult<object>(new
                     {
                         ok = false,
-                        error = "afterSeq must be an integer sequence number; the supplied value cannot be parsed as a 64-bit integer."
+                        error = "afterSeq 必须为整数序号，当前值无法解析为 64 位整数"
                     });
                 }
             }

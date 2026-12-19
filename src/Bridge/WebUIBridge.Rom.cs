@@ -207,7 +207,7 @@ namespace WpfApp1
                 }
                 catch (Exception ex)
                 {
-                    LogEvent("romExtract", "error", "提取异常: " + ex.Message);
+                    LogEvent("romExtract", "error", "提取异常:" + ex.Message);
                     PushEventSafe("romExtract.done", new
                     {
                         ok = false,

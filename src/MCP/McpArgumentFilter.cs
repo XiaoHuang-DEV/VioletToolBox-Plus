@@ -1,8 +1,9 @@
 using System;
+using System.Buffers;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text.Json;
-using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 
 namespace WpfApp1.MCP;
@@ -20,13 +21,38 @@ namespace WpfApp1.MCP;
 /// that opens `additionalProperties` are rejected by throwing; the invocation
 /// pipeline converts the rejection into an error envelope instead of running
 /// the bridge. Declared property types, enums, constants, patterns, numeric
-/// bounds, string/array lengths and nested required fields are validated here.
+/// bounds, string/array lengths, nested required fields, nested object
+/// properties and array item contracts are validated here. Parsed schemas are
+/// cached because the registry is static and tool calls are frequent.
 /// Composite schemas currently enforce the `required` clauses of `anyOf`
-/// branches; `$ref`, `allOf`, `oneOf`, `if/then` and nested property-type
-/// expansion remain a separate contract-hardening step.
+/// branches; `$ref`, `allOf`, `oneOf` and `if/then` remain a separate
+/// contract-hardening step.
 /// </summary>
 internal static class McpArgumentFilter
 {
+    // The tool registry ships a fixed set of schemas; the cap keeps ad-hoc
+    // schemas supplied by tests or future dynamic tools from growing unbounded.
+    private const int MaxCachedSchemas = 512;
+
+    private static readonly ConcurrentDictionary<string, CompiledSchema> SchemaCache = new(StringComparer.Ordinal);
+
+    private sealed class CompiledSchema
+    {
+        public CompiledSchema(
+            JsonElement rootSchema,
+            Dictionary<string, string>? canonicalByAlias,
+            Dictionary<string, JsonElement>? propertySchemas)
+        {
+            RootSchema = rootSchema;
+            CanonicalByAlias = canonicalByAlias;
+            PropertySchemas = propertySchemas;
+        }
+
+        public JsonElement RootSchema { get; }
+        public Dictionary<string, string>? CanonicalByAlias { get; }
+        public Dictionary<string, JsonElement>? PropertySchemas { get; }
+    }
+
     /// <summary>
     /// Filters <paramref name="args"/> against the schema declared on a tool.
     /// </summary>
@@ -39,14 +65,77 @@ internal static class McpArgumentFilter
             throw new InvalidOperationException("MCP 调用参数必须是 JSON 对象");
         }
 
-        Dictionary<string, string> canonicalByAlias;
-        Dictionary<string, JsonElement> propertySchemas;
-        JsonElement rootSchema;
+        var schema = GetCompiledSchema(schemaJson);
+        var rootSchema = schema.RootSchema;
+
+        if (schema.CanonicalByAlias is null || schema.PropertySchemas is null)
+        {
+            var names = new HashSet<string>(
+                args.EnumerateObject().Select(p => p.Name),
+                StringComparer.OrdinalIgnoreCase);
+            ValidateRequired(rootSchema, names);
+            ValidateAnyOf(rootSchema, names);
+            return new FilteredArguments(args, Array.Empty<string>());
+        }
+
+        var kept = new List<KeyValuePair<string, JsonElement>>();
+        var keptKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var dropped = new List<string>();
+        foreach (var property in args.EnumerateObject())
+        {
+            if (schema.CanonicalByAlias.TryGetValue(property.Name, out var canonical))
+            {
+                if (!keptKeys.Add(canonical))
+                {
+                    // A second case-variant of the same canonical key conflicts with the
+                    // first occurrence; report it instead of dropping it silently.
+                    dropped.Add($"{property.Name}<duplicate:{canonical}>");
+                }
+                else
+                {
+                    var keptValue = property.Value;
+                    if (schema.PropertySchemas.TryGetValue(property.Name, out var propSchema))
+                    {
+                        ValidateProperty(property.Name, property.Value, propSchema);
+                        keptValue = SanitizeValue(property.Name, property.Value, propSchema, dropped);
+                    }
+                    kept.Add(new KeyValuePair<string, JsonElement>(canonical, keptValue));
+                }
+            }
+            else
+            {
+                dropped.Add(property.Name);
+            }
+        }
+
+        ValidateRequired(rootSchema, keptKeys);
+        ValidateAnyOf(rootSchema, keptKeys);
+        var result = WriteFilteredObject(kept);
+        return new FilteredArguments(result, dropped);
+    }
+
+    private static CompiledSchema GetCompiledSchema(string schemaJson)
+    {
+        if (SchemaCache.TryGetValue(schemaJson, out var cached))
+        {
+            return cached;
+        }
+
+        var compiled = CompileSchema(schemaJson);
+        if (SchemaCache.Count < MaxCachedSchemas)
+        {
+            SchemaCache.TryAdd(schemaJson, compiled);
+        }
+        return compiled;
+    }
+
+    private static CompiledSchema CompileSchema(string schemaJson)
+    {
         try
         {
             using var schemaDoc = JsonDocument.Parse(schemaJson);
             var root = schemaDoc.RootElement;
-            rootSchema = root.Clone();
+            var rootSchema = root.Clone();
             if (root.TryGetProperty("additionalProperties", out var open) &&
                 open.ValueKind == JsonValueKind.True)
             {
@@ -55,17 +144,15 @@ internal static class McpArgumentFilter
             if (!root.TryGetProperty("properties", out var properties) ||
                 properties.ValueKind != JsonValueKind.Object)
             {
-                var passthrough = JsonNode.Parse(args.GetRawText()) as JsonObject ?? new JsonObject();
-                ValidateRequired(rootSchema, passthrough);
-                ValidateAnyOf(rootSchema, passthrough);
-                return new FilteredArguments(args, Array.Empty<string>());
+                return new CompiledSchema(rootSchema, null, null);
             }
 
-            canonicalByAlias = properties.EnumerateObject()
+            var canonicalByAlias = properties.EnumerateObject()
                 .GroupBy(p => p.Name, StringComparer.OrdinalIgnoreCase)
                 .ToDictionary(g => g.Key, g => g.First().Name, StringComparer.OrdinalIgnoreCase);
-            propertySchemas = properties.EnumerateObject()
+            var propertySchemas = properties.EnumerateObject()
                 .ToDictionary(p => p.Name, p => p.Value.Clone(), StringComparer.OrdinalIgnoreCase);
+            return new CompiledSchema(rootSchema, canonicalByAlias, propertySchemas);
         }
         catch (InvalidOperationException)
         {
@@ -75,41 +162,103 @@ internal static class McpArgumentFilter
         {
             throw new InvalidOperationException($"工具输入 Schema 无效，已拒绝调用：{ex.Message}");
         }
-
-        var kept = new JsonObject();
-        var dropped = new List<string>();
-        foreach (var property in args.EnumerateObject())
-        {
-            if (canonicalByAlias.TryGetValue(property.Name, out var canonical))
-            {
-                if (kept.ContainsKey(canonical))
-                {
-                    // A second case-variant of the same canonical key conflicts with the
-                    // first occurrence; report it instead of dropping it silently.
-                    dropped.Add($"{property.Name}<duplicate:{canonical}>");
-                }
-                else
-                {
-                    if (propertySchemas.TryGetValue(property.Name, out var propSchema))
-                    {
-                        ValidateProperty(property.Name, property.Value, propSchema);
-                    }
-                    kept[canonical] = JsonNode.Parse(property.Value.GetRawText());
-                }
-            }
-            else
-            {
-                dropped.Add(property.Name);
-            }
-        }
-
-        ValidateRequired(rootSchema, kept);
-        ValidateAnyOf(rootSchema, kept);
-        var result = JsonSerializer.SerializeToElement(kept);
-        return new FilteredArguments(result, dropped);
     }
 
-    private static void ValidateAnyOf(JsonElement schema, JsonObject arguments)
+    /// <summary>
+    /// Writes the kept properties straight from the caller's elements into one JSON
+    /// object, avoiding an intermediate JsonNode tree and the extra re-parse it costs.
+    /// </summary>
+
+    /// <summary>
+    /// Recursively drops undeclared keys from nested objects/array items that have an
+    /// explicit schema `properties` map. Free-form objects (no `properties`, used by the
+    /// legacy nested `options` bag) are passed through unchanged. Dropped paths are
+    /// recorded as "parent.child" entries in <paramref name="dropped"/>.
+    /// </summary>
+    private static JsonElement SanitizeValue(
+        string path, JsonElement value, JsonElement schema, List<string> dropped)
+    {
+        if (value.ValueKind == JsonValueKind.Array &&
+            schema.TryGetProperty("items", out var itemSchema) &&
+            itemSchema.ValueKind == JsonValueKind.Object)
+        {
+            var changed = false;
+            var items = new List<JsonElement>();
+            var index = 0;
+            foreach (var item in value.EnumerateArray())
+            {
+                var sanitized = SanitizeValue($"{path}[{index}]", item, itemSchema, dropped);
+                if (sanitized.ValueKind != item.ValueKind || !sanitized.GetRawText().Equals(item.GetRawText(), StringComparison.Ordinal))
+                    changed = true;
+                items.Add(sanitized);
+                index++;
+            }
+            if (!changed) return value;
+            var buffer = new ArrayBufferWriter<byte>();
+            using (var writer = new Utf8JsonWriter(buffer))
+            {
+                writer.WriteStartArray();
+                foreach (var item in items) item.WriteTo(writer);
+                writer.WriteEndArray();
+            }
+            using var doc = JsonDocument.Parse(buffer.WrittenMemory);
+            return doc.RootElement.Clone();
+        }
+
+        if (value.ValueKind != JsonValueKind.Object ||
+            !schema.TryGetProperty("properties", out var nestedProperties) ||
+            nestedProperties.ValueKind != JsonValueKind.Object)
+            return value;
+
+        var canonicalByAlias = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var schemas = new Dictionary<string, JsonElement>(StringComparer.OrdinalIgnoreCase);
+        foreach (var declared in nestedProperties.EnumerateObject())
+        {
+            canonicalByAlias[declared.Name] = declared.Name;
+            schemas[declared.Name] = declared.Value;
+        }
+
+        var kept = new List<KeyValuePair<string, JsonElement>>();
+        var keptKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var member in value.EnumerateObject())
+        {
+            if (!canonicalByAlias.TryGetValue(member.Name, out var canonical))
+            {
+                dropped.Add($"{path}.{member.Name}");
+                continue;
+            }
+            if (!keptKeys.Add(canonical))
+            {
+                dropped.Add($"{path}.{member.Name}<duplicate:{canonical}>");
+                continue;
+            }
+            var sanitized = schemas.TryGetValue(member.Name, out var memberSchema)
+                ? SanitizeValue($"{path}.{canonical}", member.Value, memberSchema, dropped)
+                : member.Value;
+            kept.Add(new KeyValuePair<string, JsonElement>(member.Name, sanitized));
+        }
+        return WriteFilteredObject(kept);
+    }
+
+    private static JsonElement WriteFilteredObject(List<KeyValuePair<string, JsonElement>> kept)
+    {
+        var buffer = new ArrayBufferWriter<byte>();
+        using (var writer = new Utf8JsonWriter(buffer))
+        {
+            writer.WriteStartObject();
+            foreach (var entry in kept)
+            {
+                writer.WritePropertyName(entry.Key);
+                entry.Value.WriteTo(writer);
+            }
+            writer.WriteEndObject();
+        }
+
+        using var doc = JsonDocument.Parse(buffer.WrittenMemory);
+        return doc.RootElement.Clone();
+    }
+
+    private static void ValidateAnyOf(JsonElement schema, HashSet<string> keys)
     {
         if (!schema.TryGetProperty("anyOf", out var anyOf) ||
             anyOf.ValueKind != JsonValueKind.Array)
@@ -121,14 +270,14 @@ internal static class McpArgumentFilter
 
         foreach (var branch in branches)
         {
-            if (MatchesRequiredClause(branch, arguments))
+            if (MatchesRequiredClause(branch, keys))
                 return;
         }
 
         throw new InvalidOperationException("参数不满足 Schema 的 anyOf 组合约束");
     }
 
-    private static bool MatchesRequiredClause(JsonElement branch, JsonObject arguments)
+    private static bool MatchesRequiredClause(JsonElement branch, HashSet<string> keys)
     {
         if (branch.ValueKind != JsonValueKind.Object)
             return false;
@@ -140,14 +289,14 @@ internal static class McpArgumentFilter
         {
             if (requiredName.ValueKind != JsonValueKind.String) continue;
             var name = requiredName.GetString()!;
-            if (!arguments.Any(p => string.Equals(p.Key, name, StringComparison.OrdinalIgnoreCase)))
+            if (!keys.Contains(name))
                 return false;
         }
 
         return true;
     }
 
-    private static void ValidateRequired(JsonElement schema, JsonObject arguments)
+    private static void ValidateRequired(JsonElement schema, HashSet<string> keys)
     {
         if (!schema.TryGetProperty("required", out var requiredElement) ||
             requiredElement.ValueKind != JsonValueKind.Array)
@@ -157,7 +306,7 @@ internal static class McpArgumentFilter
         {
             if (requiredName.ValueKind != JsonValueKind.String) continue;
             var name = requiredName.GetString()!;
-            if (!arguments.Any(p => string.Equals(p.Key, name, StringComparison.OrdinalIgnoreCase)))
+            if (!keys.Contains(name))
                 throw new InvalidOperationException($"缺少必填参数 \"{name}\"");
         }
     }
@@ -262,6 +411,27 @@ internal static class McpArgumentFilter
             {
                 ValidateProperty($"{name}[{index}]", item, itemSchema);
                 index++;
+            }
+        }
+
+        if (value.ValueKind == JsonValueKind.Object &&
+            schema.TryGetProperty("properties", out var nestedProperties) &&
+            nestedProperties.ValueKind == JsonValueKind.Object)
+        {
+            ValidateNestedProperties(name, value, nestedProperties);
+        }
+    }
+
+    private static void ValidateNestedProperties(string parentName, JsonElement value, JsonElement declaredProperties)
+    {
+        foreach (var member in value.EnumerateObject())
+        {
+            foreach (var declared in declaredProperties.EnumerateObject())
+            {
+                if (!string.Equals(declared.Name, member.Name, StringComparison.OrdinalIgnoreCase))
+                    continue;
+                ValidateProperty($"{parentName}.{declared.Name}", member.Value, declared.Value);
+                break;
             }
         }
     }

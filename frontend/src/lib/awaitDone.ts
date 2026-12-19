@@ -8,7 +8,7 @@
 
 import { translate } from "../i18n/translate.ts";
 
-export type DoneCategory = "edl" | "ouga" | "module" | "payload" | "repair" | "vf" | "default";
+type DoneCategory = "edl" | "ouga" | "module" | "payload" | "repair" | "vf" | "default";
 
 export const DONE_TIMEOUT_MS: Record<DoneCategory, number> = {
   edl: 20 * 60_000,
@@ -49,7 +49,7 @@ export const OPERATION = {
 export const DONE_BUFFER_CAPACITY = 8;
 
 /** Identity fields shared by every completion payload used for matching. */
-export interface DoneIdentity {
+interface DoneIdentity {
   operation?: string;
   operationId?: number;
   epoch?: string;

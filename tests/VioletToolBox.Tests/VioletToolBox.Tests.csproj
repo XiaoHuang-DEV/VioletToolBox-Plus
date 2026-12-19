@@ -29,6 +29,7 @@
     <Compile Include="..\..\src\EdlCore\OcdtGenerator.cs" Link="EdlCore\OcdtGenerator.cs" />
     <Compile Include="..\..\src\EdlCore\SaharaProgrammerManifest.cs" Link="EdlCore\SaharaProgrammerManifest.cs" />
     <Compile Include="..\..\src\EdlCore\EdlProgrammerLocator.cs" Link="EdlCore\EdlProgrammerLocator.cs" />
+    <Compile Include="..\..\src\EdlCore\EdlCloudCatalog.cs" Link="EdlCore\EdlCloudCatalog.cs" />
     <Compile Include="..\..\src\MCP\ToolRegistry.cs" Link="MCP\ToolRegistry.cs" />
     <Compile Include="..\..\src\Bridge\WebUISafety.cs" Link="Bridge\WebUISafety.cs" />
     <Compile Include="..\..\src\PayloadDumper\Core\IRandomAccessReader.cs" Link="Payload\IRandomAccessReader.cs" />
@@ -48,6 +49,7 @@
     <Compile Include="..\..\src\Core\BatchTaskSummary.cs" Link="Core\BatchTaskSummary.cs" />
     <Compile Include="..\..\src\Core\MirrorKeycode.cs" Link="Core\MirrorKeycode.cs" />
     <Compile Include="..\..\src\Core\MirrorTitleBuilder.cs" Link="Core\MirrorTitleBuilder.cs" />
+    <Compile Include="..\..\src\Core\MirrorAutoMirrorPolicy.cs" Link="Core\MirrorAutoMirrorPolicy.cs" />
     <Compile Include="..\..\src\Core\VisualFlashXml.cs" Link="Core\VisualFlashXml.cs" />
     <Compile Include="..\..\src\Bridge\VisualFlashCompletion.cs" Link="Bridge\VisualFlashCompletion.cs" />
     <Compile Include="..\..\src\MCP\McpArgumentFilter.cs" Link="MCP\McpArgumentFilter.cs" />
@@ -56,6 +58,7 @@
     <Compile Include="..\..\src\Bridge\LongTaskCancelHelper.cs" Link="Bridge\LongTaskCancelHelper.cs" />
     <Compile Include="..\..\src\Bridge\EventPushSafe.cs" Link="Bridge\EventPushSafe.cs" />
     <Compile Include="..\..\src\MCP\McpInvocation.cs" Link="MCP\McpInvocation.cs" />
+    <Compile Include="..\..\src\MCP\McpSchemaElement.cs" Link="MCP\McpSchemaElement.cs" />
     <Compile Include="..\..\src\EdlVersionInfo\EdlBounds.cs" Link="EdlVersionInfo\EdlBounds.cs" />
     <Compile Include="..\..\src\EdlCore\GptSlotTransaction.cs" Link="EdlCore\GptSlotTransaction.cs" />
     <Compile Include="..\..\src\EdlCore\XiaomiFlashScriptParser.cs" Link="EdlCore\XiaomiFlashScriptParser.cs" />
@@ -68,6 +71,7 @@
     <Compile Include="..\..\src\Avb\AvbSignatureVerifier.cs" Link="Avb\AvbSignatureVerifier.cs" />
     <Compile Include="..\..\src\Bridge\WholeRomPolicy.cs" Link="Bridge\WholeRomPolicy.cs" />
     <Compile Include="..\..\src\Bridge\BridgePathPolicy.cs" Link="Bridge\BridgePathPolicy.cs" />
+    <Compile Include="..\..\src\Bridge\FlashPreflight.cs" Link="Bridge\FlashPreflight.cs" />
     <Compile Include="..\..\src\Bridge\BridgeErrorText.cs" Link="Bridge\BridgeErrorText.cs" />
     <Compile Include="..\..\src\Bridge\AdbInvocation.cs" Link="Bridge\AdbInvocation.cs" />
     <Compile Include="..\..\src\Bridge\RedirectPolicy.cs" Link="Bridge\RedirectPolicy.cs" />
@@ -83,13 +87,6 @@
     <Compile Include="..\..\src\EdlVersionInfo\Ext4Reader.cs" Link="EdlVersionInfo\Ext4Reader.cs" />
     <Compile Include="..\..\src\EdlVersionInfo\ErofsReader.cs" Link="EdlVersionInfo\ErofsReader.cs" />
     <Compile Include="..\..\src\EdlVersionInfo\Lz4Decompressor.cs" Link="EdlVersionInfo\Lz4Decompressor.cs" />
-    <Compile Include="..\..\src\EdlDynamicSuper\LpMake\LpMakeConstants.cs" Link="LpMake\LpMakeConstants.cs" />
-    <Compile Include="..\..\src\EdlDynamicSuper\LpMake\LpMakeUtility.cs" Link="LpMake\LpMakeUtility.cs" />
-    <Compile Include="..\..\src\EdlDynamicSuper\LpMake\LpMakeStructs.cs" Link="LpMake\LpMakeStructs.cs" />
-    <Compile Include="..\..\src\EdlDynamicSuper\LpMake\LpMetadata.cs" Link="LpMake\LpMetadata.cs" />
-    <Compile Include="..\..\src\EdlDynamicSuper\LpMake\LpExtent.cs" Link="LpMake\LpExtent.cs" />
-    <Compile Include="..\..\src\EdlDynamicSuper\LpMake\LpPartition.cs" Link="LpMake\LpPartition.cs" />
-    <Compile Include="..\..\src\EdlDynamicSuper\LpMake\LpMetadataBuilder.cs" Link="LpMake\LpMetadataBuilder.cs" />
     <Compile Include="..\..\src\PayloadDumper\Core\RandomAccessReaders.cs" Link="Payload\RandomAccessReaders.cs" />
     <Compile Include="..\..\src\Services\Aria2DownloadService.cs" Link="Services\Aria2DownloadService.cs" />
     <Compile Include="..\..\src\Services\DowngradeTool.cs" Link="Services\DowngradeTool.cs" />
@@ -100,6 +97,7 @@
     <Compile Include="..\..\src\Ouga\Core\OugaPlatformClassifier.cs" Link="Ouga\OugaPlatformClassifier.cs" />
     <Compile Include="..\..\src\Ouga\Core\OugaPartitionResolver.cs" Link="Ouga\OugaPartitionResolver.cs" />
     <Compile Include="..\..\src\Ouga\Core\OugaFlashSlotPolicy.cs" Link="Ouga\OugaFlashSlotPolicy.cs" />
+    <Compile Include="..\..\src\Ouga\Core\OugaAfterSalesModePolicy.cs" Link="Ouga\OugaAfterSalesModePolicy.cs" />
     <Compile Include="..\..\src\Ouga\Core\AfterSalesImageCatalog.cs" Link="Ouga\AfterSalesImageCatalog.cs" />
     <Compile Include="..\..\src\Ouga\Core\AfterSalesSuperMarker.cs" Link="Ouga\AfterSalesSuperMarker.cs" />
     <Compile Include="..\..\src\Ouga\Core\FixFastbootDImageResolver.cs" Link="Ouga\FixFastbootDImageResolver.cs" />

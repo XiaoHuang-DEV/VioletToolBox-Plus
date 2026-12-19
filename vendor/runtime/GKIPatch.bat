@@ -6,7 +6,8 @@ cd /d "%~dp0"
 set "BOOT=%~1"
 if "%BOOT%"=="" set "BOOT=boot.img"
 
-set "KERNEL=%~2"
+set "KERNEL_ARG=%~2"
+set "KERNEL=%KERNEL_ARG%"
 if "%KERNEL%"=="" set "KERNEL=Image"
 
 set "PATCH_DTB=1"
@@ -27,8 +28,8 @@ if not exist "%MAGISKBOOT%" (
 
 if not exist "%BOOT%" (
   echo [ERROR] boot image not found: "%BOOT%"
-  echo Usage: repack_boot.bat [boot.img] [Image|Image.gz|Image.lz4|Image.xz|zImage]
-  echo Example: repack_boot.bat boot.img Image
+  echo Usage: GKIPatch.bat [boot.img] [Image|Image.gz|Image.lz4|Image.xz|zImage]
+  echo Example: GKIPatch.bat boot.img Image
   pause
   exit /b 1
 )
@@ -57,14 +58,21 @@ if "%PATCH_DTB%"=="1" (
 )
 
 set "COPIED=0"
-if exist "%KERNEL%" (
-  echo [INFO] Using "%KERNEL%"
-  copy /y "%KERNEL%" "kernel" >nul
-  if errorlevel 1 (
-    echo [ERROR] Copy failed
-    pause
-    exit /b 1
+if not "%KERNEL_ARG%"=="" (
+  if exist "%KERNEL_ARG%" (
+    echo [INFO] Using "%KERNEL_ARG%"
+    copy /y "%KERNEL_ARG%" "kernel" >nul
+    if errorlevel 1 (
+      echo [ERROR] Copy failed
+      pause
+      exit /b 1
+    )
+    set "COPIED=1"
   )
+)
+
+if "%COPIED%"=="0" if "%KERNEL_ARG%"=="" if exist "kernel" (
+  echo [INFO] Using kernel from "%BOOT%"
   set "COPIED=1"
 )
 
@@ -114,8 +122,8 @@ if "%COPIED%"=="0" if exist "zImage" (
 
 if "%COPIED%"=="0" (
   echo [ERROR] Kernel file not found: "%KERNEL%" or known variants
-  echo Usage: repack_boot.bat [boot.img] [Image|Image.gz|Image.lz4|Image.xz|zImage]
-  echo Example: repack_boot.bat boot.img Image
+  echo Usage: GKIPatch.bat [boot.img] [Image|Image.gz|Image.lz4|Image.xz|zImage]
+  echo Example: GKIPatch.bat boot.img Image
   pause
   exit /b 1
 )

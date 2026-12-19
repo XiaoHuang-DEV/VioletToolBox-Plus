@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   Button,
   Card,
@@ -35,12 +35,7 @@ import { api, onHostEvent } from "../lib/api";
 import { clampPercent } from "../lib/percent";
 import { userMessage } from "../lib/userMessage";
 import { useI18n } from "../i18n";
-
-interface LogLine {
-  level: "info" | "success" | "warn" | "error";
-  text: string;
-  ts: number;
-}
+import { useLogLines, type LogLine } from "../lib/useLogLines";
 
 const SPLIT_OPTIONS = [1, 2, 4, 8, 16, 32];
 
@@ -61,12 +56,8 @@ export default function Download() {
   const [connections, setConnections] = useState(0);
   const [engine, setEngine] = useState<"ready" | "missing">("missing");
 
-  const [logs, setLogs] = useState<LogLine[]>([]);
+  const { logs, pushLog, clearLogs } = useLogLines();
   const logRef = useRef<HTMLDivElement>(null);
-
-  const pushLog = useCallback((level: LogLine["level"], text: string) => {
-    setLogs((l) => [...l.slice(-499), { level, text, ts: Date.now() }]);
-  }, []);
 
   useEffect(() => {
     logRef.current?.scrollTo({ top: logRef.current.scrollHeight });
@@ -291,7 +282,7 @@ export default function Download() {
   return (
     <div className="mx-auto max-w-[1400px] px-6 py-6">
       {/* Header */}
-      <div className="mb-4 flex items-start justify-between">
+      <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
         <div>
           <h1 className="page-title">{t("download.title")}</h1>
           <p className="page-subtitle">
@@ -309,7 +300,7 @@ export default function Download() {
       </div>
 
       <div className="flex min-h-0 flex-1 flex-col gap-3">
-        <div className="grid grid-cols-[minmax(0,1fr)_320px] gap-3">
+        <div className="grid grid-cols-1 gap-3 min-[1120px]:grid-cols-[minmax(0,1fr)_320px]">
           {/* Main column: download tasks + current task progress */}
           <div className="flex min-w-0 flex-col gap-3">
             <Card>
@@ -485,7 +476,7 @@ export default function Download() {
               variant="ghost"
               size="sm"
               isIconOnly
-              onPress={() => setLogs([])}
+              onPress={() => clearLogs()}
               aria-label={t("download.log.clearAria")}
             >
               <Trash2 size={14} />

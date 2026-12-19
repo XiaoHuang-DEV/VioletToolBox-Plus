@@ -27,10 +27,10 @@ namespace VioletToolBox.Core
         /// folders stay out of the text; the packaging docs carry the placement guide.
         /// </summary>
         public static string EdlMissingMessage() =>
-            "缺少刷写组件，请按提示放置后重试。";
+            "缺少刷写组件，请按提示放置后重试";
 
         /// <summary>User-facing hint when a download-zone launcher is absent.</summary>
         public static string DownloaderMissingMessage() =>
-            "缺少下载组件，请按提示放置后重试。";
+            "缺少下载组件，请按提示放置后重试";
     }
 }

@@ -22,7 +22,7 @@ public static class SuperPackageAnalyzer
             if (entry.PartitionSize != definition.BlockDevices[0].Size)
             {
                 throw new InvalidDataException(
-                    $"Scatter 中 Super 容量不一致 ({Path.GetFileName(entry.SourcePath)}, {entry.Storage}): " +
+                    $"Scatter 中 Super 容量不一致 ({Path.GetFileName(entry.SourcePath)}, {entry.Storage}):" +
                     $"0x{entry.PartitionSize:X} != 0x{definition.BlockDevices[0].Size:X}");
             }
         }
@@ -130,7 +130,7 @@ public static class SuperPackageAnalyzer
             definition.SuperMetaDeclaredSize != template.Geometry.MetadataMaxSize)
         {
             throw new InvalidDataException(
-                $"super_meta.size 与 metadata_max_size 不一致: " +
+                $"super_meta.size 与 metadata_max_size 不一致:" +
                 $"{definition.SuperMetaDeclaredSize} != {template.Geometry.MetadataMaxSize}");
         }
 
@@ -169,7 +169,7 @@ public static class SuperPackageAnalyzer
         if (declaredPartitions.Count != template.Partitions.Count)
         {
             throw new InvalidDataException(
-                $"super_def 与原厂 metadata 的逻辑分区数量不一致: " +
+                $"super_def 与原厂 metadata 的逻辑分区数量不一致:" +
                 $"{declaredPartitions.Count} != {template.Partitions.Count}");
         }
 

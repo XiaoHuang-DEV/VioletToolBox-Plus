@@ -8,7 +8,7 @@ import { translate } from "../i18n/translate.ts";
 
 const MAX_FILE_NAME_LENGTH = 255;
 
-export interface PathValidation {
+interface PathValidation {
   ok: boolean;
   reason?: string;
 }

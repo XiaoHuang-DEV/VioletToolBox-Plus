@@ -7,7 +7,7 @@
 ## 构建
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File installer\build-installer.ps1
+pwsh -ExecutionPolicy Bypass -File installer\build-installer.ps1
 ```
 
 脚本先执行 `dotnet publish`，输出到 `dist\publish`，再由 Inno Setup 读取该目录生成安装程序：
@@ -59,7 +59,7 @@ WINEPREFIX=<wine-prefix> wine64 'C:\\InnoSetup6\\ISCC.exe' '<repo>\\installer\\V
 
 1. 在干净的 Windows 10/11 x64 环境运行安装程序，确认默认目录、快捷方式、卸载入口正常。
 2. 启动后确认界面加载、WebView2 初始化、`platform-tools` 与 `Tools` 工具探测正常；未放高通专有工具时应看到中文提示，而不是闪退或空白的 EDL 页面。
-3. 按 [设备写入安全](DEVICE-SAFETY.md) 做只读探测；真机写入按目标机型单独验收。
+3. 按 [设备写入安全](DEVICE-SAFETY.md) 做只读探测；写入类功能按目标机型单独验收。
 4. 检查安装目录，确认不存在 `docs`、`tests`、`src`、`.git`、PDB 或 XML 文档文件。
 5. 将 `Setup.exe` 与 `SHA256SUMS.txt` 一同上传到 GitHub Releases。
 

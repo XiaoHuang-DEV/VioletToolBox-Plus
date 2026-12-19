@@ -240,7 +240,6 @@ public class ErofsReader
     private const int LCLUSTER_TYPE_PLAIN = 0;
     private const int LCLUSTER_TYPE_HEAD1 = 1;
     private const int LCLUSTER_TYPE_NONHEAD = 2;
-    private const int LCLUSTER_TYPE_HEAD2 = 3;
 
     private const int ADVISE_COMPACTED_2B = 0x0001;
     private const int ADVISE_BIG_PCLUSTER_1 = 0x0002;

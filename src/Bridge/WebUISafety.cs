@@ -92,11 +92,11 @@ namespace WpfApp1
         {
             var p = PartitionBaseName(partition);
             if (CriticalPartitionsBlock.Contains(p))
-                throw new InvalidOperationException($"已阻止写入：分区 {p} 是设备关键分区（super/system/vendor/GPT/引导/基带等），直接写入会导致设备无法开机或永久损坏。");
+                throw new InvalidOperationException($"已阻止写入：分区 {p} 是设备关键分区（super/system/vendor/GPT/引导/基带等），直接写入会导致设备无法开机或永久损坏");
             if (ConfirmRequiredPartitions.Contains(p))
-                throw new InvalidOperationException($"已阻止写入：分区 {p} 属于数据/状态分区，不应被镜像覆盖；如需清空请使用擦除操作。");
+                throw new InvalidOperationException($"已阻止写入：分区 {p} 属于数据/状态分区，不应被镜像覆盖；如需清空请使用擦除操作");
             if (!EraseBlockWriteConfirmPartitions.Contains(p))
-                throw new InvalidOperationException($"已阻止写入：分区 {p} 不在受控分区清单内，工具不执行未知分区的写入（防止误操作导致设备故障）。");
+                throw new InvalidOperationException($"已阻止写入：分区 {p} 不在受控分区清单内，工具不执行未知分区的写入（防止误操作导致设备故障）");
             // Boot/recovery-class partitions are allowed only through the caller's explicit FLASH-BOOT confirmation.
         }
 
@@ -112,10 +112,10 @@ namespace WpfApp1
             var p = PartitionBaseName(partition);
             if (!p.Equals("misc", StringComparison.OrdinalIgnoreCase))
                 throw new InvalidOperationException(
-                    $"内置 misc 镜像仅允许写入 misc 分区，已拒绝写入 {p}。");
+                    $"随应用提供的 misc 镜像仅允许写入 misc 分区，已拒绝写入 {p}");
             if (!MiscImageBuilder.IsBuiltinMiscImage(image))
                 throw new InvalidOperationException(
-                    "拒绝写入非本工具生成的内置 misc 镜像：仅允许 boot-recovery / boot-fastboot 固定 2048 字节镜像，不接受用户文件或自定义字节。");
+                    "拒绝写入非本工具预置的 misc 镜像：仅允许 boot-recovery / boot-fastboot 固定 2048 字节镜像，不接受用户文件或自定义字节");
         }
 
         /// Local offline AVB re-sign allow-list: only vbmeta / vbmeta_system / boot /
@@ -134,7 +134,7 @@ namespace WpfApp1
         {
             var p = PartitionBaseName(partition);
             if (!AvbLocalRewritePartitions.Contains(p))
-                throw new InvalidOperationException($"已阻止：AVB 重签仅允许 vbmeta / vbmeta_system / boot / init_boot，分区 {p} 不在允许清单内。");
+                throw new InvalidOperationException($"已阻止：AVB 重签仅允许 vbmeta / vbmeta_system / boot / init_boot，分区 {p} 不在允许清单内");
             if (p is "boot" or "init_boot")
                 GuardPartitionWrite(p);
         }
@@ -144,11 +144,11 @@ namespace WpfApp1
         {
             var p = PartitionBaseName(partition);
             if (CriticalPartitionsBlock.Contains(p))
-                throw new InvalidOperationException($"已阻止擦除：分区 {p} 是设备关键分区（super/system/vendor/GPT/引导/基带等），擦除会导致设备无法开机或永久损坏。");
+                throw new InvalidOperationException($"已阻止擦除：分区 {p} 是设备关键分区（super/system/vendor/GPT/引导/基带等），擦除会导致设备无法开机或永久损坏");
             if (EraseBlockWriteConfirmPartitions.Contains(p))
-                throw new InvalidOperationException($"已阻止擦除：分区 {p} 属于引导/恢复分区或不可重建的校准/安全状态分区，擦除会导致设备无法启动或数据不可恢复；请勿擦除。");
+                throw new InvalidOperationException($"已阻止擦除：分区 {p} 属于引导/恢复分区或不可重建的校准/安全状态分区，擦除会导致设备无法启动或数据不可恢复；请勿擦除");
             if (!ConfirmRequiredPartitions.Contains(p))
-                throw new InvalidOperationException($"已阻止擦除：分区 {p} 不在受控分区清单内，工具不执行未知分区的擦除（防止误操作导致设备故障）。");
+                throw new InvalidOperationException($"已阻止擦除：分区 {p} 不在受控分区清单内，工具不执行未知分区的擦除（防止误操作导致设备故障）");
             // userdata / metadata / frp / cache / misc / ddr etc.: allowed, but RequireConfirm(partition) is required
         }
 
@@ -174,7 +174,7 @@ namespace WpfApp1
             var match = Regex.Match(trimmed, @"^COM(?<n>[1-9]\d{0,2})$",
                 RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
             if (!match.Success)
-                throw new InvalidOperationException("9008 端口格式非法：只允许 COM1 到 COM999。");
+                throw new InvalidOperationException("9008 端口格式非法：只允许 COM1 到 COM999");
             return "COM" + match.Groups["n"].Value;
         }
 
@@ -219,11 +219,11 @@ namespace WpfApp1
             if (!DedicatedAppOperations.TryGetValue(operation, out var expected))
                 throw new InvalidOperationException($"未登记的专用应用操作: {operation}");
             if (tokens.Count < expected.Length)
-                throw new InvalidOperationException($"专用应用操作 {operation} 命令不完整，已拒绝。");
+                throw new InvalidOperationException($"专用应用操作 {operation} 命令不完整，已拒绝");
             for (var i = 0; i < expected.Length; i++)
             {
                 if (!tokens[i].Equals(expected[i], StringComparison.OrdinalIgnoreCase))
-                    throw new InvalidOperationException($"专用应用操作 {operation} 命令前缀不符，已拒绝。");
+                    throw new InvalidOperationException($"专用应用操作 {operation} 命令前缀不符，已拒绝");
             }
         }
 
@@ -251,9 +251,9 @@ namespace WpfApp1
             IReadOnlyList<PartitionEntry> deviceTable)
         {
             if (requested.Count == 0)
-                throw new InvalidOperationException("没有可校验的分区。");
+                throw new InvalidOperationException("没有可校验的分区");
             if (deviceTable == null || deviceTable.Count == 0)
-                throw new InvalidOperationException("设备分区表为空，拒绝盲写/盲擦。");
+                throw new InvalidOperationException("设备分区表为空，拒绝盲写/盲擦");
 
             var duplicates = requested
                 .GroupBy(p => p.Name, StringComparer.OrdinalIgnoreCase)
@@ -261,20 +261,20 @@ namespace WpfApp1
                 .Select(g => g.Key)
                 .ToList();
             if (duplicates.Count > 0)
-                throw new InvalidOperationException($"分区列表中包含重复项: {string.Join(", ", duplicates)}。");
+                throw new InvalidOperationException($"分区列表中包含重复项：{string.Join(", ", duplicates)}");
 
             foreach (var part in requested)
             {
                 if (part.FirstLBA == 0)
-                    throw new InvalidOperationException($"分区 {part.Name} 的起始 LBA 为 0，拒绝覆盖 GPT。");
+                    throw new InvalidOperationException($"分区 {part.Name} 的起始 LBA 为 0，拒绝覆盖 GPT");
 
                 var matches = deviceTable
                     .Where(p => p.Name.Equals(part.Name, StringComparison.OrdinalIgnoreCase))
                     .ToList();
                 if (matches.Count == 0)
-                    throw new InvalidOperationException($"分区 {part.Name} 不存在于设备 GPT，已拒绝操作。");
+                    throw new InvalidOperationException($"分区 {part.Name} 不存在于设备 GPT，已拒绝操作");
                 if (matches.Count > 1)
-                    throw new InvalidOperationException($"分区 {part.Name} 在设备 GPT 中匹配到多个条目，已拒绝操作。");
+                    throw new InvalidOperationException($"分区 {part.Name} 在设备 GPT 中匹配到多个条目，已拒绝操作");
 
                 var actual = matches[0];
                 if (actual.Lun != part.Lun ||
@@ -285,7 +285,7 @@ namespace WpfApp1
                     throw new InvalidOperationException(
                         $"分区 {part.Name} 的 LUN/LBA/容量与设备 GPT 不一致" +
                         $"（请求 LUN{part.Lun} {part.FirstLBA}-{part.LastLBA}/{part.SizeBytes}B，" +
-                        $"实际 LUN{actual.Lun} {actual.FirstLBA}-{actual.LastLBA}/{actual.SizeBytes}B），已拒绝操作。");
+                        $"实际 LUN{actual.Lun} {actual.FirstLBA}-{actual.LastLBA}/{actual.SizeBytes}B），已拒绝操作");
                 }
             }
         }
@@ -297,25 +297,25 @@ namespace WpfApp1
                 ? c.GetString()
                 : "";
             if (!string.Equals(got?.Trim(), expected, StringComparison.Ordinal))
-                throw new InvalidOperationException($"未通过破坏性操作确认：需要输入确认词「{expected}」才能执行（已阻止）。");
+                throw new InvalidOperationException($"未通过破坏性操作确认：需要输入确认词「{expected}」才能执行（已阻止）");
         }
 
         /// <summary>
         /// Unified safety gate for raw cmd.exec. Direct adb/fastboot access from the frontend and the MCP exec_command share this entry,
         /// so the partition allow-list and confirm-word checks in dedicated bridge methods cannot be bypassed.
         /// </summary>
-        internal static void GuardExecCommand(string executableName, IReadOnlyList<string> arguments, JsonElement request)
+        internal static void GuardExecCommand(string executableName, IReadOnlyList<string> arguments, JsonElement request, string? workingDirectory = null)
         {
             var name = Path.GetFileNameWithoutExtension(Path.GetFileName(executableName));
             if (name.Equals("fh_loader", StringComparison.OrdinalIgnoreCase))
             {
                 throw new InvalidOperationException(
-                    "已阻止直接调用 fh_loader：该工具只能由 EDL 专用桥接内部使用，禁止通过 cmd.exec 传入原始参数。");
+                    "已阻止直接调用 fh_loader：该工具只能由 EDL 专用功能内部使用，禁止通过 cmd.exec 传入原始参数");
             }
 
             if (name.Equals("fastboot", StringComparison.OrdinalIgnoreCase))
             {
-                GuardFastbootArguments(arguments, request);
+                GuardFastbootArguments(arguments, request, workingDirectory);
                 return;
             }
 
@@ -336,7 +336,7 @@ namespace WpfApp1
                 if (IsBlockedAdbInstallRestoreVerb(arguments))
                 {
                     throw new InvalidOperationException(
-                        "已阻止原始 adb install 家族 / uninstall / restore：请使用专用安装入口（后端会校验本地文件与确认词）。");
+                        "已阻止原始 adb install 家族 / uninstall / restore：请使用专用安装入口（程序会校验本地文件与确认词）");
                 }
 
                 var pullIndex = FindArgument(arguments, "pull");
@@ -372,14 +372,14 @@ namespace WpfApp1
                 !string.Equals(arguments[0].Trim(), "/f", StringComparison.OrdinalIgnoreCase) ||
                 !string.Equals(arguments[1].Trim(), "/im", StringComparison.OrdinalIgnoreCase))
             {
-                throw new InvalidOperationException("已阻止 taskkill：仅允许 taskkill /f /im scrcpy.exe 或 scrcpy-server.exe。");
+                throw new InvalidOperationException("已阻止 taskkill：仅允许 taskkill /f /im scrcpy.exe 或 scrcpy-server.exe");
             }
 
             var image = arguments[2].Trim();
             if (!image.Equals("scrcpy.exe", StringComparison.OrdinalIgnoreCase) &&
                 !image.Equals("scrcpy-server.exe", StringComparison.OrdinalIgnoreCase))
             {
-                throw new InvalidOperationException($"已阻止 taskkill：不允许结束进程 {image}。");
+                throw new InvalidOperationException($"已阻止 taskkill：不允许结束外部程序 {image}");
             }
         }
 
@@ -389,54 +389,140 @@ namespace WpfApp1
             if (arguments.Count != 1 || string.IsNullOrWhiteSpace(arguments[0]) ||
                 !Directory.Exists(arguments[0]))
             {
-                throw new InvalidOperationException("已阻止 explorer：仅允许打开一个已存在的本地目录。");
+                throw new InvalidOperationException("已阻止 explorer：仅允许打开一个已存在的本地目录");
             }
         }
 
-        private static void GuardFastbootArguments(IReadOnlyList<string> arguments, JsonElement request)
+        private static readonly string[] DestructiveFastbootVerbs =
         {
-            // fastboot accepts both "--set-active=a" and "set_active a"; cover the equals form too,
-            // otherwise a raw cmd.exec caller could switch slots without the SWITCH-SLOT gate.
-            var setActiveEq = arguments.FirstOrDefault(a =>
-                a.StartsWith("--set-active=", StringComparison.OrdinalIgnoreCase));
-            if (setActiveEq != null)
-            {
-                ValidateFastbootSlot(setActiveEq[(setActiveEq.IndexOf('=') + 1)..]);
-                RequireConfirm(request, "SWITCH-SLOT");
-                return;
-            }
+            "flash", "flash:raw", "erase", "flashing", "oem", "format", "formatall", "flashall",
+            "update", "-w", "wipe", "delete-logical-partition", "create-logical-partition",
+            "set_active"
+        };
 
-            var verbIndex = FindArgument(arguments,
-                "flash", "flash:raw", "erase", "flashing", "oem", "format", "formatall", "flashall",
-                "update", "-w", "wipe", "delete-logical-partition", "create-logical-partition",
-                "set_active");
+        private static readonly HashSet<string> FastbootValueOptions = new(StringComparer.OrdinalIgnoreCase)
+        {
+            "-s", "--slot", "-S", "--base", "--page-size", "--header-version", "--os-version",
+            "--os-patch-level", "--kernel-offset", "--ramdisk-offset", "--tags-offset",
+            "--dtb-offset", "--cmdline"
+        };
+
+        /// <summary>Parses one `fastboot flash[:raw] partition image` command into its partition and local image path.</summary>
+        private static (string Partition, string ImagePath) ParseFastbootFlashTarget(List<string> effective, int verbIndex)
+        {
+            var positional = new List<string>();
+            for (var i = verbIndex + 1; i < effective.Count; i++)
+            {
+                var token = effective[i].Trim();
+                if (token.StartsWith("-", StringComparison.Ordinal))
+                {
+                    if (!token.Contains('=') && FastbootValueOptions.Contains(token))
+                        i++;
+                    continue;
+                }
+                positional.Add(token);
+            }
+            if (positional.Count < 1 || string.IsNullOrWhiteSpace(positional[0]))
+                throw new InvalidOperationException("fastboot flash 缺少目标分区");
+            if (positional.Count < 2 || string.IsNullOrWhiteSpace(positional[1]))
+                throw new InvalidOperationException("fastboot flash 缺少本地镜像文件");
+            if (positional.Count > 2)
+                throw new InvalidOperationException("fastboot flash 参数数量异常，已拒绝执行");
+            return (positional[0], positional[1]);
+        }
+
+        /// <summary>Returns flash target/image pairs for a raw cmd.exec fastboot argument list (empty if not a flash command).</summary>
+        internal static List<(string Partition, string ImagePath)> GetFastbootFlashTargets(IReadOnlyList<string> arguments)
+        {
+            var effective = new List<string>(arguments.Count);
+            for (var i = 0; i < arguments.Count; i++)
+            {
+                var token = (arguments[i] ?? "").Trim();
+                if (token.StartsWith("--set-active=", StringComparison.OrdinalIgnoreCase)) continue;
+                if (token.Equals("--set-active", StringComparison.OrdinalIgnoreCase)) { i++; continue; }
+                effective.Add(arguments[i]);
+            }
+            var verbIndex = FindArgument(effective, DestructiveFastbootVerbs);
+            if (verbIndex < 0) return new();
+            var verb = effective[verbIndex].Trim().ToLowerInvariant();
+            if (verb != "flash" && verb != "flash:raw") return new();
+            var target = ParseFastbootFlashTarget(effective, verbIndex);
+            return new() { target };
+        }
+
+        private static void GuardFastbootArguments(IReadOnlyList<string> arguments, JsonElement request, string? workingDirectory = null)
+        {
+            // fastboot accepts both "--set-active=a" and "--set-active a"; cover both
+            // forms, and keep scanning the remaining arguments so a combined invocation
+            // cannot use SWITCH-SLOT to skip the flash/erase gates.
+            var sawSetActive = false;
+            var effective = new List<string>(arguments.Count);
+            for (var i = 0; i < arguments.Count; i++)
+            {
+                var token = arguments[i].Trim();
+                if (token.StartsWith("--set-active=", StringComparison.OrdinalIgnoreCase))
+                {
+                    ValidateFastbootSlot(token[(token.IndexOf('=') + 1)..]);
+                    sawSetActive = true;
+                    continue;
+                }
+                if (token.Equals("--set-active", StringComparison.OrdinalIgnoreCase))
+                {
+                    var next = i + 1 < arguments.Count ? arguments[i + 1] : null;
+                    ValidateFastbootSlot(next);
+                    sawSetActive = true;
+                    i++;
+                    continue;
+                }
+                effective.Add(arguments[i]);
+            }
+            if (sawSetActive)
+                RequireConfirm(request, "SWITCH-SLOT");
+
+            var verbIndex = FindArgument(effective, DestructiveFastbootVerbs);
             if (verbIndex < 0) return;
 
-            var verb = arguments[verbIndex].Trim().ToLowerInvariant();
+            var verb = effective[verbIndex].Trim().ToLowerInvariant();
+            // fastboot executes a single command per invocation. Reject any additional
+            // destructive verb after it instead of validating only the first one, so a
+            // combined argv cannot smuggle a second flash/erase/wipe past its own gate.
+            var extraScanFrom = verb is "oem" or "flashing" ? verbIndex + 2 : verbIndex + 1;
+            for (var i = extraScanFrom; i < effective.Count; i++)
+            {
+                var token = effective[i].Trim().ToLowerInvariant();
+                if (DestructiveFastbootVerbs.Contains(token))
+                    throw new InvalidOperationException(
+                        $"fastboot 命令包含额外的破坏性动作 {token}，已拒绝组合命令；请一次只执行一个动作");
+            }
             switch (verb)
             {
                 case "flash":
                 case "flash:raw":
                 {
-                    var partition = FirstValueAfter(arguments, verbIndex);
-                    if (string.IsNullOrWhiteSpace(partition))
-                        throw new InvalidOperationException("fastboot flash 缺少目标分区。");
+                    var (partition, imagePath) = ParseFastbootFlashTarget(effective, verbIndex);
                     GuardPartitionWrite(partition);
+                    // Raw cmd.exec fastboot writes must point at a real, regular, non-empty
+                    // local image; existence/link/capacity checks happen before the gate is
+                    // acquired in ExecAsync.
+                    var resolvedImage = Path.IsPathRooted(imagePath) || string.IsNullOrWhiteSpace(workingDirectory)
+                        ? imagePath
+                        : Path.Combine(workingDirectory, imagePath);
+                    BridgePathPolicy.EnsureRegularFile(resolvedImage, "image");
                     RequireConfirm(request, "FLASH-BOOT");
                     break;
                 }
                 case "erase":
                 {
-                    var partition = FirstValueAfter(arguments, verbIndex);
+                    var partition = FirstValueAfter(effective, verbIndex);
                     if (string.IsNullOrWhiteSpace(partition))
-                        throw new InvalidOperationException("fastboot erase 缺少目标分区。");
+                        throw new InvalidOperationException("fastboot erase 缺少目标分区");
                     GuardPartitionErase(partition);
                     RequireConfirm(request, "ERASE");
                     break;
                 }
                 case "flashing":
                 {
-                    var action = FirstValueAfter(arguments, verbIndex)?.ToLowerInvariant() ?? "";
+                    var action = FirstValueAfter(effective, verbIndex)?.ToLowerInvariant() ?? "";
                     if (action == "unlock") RequireConfirm(request, "BL-UNLOCK");
                     else if (action == "lock") RequireConfirm(request, "BL-LOCK");
                     else throw new InvalidOperationException($"不支持的 fastboot flashing 子命令: {action}");
@@ -444,7 +530,7 @@ namespace WpfApp1
                 }
                 case "oem":
                 {
-                    var action = FirstValueAfter(arguments, verbIndex)?.ToLowerInvariant() ?? "";
+                    var action = FirstValueAfter(effective, verbIndex)?.ToLowerInvariant() ?? "";
                     switch (action)
                     {
                         case "unlock":
@@ -463,13 +549,13 @@ namespace WpfApp1
                             break;
                         default:
                             throw new InvalidOperationException(
-                                $"已阻止原始 fastboot oem {action} 命令：该厂商子命令未登记为只读操作，必须改用专用桥接功能或显式扩展白名单。");
+                                $"已阻止原始 fastboot oem {action} 命令：该厂商子命令未登记为只读操作，必须改用专用功能或显式扩展白名单");
                     }
                     break;
                 }
                 case "set_active":
                 {
-                    var slot = FirstValueAfter(arguments, verbIndex);
+                    var slot = FirstValueAfter(effective, verbIndex);
                     ValidateFastbootSlot(slot);
                     RequireConfirm(request, "SWITCH-SLOT");
                     break;
@@ -485,7 +571,7 @@ namespace WpfApp1
                 case "delete-logical-partition":
                 case "create-logical-partition":
                     throw new InvalidOperationException(
-                        $"已阻止原始 fastboot {verb} 命令：该操作必须使用专用桥接功能，并在界面上完成确认。");
+                        $"已阻止原始 fastboot {verb} 命令：该操作必须使用专用功能，并在界面上完成确认");
                 default:
                     break;
             }
@@ -495,7 +581,7 @@ namespace WpfApp1
         {
             var normalized = slot?.Trim().ToLowerInvariant();
             if (normalized != "a" && normalized != "b")
-                throw new InvalidOperationException("fastboot set_active 只允许切换到槽位 a 或 b。");
+                throw new InvalidOperationException("fastboot set_active 只允许切换到槽位 a 或 b");
         }
 
         private static bool IsDestructiveAdbShellCommand(string command)
@@ -521,7 +607,7 @@ namespace WpfApp1
                 .Where(a => !a.StartsWith("-", StringComparison.Ordinal))
                 .ToList();
             if (values.Count != 2)
-                throw new InvalidOperationException("adb pull 只接受一个设备源路径和一个本地目标路径，已拒绝。");
+                throw new InvalidOperationException("adb pull 只接受一个设备源路径和一个本地目标路径，已拒绝");
             var remote = values[0];
             BridgePathPolicy.RequireSafeDevicePath(remote, "remote");
 
@@ -539,7 +625,7 @@ namespace WpfApp1
                 .Where(a => !a.StartsWith("-", StringComparison.Ordinal))
                 .ToList();
             if (values.Count != 2)
-                throw new InvalidOperationException("adb push 只接受一个本地源和一个设备目标路径，已拒绝。");
+                throw new InvalidOperationException("adb push 只接受一个本地源和一个设备目标路径，已拒绝");
 
             var remote = values[1];
             BridgePathPolicy.RequireSafeDevicePath(remote, "remote");
@@ -558,13 +644,13 @@ namespace WpfApp1
         private static void GuardAdbShellCommand(string command, JsonElement request)
         {
             if (string.IsNullOrWhiteSpace(command))
-                throw new InvalidOperationException("adb shell 命令为空，已拒绝。");
+                throw new InvalidOperationException("adb shell 命令为空，已拒绝");
 
             // The previous regex-only blocklist could be bypassed with shell syntax
             // (rm -rf /data vs. r\m, variable indirection, etc.). Raw shell now accepts
             // only a small read-only command surface and rejects metacharacters outright.
             if (command.IndexOfAny(new[] { ';', '&', '|', '$', '`', '<', '>', '\r', '\n', '\\' }) >= 0)
-                throw new InvalidOperationException("adb shell 命令包含 shell 控制字符，已拒绝。");
+                throw new InvalidOperationException("adb shell 命令包含 shell 控制字符，已拒绝");
 
             var tokens = command
                 .Split(new[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries)
@@ -572,7 +658,7 @@ namespace WpfApp1
                 .Where(t => t.Length > 0)
                 .ToList();
             if (tokens.Count == 0)
-                throw new InvalidOperationException("adb shell 命令为空，已拒绝。");
+                throw new InvalidOperationException("adb shell 命令为空，已拒绝");
 
             var verb = tokens[0];
             if (ReadOnlyAdbShellVerbs.Contains(verb)) return;
@@ -580,41 +666,41 @@ namespace WpfApp1
             if (verb.Equals("settings", StringComparison.OrdinalIgnoreCase))
             {
                 if (tokens.Count < 2 || !tokens[1].Equals("get", StringComparison.OrdinalIgnoreCase) && !tokens[1].Equals("list", StringComparison.OrdinalIgnoreCase))
-                    throw new InvalidOperationException("adb shell settings 只允许 get/list 查询，已拒绝写入。");
+                    throw new InvalidOperationException("adb shell settings 只允许 get/list 查询，已拒绝写入");
                 return;
             }
 
             if (verb.Equals("wm", StringComparison.OrdinalIgnoreCase))
             {
                 if (tokens.Count < 2 || !tokens[1].Equals("size", StringComparison.OrdinalIgnoreCase) && !tokens[1].Equals("density", StringComparison.OrdinalIgnoreCase))
-                    throw new InvalidOperationException("adb shell wm 只允许查询 size/density，已拒绝修改显示参数。");
+                    throw new InvalidOperationException("adb shell wm 只允许查询 size/density，已拒绝修改显示参数");
                 return;
             }
 
             if (verb.Equals("service", StringComparison.OrdinalIgnoreCase))
             {
                 if (tokens.Count != 2 || !tokens[1].Equals("list", StringComparison.OrdinalIgnoreCase))
-                    throw new InvalidOperationException("adb shell service 只允许 list，已拒绝其他服务操作。");
+                    throw new InvalidOperationException("adb shell service 只允许 list，已拒绝其他服务操作");
                 return;
             }
 
             if (verb.Equals("content", StringComparison.OrdinalIgnoreCase))
             {
                 if (tokens.Count < 2 || !tokens[1].Equals("query", StringComparison.OrdinalIgnoreCase))
-                    throw new InvalidOperationException("adb shell content 只允许 query 查询，已拒绝写入。");
+                    throw new InvalidOperationException("adb shell content 只允许 query 查询，已拒绝写入");
                 return;
             }
 
             if (verb.Equals("pm", StringComparison.OrdinalIgnoreCase))
             {
-                if (tokens.Count < 2) throw new InvalidOperationException("adb shell pm 缺少子命令，已拒绝。");
+                if (tokens.Count < 2) throw new InvalidOperationException("adb shell pm 缺少子命令，已拒绝");
                 var sub = tokens[1].ToLowerInvariant();
                 if (sub is not ("list" or "path" or "dump" or "uninstall"))
-                    throw new InvalidOperationException($"adb shell pm {sub} 未登记为只读/受控命令，已拒绝。");
+                    throw new InvalidOperationException($"adb shell pm {sub} 未登记为只读/受控命令，已拒绝");
                 if (sub == "uninstall")
                 {
                     if (tokens.Count != 3)
-                        throw new InvalidOperationException("adb shell pm uninstall 只接受一个合法包名，已拒绝。");
+                        throw new InvalidOperationException("adb shell pm uninstall 只接受一个合法包名，已拒绝");
                     ValidateAndroidPackageName(tokens[2]);
                     // Uninstall is the only admitted device-write path in this shell surface;
                     // the schema-declared confirm must be enforced on the bridge side as well.
@@ -623,7 +709,7 @@ namespace WpfApp1
                 return;
             }
 
-            throw new InvalidOperationException("adb shell 命令未登记在只读白名单内，已拒绝: " + verb);
+            throw new InvalidOperationException("adb shell 命令未登记在只读白名单内，已拒绝:" + verb);
         }
 
         internal static bool ShouldSerializeDeviceCommand(string executableName, IReadOnlyList<string> arguments)
@@ -636,7 +722,7 @@ namespace WpfApp1
                 return FindArgument(arguments,
                     "flash", "flash:raw", "erase", "flashing", "oem", "format", "formatall", "flashall",
                     "update", "-w", "wipe", "delete-logical-partition", "create-logical-partition",
-                    "reboot", "reboot-bootloader", "set_active", "continue") >= 0 ||
+                    "reboot", "reboot-bootloader", "set_active", "--set-active", "continue") >= 0 ||
                     arguments.Any(a => a.StartsWith("--set-active=", StringComparison.OrdinalIgnoreCase));
             }
 
@@ -703,7 +789,7 @@ namespace WpfApp1
             return -1;
         }
 
-        private static string? FirstValueAfter(IReadOnlyList<string> arguments, int index)
+        private static string? FirstValueAfter(List<string> arguments, int index)
         {
             for (var i = index + 1; i < arguments.Count; i++)
             {
@@ -760,7 +846,7 @@ namespace WpfApp1
             }
 
             if (selected.Count == 0)
-                throw new InvalidOperationException($"提取方案「{scheme}」没有匹配到 payload 中的任何分区，已拒绝执行。");
+                throw new InvalidOperationException($"提取方案「{scheme}」没有匹配到 payload 中的任何分区，已拒绝执行");
             return selected;
         }
 
@@ -947,29 +1033,29 @@ namespace WpfApp1
             // Tier A: both anchors report a project code; compare them strongly.
             if (hasDevice && hasPackage && !packageIds.Any(id => ProjectCodeMatches(id, deviceCode)))
                 throw new InvalidOperationException(
-                    $"机型/项目号不一致：包 {string.Join(", ", packageIds)}，设备 {deviceProject?.Trim()}，已拒绝刷写。");
+                    $"机型/项目号不一致：包 {string.Join(", ", packageIds)}，设备 {deviceProject?.Trim()}，已拒绝刷写");
 
             // A generic package without Projectconfig carries no package-side anchor: an
             // explicit declaration is mandatory even when the device project code is readable.
             if (!hasPackage && !hasExpected)
-                throw new InvalidOperationException("通用包缺少可核对项目号，必须显式指定机型代号（expectedProduct），已拒绝写入引导/系统分区。");
+                throw new InvalidOperationException("通用包缺少可核对项目号，必须显式指定机型代号（expectedProduct），已拒绝写入引导/系统分区");
 
             // The explicit declaration must agree with every anchor that is available.
             if (hasExpected)
             {
                 if (hasPackage && !packageIds.Any(id => ProjectCodeMatches(id, expectedCode)))
                     throw new InvalidOperationException(
-                        $"声明机型 {expectedProduct?.Trim()} 与包内项目号 {string.Join(", ", packageIds)} 不一致，已拒绝刷写。");
+                        $"声明机型 {expectedProduct?.Trim()} 与包内项目号 {string.Join(", ", packageIds)} 不一致，已拒绝刷写");
                 if (hasDevice && !ProjectCodeMatches(expectedCode, deviceCode))
                     throw new InvalidOperationException(
-                        $"声明机型 {expectedProduct?.Trim()} 与设备机型 {deviceProject?.Trim()} 不一致，已拒绝刷写。");
+                        $"声明机型 {expectedProduct?.Trim()} 与设备机型 {deviceProject?.Trim()} 不一致，已拒绝刷写");
             }
 
             // Tier B/C: without a readable device anchor, an explicit declaration is mandatory.
             if (!hasDevice)
             {
                 if (!hasExpected)
-                    throw new InvalidOperationException("无法确认机型，请显式指定机型代号（expectedProduct），已拒绝写入引导/系统分区。");
+                    throw new InvalidOperationException("无法确认机型，请显式指定机型代号（expectedProduct），已拒绝写入引导/系统分区");
                 // Rescue path: device super/build.prop could not be read (bricked/blank super);
                 // the explicit declaration is the only anchor and the caller owns that decision.
                 humanResponsible = true;
@@ -1019,7 +1105,7 @@ namespace WpfApp1
             var state = match.Success ? match.Groups[1].Value.Trim().ToLowerInvariant() : "";
             if (!state.Equals("yes", StringComparison.Ordinal))
                 throw new InvalidOperationException(
-                    $"设备 Bootloader 未确认解锁（getvar unlocked 返回 {(string.IsNullOrEmpty(state) ? "空/未知" : state)}），已拒绝刷写");
+                    $"设备 Bootloader 未确认解锁（getvar unlocked 返回 {(string.IsNullOrEmpty(state) ?"空/未知" : state)}），已拒绝刷写");
         }
 
         /// <summary>
@@ -1039,18 +1125,18 @@ namespace WpfApp1
             if (tokens.Any(t => !allowedTokens.Contains(t, StringComparer.Ordinal)))
                 throw new InvalidOperationException($"确认词含无法识别的令牌: {string.Join("+", tokens)}");
             if (!tokens.Contains("XIAOMI-FLASH", StringComparer.Ordinal))
-                throw new InvalidOperationException("未通过破坏性操作确认：需要输入确认词「XIAOMI-FLASH」才能执行（已阻止）。");
+                throw new InvalidOperationException("未通过破坏性操作确认：需要输入确认词「XIAOMI-FLASH」才能执行（已阻止）");
             var hasWipe = tokens.Any(t => t.Equals("WIPE-DATA", StringComparison.Ordinal));
             if (clearData != hasWipe)
                 throw new InvalidOperationException(clearData
-                    ? "清除数据刷机确认词必须包含「WIPE-DATA」，已阻止。"
-                    : "确认词包含「WIPE-DATA」但未申请清除数据，已阻止。");
+                    ? "清除数据刷机确认词必须包含「WIPE-DATA」，已阻止"
+                    : "确认词包含「WIPE-DATA」但未申请清除数据，已阻止");
             var hasBlLock = tokens.Any(t => t.Equals("BL-LOCK", StringComparison.Ordinal));
             var hasArbOverride = tokens.Any(t => t.Equals("SKIP-ARB-CHECK", StringComparison.Ordinal));
             if (lockBl != hasBlLock)
                 throw new InvalidOperationException(lockBl
-                    ? "回锁操作确认词必须包含「BL-LOCK」，已阻止。"
-                    : "确认词包含「BL-LOCK」但未申请回锁，已阻止。");
+                    ? "回锁操作确认词必须包含「BL-LOCK」，已阻止"
+                    : "确认词包含「BL-LOCK」但未申请回锁，已阻止");
             skipArbCheck = hasArbOverride;
         }
 

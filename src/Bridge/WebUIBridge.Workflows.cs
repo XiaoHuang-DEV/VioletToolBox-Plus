@@ -65,7 +65,7 @@ namespace WpfApp1
 
             var ext = Path.GetExtension(file).ToLowerInvariant();
             string? extractPath;
-            LogEvent("edl", "info", $"已选择加密包: {Path.GetFileName(file)}，开始解密...");
+            LogEvent("edl", "info", $"已选择加密包: {Path.GetFileName(file)}，开始解密");
             if (ext == ".ops")
             {
                 extractPath = await Task.Run(() => new OpsDecryptor(m => LogEvent("edl", "info", m)).Decrypt(file));
@@ -200,7 +200,7 @@ namespace WpfApp1
                         simg2imgPath = Path.Combine(toolsDir, "simg2img.exe");
                 }
                 if (!File.Exists(simg2imgPath))
-                    throw new InvalidOperationException("simg2img.exe 不存在，无法合并 super 分段镜像。");
+                    throw new InvalidOperationException("simg2img.exe 不存在，无法合并 super 分段镜像");
 
                 var workDir = imagesPath ?? extractPath;
                 LogEvent("edl", "info", $"找到 {superFiles.Count} 个 super 分段镜像");
@@ -227,7 +227,7 @@ namespace WpfApp1
                 }
 
                 var args = string.Join(" ", renamedFiles.Select(f => $"\"{f}\"")) + $" \"{superOutputPath}\"";
-                LogEvent("edl", "info", "使用 simg2img 合并 super 镜像...");
+                LogEvent("edl", "info", "使用 simg2img 合并 super 镜像");
                 var (code, out_, err) = await RunProcessAsync(simg2imgPath, args, workDir);
                 if (code != 0 || !File.Exists(superOutputPath) || new FileInfo(superOutputPath).Length == 0)
                 {
@@ -239,7 +239,7 @@ namespace WpfApp1
             }
             catch (Exception ex)
             {
-                LogEvent("edl", "error", "super 合并失败: " + ex.Message);
+                LogEvent("edl", "error", "super 合并失败:" + ex.Message);
                 throw;
             }
         }
@@ -287,9 +287,9 @@ namespace WpfApp1
                     await DeviceOperationGate.WaitAsync(ct);
                     gateAcquired = true;
                     bool startConfirmed = await WaitRepairConfirmAsync(
-                        $"即将为 {brand} / {series} / {device} 生成并刷入空 Super。\n" +
-                        "该操作会改写 super 分区，设备将暂时无法正常启动。\n" +
-                        "请确认机型、售后包和电量后继续。", ct);
+                        $"即将为 {brand} / {series} / {device} 生成并刷入空 Super\n" +
+                        "该操作会改写 super 分区，设备将暂时无法正常启动\n" +
+                        "请确认机型、售后包和电量后继续", ct);
                     if (!startConfirmed)
                     {
                         LogEvent("repair", "warn", "用户取消，未写入设备");
@@ -297,7 +297,7 @@ namespace WpfApp1
                         return;
                     }
 
-                    LogEvent("repair", "info", $"[{brand} / {series} / {device}] 正在查询最新售后包...");
+                    LogEvent("repair", "info", $"[{brand} / {series} / {device}] 正在查询最新售后包");
 
                     // 1) Fetch the version list (same rom-api as the legacy ResolveLatestSuperRepairPackageAsync)
                     var versionsJson = await GetBoundedStringAsync(
@@ -337,19 +337,26 @@ namespace WpfApp1
 
                         // 3) Extract the cloud after-sales package (version_info.txt + super_def*.json + super_meta*.raw)
                         var svc = new CloudSuperPackageService();
-                        LogEvent("repair", "info", "正在读取云端售后包中的 Super 定义...");
+                        LogEvent("repair", "info", "正在读取云端售后包中的 Super 定义");
                         var pkgContent = await svc.ExtractAsync(package,
                             msg => LogEvent("repair", "info", msg), ct);
                         cloudWorkDir = pkgContent.WorkingDirectory;
 
                         // 4) Select super_def by NV ID and parse the LP metadata
-                        LogEvent("repair", "info", $"正在按 NV ID {pkgContent.VersionInfo.NvId} 解析原厂 LP metadata...");
+                        LogEvent("repair", "info", $"正在按 NV ID {pkgContent.VersionInfo.NvId} 解析原厂 LP metadata");
                         var analysis = AnalyzeDefinitionForNvBridge(pkgContent.DefinitionPaths, pkgContent.VersionInfo.NvId);
 
                         // 5) Bootloader Fastboot preflight; if the Super size mismatches -> suspend on repair.confirm
                         var fastboot = new FastbootService();
                         var inspection = await fastboot.EnsureBootloaderAsync(
                             msg => LogEvent("repair", "info", msg), ct);
+                        // Fail-closed product binding before generating or writing anything:
+                        // the cloud package model code must equal `fastboot getvar product`.
+                        VerifyOugaProductBinding(
+                            new[] { "super" }, device,
+                            !string.IsNullOrWhiteSpace(inspection.Product) && inspection.Product != "未知",
+                            "product:" + inspection.Product);
+                        LogEvent("repair", "info", $"机型核对通过: {device}");
                         if (analysis.SuperBlockDevice.Size > long.MaxValue)
                             throw new InvalidOperationException($"云端定义的 Super 容量超出支持范围: {analysis.SuperBlockDevice.Size}");
                         if (inspection.SuperSize > long.MaxValue)
@@ -360,7 +367,7 @@ namespace WpfApp1
                         if (deviceSuperSize == 0 || deviceSuperSize != cloudSuperSize)
                         {
                             string reported = deviceSuperSize == 0 ? "未提供" : $"0x{deviceSuperSize:X}";
-                            string message = $"设备 Super={reported}，云端定义=0x{cloudSuperSize:X}，容量不一致。请确认所选机型 {device} 无误后继续。";
+                            string message = $"设备 Super={reported}，云端定义=0x{cloudSuperSize:X}，容量不一致；请确认所选机型 {device} 无误后继续";
                             LogEvent("repair", "warn", message);
                             exemption = new SuperSizeExemption(
                                 confirmWord,
@@ -369,11 +376,11 @@ namespace WpfApp1
                                 (ulong)deviceSuperSize);
                             if (!exemption.IsValid)
                             {
-                                LogEvent("repair", "warn", "Super 容量不一致且未提供有效的 SUPER-MISMATCH 强确认词，已阻止刷写。");
+                                LogEvent("repair", "warn", "Super 容量不一致且未提供有效的 SUPER-MISMATCH 强确认词，已阻止刷写");
                                 PushEventSafe("repair.done", new { ok = false, error = "Super 容量不一致，未通过强确认豁免，未写入设备", operation = repairTail.Operation, epoch = repairTail.Epoch });
                                 return;
                             }
-                            LogEvent("repair", "warn", $"Super 容量豁免已审计：机型 {exemption.Model}，镜像 0x{exemption.ImageSize:X}，设备 0x{exemption.DeviceSuperSize:X}，确认词 {SuperSizeExemption.RequiredConfirmWord}。");
+                            LogEvent("repair", "warn", $"Super 容量豁免已审计：机型 {exemption.Model}，镜像 0x{exemption.ImageSize:X}，设备 0x{exemption.DeviceSuperSize:X}，确认词 {SuperSizeExemption.RequiredConfirmWord}");
                         }
 
                         // 6) Generate an empty super
@@ -390,7 +397,7 @@ namespace WpfApp1
                             outputPath = SafePath.ValidateNewOutputFile(outputPath, "outputPath");
                         else if (File.Exists(outputPath))
                             throw new InvalidOperationException($"目标文件已存在，拒绝静默覆盖：{System.IO.Path.GetFileName(outputPath)}");
-                        LogEvent("repair", "info", "正在生成并回读校验空 Super...");
+                        LogEvent("repair", "info", "正在生成并回读校验空 Super");
                         // Scheduler token stays None, mirroring RunDetachedBodyAsync: a
                         // cancelled slot token must not skip this delegate before it runs,
                         // and no callback is registered against a source that the finally
@@ -406,7 +413,7 @@ namespace WpfApp1
 
                         // 7) Preflight + flash
                         var preflight = await fastboot.PreflightAsync(verification.SuperSize, ct, exemption);
-                        LogEvent("repair", "info", "正在刷入 Super，请勿断开数据线...");
+                        LogEvent("repair", "info", "正在刷入 Super，请勿断开数据线");
                         await fastboot.FlashSuperAsync(preflight, outputPath, ct, exemption);
                         LogEvent("repair", "success", "重置 Super 完成，您现在可以正常线刷了");
                         PushEventSafe("repair.done", new { ok = true, outputPath, operation = repairTail.Operation, epoch = repairTail.Epoch });
@@ -419,7 +426,7 @@ namespace WpfApp1
                 }
                 catch (Exception ex)
                 {
-                    LogEvent("repair", "error", "脱机修补失败: " + ex);
+                    LogEvent("repair", "error", "脱机修补失败:" + ex);
                     PushEventSafe("repair.done", new { ok = false, error = BridgeErrorText.Sanitize(ex.Message), operation = repairTail.Operation, epoch = repairTail.Epoch });
                 }
                 finally
@@ -487,9 +494,9 @@ namespace WpfApp1
             TaskCompletionSource<bool>? tcs;
             lock (_confirmLock) _repairConfirmTcsMap.TryGetValue(requestId, out tcs);
             if (tcs == null)
-                return new { ok = false, error = "确认请求已过期或不存在，请等待后端重新发起确认。" };
+                return new { ok = false, error = "确认请求已过期或不存在，请等待重新发起确认" };
             if (!tcs.TrySetResult(allow))
-                return new { ok = false, error = "确认请求已被处理。" };
+                return new { ok = false, error = "确认请求已被处理" };
             return new { ok = true };
         }
 
@@ -653,7 +660,7 @@ namespace WpfApp1
                 {
                     var candidate = (n.GetString() ?? "").Trim();
                     if (string.IsNullOrEmpty(candidate))
-                        throw new InvalidOperationException("条目名不能为空，已拒绝。");
+                        throw new InvalidOperationException("条目名不能为空，已拒绝");
                     entries.Add(candidate);
                 }
             }
@@ -663,7 +670,7 @@ namespace WpfApp1
                 {
                     var candidate = (n.GetString() ?? "").Trim();
                     if (string.IsNullOrEmpty(candidate))
-                        throw new InvalidOperationException("分区名不能为空，已拒绝。");
+                        throw new InvalidOperationException("分区名不能为空，已拒绝");
                     names.Add(SafePath.ValidatePartitionName(candidate));
                 }
             }
@@ -719,7 +726,7 @@ namespace WpfApp1
                 catch (Exception ex)
                 {
                     CleanupNewlyCreatedFiles(outDir, preExistingFiles, outDirIsDefault);
-                    LogEvent("payload", "error", "导出失败: " + ex);
+                    LogEvent("payload", "error", "导出失败:" + ex);
                     PushEventSafe("payload.done", new { ok = false, error = BridgeErrorText.Sanitize(ex.Message), operationId, operation = payloadTail.Operation, epoch = payloadTail.Epoch });
                 }
                 finally
@@ -748,7 +755,7 @@ namespace WpfApp1
             CancellationToken ct)
         {
             var entries = await ZipStoredEntryLocator.TryListEntriesAsync(source, ct);
-            if (entries is null) throw new InvalidOperationException("输入不是 ZIP 文件，无法按条目导出。");
+            if (entries is null) throw new InvalidOperationException("输入不是 ZIP 文件，无法按条目导出");
 
             var byName = entries.ToDictionary(e => e.Name, StringComparer.Ordinal);
             foreach (var requestedName in requested)
@@ -787,7 +794,7 @@ namespace WpfApp1
             }
             catch (Exception ex)
             {
-                LogEvent("payload", "warn", "半成品清理失败: " + ex.Message);
+                LogEvent("payload", "warn", "半成品清理失败:" + ex.Message);
             }
         }
 
@@ -887,7 +894,7 @@ namespace WpfApp1
                 }
                 catch (Exception ex)
                 {
-                    LogEvent("ouga", "error", "解包失败: " + ex);
+                    LogEvent("ouga", "error", "解包失败:" + ex);
                     CleanupNewlyCreatedFiles(outDir, preExisting, true);
                     PushEventSafe("ouga.done", new { ok = false, error = BridgeErrorText.Sanitize(ex.Message), operationId, operation = ougaTail.Operation, epoch = ougaTail.Epoch });
                 }
@@ -919,24 +926,20 @@ namespace WpfApp1
             var expectedProduct = Str(args, "expectedProduct", "").Trim();
 
             // OUGA-10/11: explicit after-sales mode tri-state (fb / fbd / brick). The
-            // frontend picks one explicitly; the backend dispatches on it instead of
-            // inferring a mode from an unchecked legacy flag. Legacy booleans are only
-            // accepted when the explicit mode is absent, and conflicting inputs are rejected.
+            // frontend picks one explicitly and mirrors it in the legacy booleans; conflicts
+            // reject before any device work, while legacy booleans remain valid when the
+            // explicit mode is omitted.
             var aftersalesMode = Str(args, "aftersalesMode", "").Trim().ToLowerInvariant();
-            if (!string.IsNullOrEmpty(aftersalesMode))
-            {
-                if (aftersalesMode is not ("fb" or "fbd" or "brick"))
-                    throw new InvalidOperationException("aftersalesMode 仅允许 fb / fbd / brick");
-                fbdMode = aftersalesMode == "fbd" || aftersalesMode == "brick";
-                autoBrickRecovery = aftersalesMode == "brick";
-                autoReboot = autoBrickRecovery || autoReboot;
-            }
-            else if (autoBrickRecovery)
-            {
-                // Legacy payload: auto-brick implies FBD + auto reboot.
-                fbdMode = true;
-                autoReboot = true;
-            }
+            var hasExplicitFbdMode = args.TryGetProperty("fbdMode", out var fbdModeArg) &&
+                fbdModeArg.ValueKind is JsonValueKind.True or JsonValueKind.False;
+            var hasExplicitAutoBrickRecovery = args.TryGetProperty("autoBrickRecovery", out var autoBrickArg) &&
+                autoBrickArg.ValueKind is JsonValueKind.True or JsonValueKind.False;
+            var resolvedAfterSales = OugaAfterSalesModePolicy.Resolve(
+                aftersalesMode, fbdMode, autoBrickRecovery, autoReboot,
+                hasExplicitFbdMode, hasExplicitAutoBrickRecovery);
+            fbdMode = resolvedAfterSales.FbdMode;
+            autoBrickRecovery = resolvedAfterSales.AutoBrickRecovery;
+            autoReboot = resolvedAfterSales.AutoReboot;
 
             var partitions = new List<(string Name, string File)>();
             if (args.TryGetProperty("partitions", out var pa) && pa.ValueKind == JsonValueKind.Array)
@@ -1011,6 +1014,7 @@ namespace WpfApp1
                     await DeviceOperationGate.WaitAsync(ct);
                     gateAcquired = true;
                     if (!File.Exists(FastbootExe)) throw new InvalidOperationException("未找到 platform-tools\\fastboot.exe");
+                    VerifyPackageIntegrity(packageRoot);
 
                     // Device detection
                     var (dcode, dout, _) = await RunProcessAsync(FastbootExe, "devices", timeoutSeconds: 20, cancellationToken: ct);
@@ -1029,7 +1033,7 @@ namespace WpfApp1
                     var slotMatch = Regex.Match(slotOut, @"current-slot:\s*([ab])", RegexOptions.IgnoreCase);
                     var slot = slotMatch.Success ? slotMatch.Groups[1].Value : "";
                     if (string.IsNullOrEmpty(slot))
-                        throw new InvalidOperationException("无法确认当前槽位（current-slot 非 a/b）：本工具仅支持 A/B 槽位设备，已安全终止（未刷写任何分区）。");
+                        throw new InvalidOperationException("无法确认当前槽位（current-slot 非 a/b）：本工具仅支持 A/B 槽位设备，已安全终止（未刷写任何分区）");
                     LogEvent("ouga", "info", $"当前槽位: {slot}");
 
                     // Fail-closed bootloader state, same contract as the Xiaomi path: only an
@@ -1056,9 +1060,9 @@ namespace WpfApp1
                     bool isForce = mode.Equals("Force", StringComparison.OrdinalIgnoreCase);
                     bool isPure = mode.Equals("PureFastbootd", StringComparison.OrdinalIgnoreCase);
                     bool isAb = mode.Equals("Ab", StringComparison.OrdinalIgnoreCase);
-                    string modeLabel = isForce ? "强力线刷（修复Super）" :
-                        isPure ? "纯FBD模式" :
-                        isAb ? "A/B分区刷入" : "正常模式";
+                    string modeLabel = isForce ? "强制线刷（修复 Super）" :
+                        isPure ? "纯 FastbootD 模式" :
+                        isAb ? "A/B 分区刷入" : "正常模式";
                     LogEvent("ouga", "info", $"线刷模式：{modeLabel}");
 
                     // Slot policy matches upstream: Normal keeps the current slot, Force
@@ -1075,7 +1079,7 @@ namespace WpfApp1
                     {
                         fbdMode = true;
                         autoReboot = true;
-                        LogEvent("ouga", "warn", "自动救砖模式：强制 FastbootD 流程，刷完自动重启");
+                        LogEvent("ouga", "warn", "自动恢复模式：强制 FastbootD 流程，刷完自动重启");
                     }
                     else if (fbdMode)
                     {
@@ -1091,16 +1095,16 @@ namespace WpfApp1
                     var preVars = await ReadFastbootGetvarAsync(serial, "all", ct);
                     var platform = OugaPlatformClassifier.Classify(preVars);
                     if (platform == OugaPlatform.Unknown)
-                        throw new InvalidOperationException("无法判定平台：getvar all 未返回有效信息，已安全终止，不猜测平台。");
+                        throw new InvalidOperationException("无法判定平台：getvar all 未返回有效信息，已安全终止，不猜测平台");
                     if (isPure && platform == OugaPlatform.MediaTek)
-                        throw new InvalidOperationException("检测到联发科(MTK)平台：纯FBD线刷无法修复 MTK 设备，已安全终止（未刷写任何分区）。");
+                        throw new InvalidOperationException("检测到联发科(MTK)平台：纯FBD线刷无法修复 MTK 设备，已安全终止（未刷写任何分区）");
 
                     HashSet<string> available;
                     if (afterSalesFb)
                     {
                         if (await OugaIsFastbootdAsync(serial, ct))
                         {
-                            LogEvent("ouga", "info", "FB 模式：设备当前在 FastbootD，正在切回 Bootloader Fastboot ...");
+                            LogEvent("ouga", "info", "FB 模式：设备当前在 FastbootD，正在切回 Bootloader Fastboot");
                             await RunProcessAsync(FastbootExe, $"-s {serial} reboot bootloader", timeoutSeconds: 30, cancellationToken: ct);
                             serial = await WaitForOugaFastbootModeAsync(serial, requireFastbootd: false, ct);
                         }
@@ -1108,9 +1112,9 @@ namespace WpfApp1
                         var bootVars = await ReadFastbootGetvarAsync(serial, "all", ct);
                         available = OugaPartitionResolver.ParsePartitionNames(bootVars);
                         if (available.Count == 0)
-                            throw new InvalidOperationException("Bootloader Fastboot 未返回分区表（getvar all 无 partition-size 行），已安全终止（未刷写任何分区）。");
+                            throw new InvalidOperationException("Bootloader Fastboot 未返回分区表（getvar all 无 partition-size 行），已安全终止（未刷写任何分区）");
                         LogEvent("ouga", "success",
-                            $"平台判定：{(platform == OugaPlatform.MediaTek ? "MediaTek" : "Qualcomm")}，FB 模式分区表 {available.Count} 项");
+                            $"平台判定：{(platform == OugaPlatform.MediaTek ?"MediaTek" : "Qualcomm")}，FB 模式分区表 {available.Count} 项");
                     }
                     else
                     {
@@ -1121,9 +1125,9 @@ namespace WpfApp1
                         var allVars = await ReadFastbootGetvarAsync(serial, "all", ct);
                         available = OugaPartitionResolver.ParsePartitionNames(allVars);
                         if (available.Count == 0)
-                            throw new InvalidOperationException("FastbootD 未返回分区表（getvar all 无 partition-size 行），已安全终止（未刷写任何分区）。");
+                            throw new InvalidOperationException("FastbootD 未返回分区表（getvar all 无 partition-size 行），已安全终止（未刷写任何分区）");
                         LogEvent("ouga", "success",
-                            $"平台判定：{(platform == OugaPlatform.MediaTek ? "MediaTek" : "Qualcomm")}，FastbootD 分区表 {available.Count} 项");
+                            $"平台判定：{(platform == OugaPlatform.MediaTek ?"MediaTek" : "Qualcomm")}，FastbootD 分区表 {available.Count} 项");
 
                         await CleanupOugaCowPartitionsAsync(serial, allVars, ct);
                     }
@@ -1134,8 +1138,8 @@ namespace WpfApp1
                     {
                         targets = targets.Where(t => IsFbdFlashablePartition(t.Name)).ToList();
                         if (targets.Count == 0)
-                            throw new InvalidOperationException("纯FBD模式：所选分区均非 FastbootD 可刷分区");
-                        LogEvent("ouga", "info", $"纯FBD模式：保留 {targets.Count} 个可刷分区");
+                            throw new InvalidOperationException("纯 FastbootD 模式：所选分区均非 FastbootD 可刷分区");
+                        LogEvent("ouga", "info", $"纯 FastbootD 模式：保留 {targets.Count} 个可刷分区");
                     }
 
                     // OUGA-13: after-sales scattered package Super pre-merge. Without the
@@ -1147,7 +1151,7 @@ namespace WpfApp1
                         var superDef = AfterSalesSuperMarker.FindSuperDef(packageRoot);
                         if (superDef != null)
                         {
-                            LogEvent("ouga", "info", "售后包散包 Super 预合并（super_def）...");
+                            LogEvent("ouga", "info", "售后包散包 Super 预合并（super_def）");
                             var mergeSvc = new SuperMergeService(m => LogEvent("ouga", "info", m));
                             var config = mergeSvc.ParseSuperDefJson(superDef)
                                 ?? throw new InvalidOperationException("super_def.json 解析失败，中止刷写");
@@ -1177,7 +1181,7 @@ namespace WpfApp1
                             .Where(t => !skippedRomPartitions.Contains(t.Name, StringComparer.OrdinalIgnoreCase))
                             .ToList();
                         if (targets.Count == 0)
-                            throw new InvalidOperationException("整包策略跳过全部分区，未执行刷写。");
+                            throw new InvalidOperationException("整包策略跳过全部分区，未执行刷写");
                     }
 
                     if (capacities.Count == 0)
@@ -1195,7 +1199,7 @@ namespace WpfApp1
                     else
                     {
                         if (romPolicy.Blocked)
-                            throw new InvalidOperationException(romPolicy.RejectReason ?? "整包策略拒绝刷写。");
+                            throw new InvalidOperationException(romPolicy.RejectReason ?? "整包策略拒绝刷写");
                     }
 
                     // Force and Pure FBD write the target slot while the current slot stays
@@ -1211,7 +1215,7 @@ namespace WpfApp1
                         var logical = targets.Where(t => IsSuperLogicalPartition(t.Name)).ToList();
                         if (logical.Count > 0)
                         {
-                            LogEvent("ouga", "warn", $"修复Super：逐分区删除并重建 {logical.Count} 个逻辑分区（super 内）...");
+                            LogEvent("ouga", "warn", $"修复Super：逐分区删除并重建 {logical.Count} 个逻辑分区（super 内）");
                             foreach (var (name, file) in logical)
                             {
                                 ct.ThrowIfCancellationRequested();
@@ -1220,8 +1224,8 @@ namespace WpfApp1
                                 if (ct.IsCancellationRequested)
                                 {
                                     throw new InvalidOperationException(
-                                        $"修复Super 已中止：逻辑分区 {name} 已删除，但尚未重建。" +
-                                        "设备可能处于半完成状态，请勿继续刷写；请重新进入 FastbootD 后重试。");
+                                        $"修复Super 已中止：逻辑分区 {name} 已删除，但尚未重建" +
+                                        "设备可能处于半完成状态，请勿继续刷写；请重新进入 FastbootD 后重试");
                                 }
                                 try
                                 {
@@ -1230,15 +1234,15 @@ namespace WpfApp1
                                 catch (Exception ex) when (ex is not OperationCanceledException)
                                 {
                                     throw new InvalidOperationException(
-                                        $"修复Super 已中止：逻辑分区 {name} 已删除，但按 {size} 字节重建失败。" +
-                                        $"设备可能处于半完成状态，请勿继续刷写；请重新进入 FastbootD 后重试。原因：{BridgeErrorText.Sanitize(ex.Message)}", ex);
+                                        $"修复Super 已中止：逻辑分区 {name} 已删除，但按 {size} 字节重建失败" +
+                                        $"设备可能处于半完成状态，请勿继续刷写；请重新进入 FastbootD 后重试；原因：{BridgeErrorText.Sanitize(ex.Message)}", ex);
                                 }
                             }
-                            LogEvent("ouga", "success", "修复Super：逻辑分区逐分区重建完成");
+                            LogEvent("ouga", "success", "修复 Super：逻辑分区逐分区重建完成");
                         }
                         else
                         {
-                            LogEvent("ouga", "warn", "强力线刷：所选分区不包含 super 逻辑分区，仅按正常流程刷写");
+                            LogEvent("ouga", "warn", "强制线刷：所选分区不包含 super 逻辑分区，仅按正常流程刷写");
                         }
                     }
 
@@ -1309,7 +1313,7 @@ namespace WpfApp1
                     // leave the device pointing at an incomplete target slot.
                     if (modemToSplit is { } modem)
                     {
-                        LogEvent("ouga", "info", "正在重启到 Bootloader 刷写双槽 modem ...");
+                        LogEvent("ouga", "info", "正在重启到 Bootloader 刷写双槽 modem");
                         await RunProcessAsync(FastbootExe, $"-s {serial} reboot bootloader", timeoutSeconds: 30, cancellationToken: ct);
                         serial = await WaitForOugaFastbootModeAsync(serial, requireFastbootd: false, ct);
                         await FlashOugaModemHalvesAsync(serial, modem.File, ct);
@@ -1326,7 +1330,7 @@ namespace WpfApp1
                     // Wipe data
                     if (clearData)
                     {
-                        LogEvent("ouga", "warn", "正在清空用户数据（erase userdata/metadata）...");
+                        LogEvent("ouga", "warn", "正在清空用户数据（erase userdata/metadata）");
                         if (!await RunFastbootCheckedAsync(serial, "erase userdata", "擦除 userdata", optional: true, ct: ct)) optionalFailures++;
                         if (!await RunFastbootCheckedAsync(serial, "erase metadata", "擦除 metadata", optional: true, ct: ct)) optionalFailures++;
                         if (!await RunFastbootCheckedAsync(serial, "erase frp", "擦除 frp", optional: true, ct: ct)) optionalFailures++;
@@ -1334,7 +1338,7 @@ namespace WpfApp1
 
                     if (autoReboot)
                     {
-                        LogEvent("ouga", "info", "正在重启设备...");
+                        LogEvent("ouga", "info", "正在重启设备");
                         if (!await RunFastbootCheckedAsync(serial, "reboot", "重启设备", optional: true, ct: ct)) optionalFailures++;
                     }
                     if (optionalFailures == 0)
@@ -1363,7 +1367,7 @@ namespace WpfApp1
                 }
                 catch (Exception ex)
                 {
-                    LogEvent("ouga", "error", "线刷失败: " + ex);
+                    LogEvent("ouga", "error", "线刷失败:" + ex);
                     PushEventSafe("ouga.done", new { ok = false, error = BridgeErrorText.Sanitize(ex.Message), operationId, operation = ougaTail.Operation, epoch = ougaTail.Epoch });
                 }
                 finally
@@ -1453,9 +1457,9 @@ namespace WpfApp1
             if (await OugaIsFastbootdAsync(serial, ct)) return serial;
             if (requireExisting)
                 throw new InvalidOperationException(
-                    "纯FBD模式要求设备已进入 FastbootD；当前不在 FastbootD，已安全终止（未刷写任何分区）。");
+                    "纯 FastbootD 模式要求设备已进入 FastbootD；当前不在 FastbootD，已安全终止（未刷写任何分区）");
 
-            LogEvent("ouga", "info", "正在重启到 FastbootD ...");
+            LogEvent("ouga", "info", "正在重启到 FastbootD");
             await RunProcessAsync(FastbootExe, $"-s {serial} reboot fastboot", timeoutSeconds: 30, cancellationToken: ct);
             return await WaitForOugaFastbootModeAsync(serial, requireFastbootd: true, ct);
         }
@@ -1478,8 +1482,8 @@ namespace WpfApp1
 
             throw new InvalidOperationException(
                 requireFastbootd
-                    ? "等待设备进入 FastbootD 超时（120 秒）；请确认设备停在 FastbootD 界面后重试。"
-                    : "等待设备重启到 Bootloader Fastboot 超时（120 秒）；请确认设备连接后重试。");
+                    ? "等待设备进入 FastbootD 超时（120 秒）；请确认设备停在 FastbootD 界面后重试"
+                    : "等待设备重启到 Bootloader Fastboot 超时（120 秒）；请确认设备连接后重试");
         }
 
         /// <summary>
@@ -1599,13 +1603,13 @@ namespace WpfApp1
             var files = new List<string>();
             if (args.TryGetProperty("files", out var fa) && fa.ValueKind == JsonValueKind.Array)
                 foreach (var f in fa.EnumerateArray()) { var s = f.GetString(); if (!string.IsNullOrWhiteSpace(s)) files.Add(s!); }
-            if (files.Count == 0) throw new InvalidOperationException("未选择任何模块文件。");
+            if (files.Count == 0) throw new InvalidOperationException("未选择任何模块文件");
             RequireConfirm(args, "MODULE-INSTALL");
 
             var cts = new CancellationTokenSource();
             _moduleCts.Replace(cts);
             if (!_moduleCts.TryGetToken(out var ct))
-                throw new InvalidOperationException("任务槽已关闭，请重试");
+                throw new InvalidOperationException("任务通道已关闭，请重试");
             var operationId = NextLongOperationId();
             var moduleTail = DoneEventContract.Tail(DoneEventContract.OperationModule);
             _ = LongTaskCancelHelper.RunDetachedBodyAsync(async ct =>
@@ -1640,7 +1644,7 @@ namespace WpfApp1
                     else if (detected.Count > 1)
                     {
                         var names = string.Join(" / ", detected.Select(d => d.Label));
-                        throw new InvalidOperationException($"检测到多个 ROOT 管理器（{names}），请在弹窗中选择一个后重试。");
+                        throw new InvalidOperationException($"检测到多个 ROOT 管理器（{names}），请在列表中选择一个后重试");
                     }
                     else
                     {
@@ -1659,14 +1663,14 @@ namespace WpfApp1
                         var remotePath = $"/data/local/tmp/{remoteName}";
                         try
                         {
-                            LogEvent("module", "info", $"推送模块 {Path.GetFileName(zipPath)} -> {remoteName} ...");
+                            LogEvent("module", "info", $"推送模块 {Path.GetFileName(zipPath)} -> {remoteName}");
                             var (pc, _, pe) = await RunAdbAsync(serial, $"push \"{zipPath}\" {remotePath}", cancellationToken: ct);
                             if (pc != 0) throw new InvalidOperationException($"adb push 失败: {TruncateBridge(pe, 200)}");
 
-                            LogEvent("module", "info", "检查 ROOT 权限...");
+                            LogEvent("module", "info", "检查 ROOT 权限");
                             var (rc, rout, _) = await RunAdbAsync(serial, $"shell \"su -c 'echo root_check'\"", timeoutSeconds: 15, cancellationToken: ct);
                             if (!rout.Contains("root_check"))
-                                throw new InvalidOperationException("ROOT 权限未授予（请在手机上允许 su 弹窗）");
+                                throw new InvalidOperationException("ROOT 权限未授予（请在手机上确认 su 授权请求）");
 
                             LogEvent("module", "info", $"{installCommand} {remoteName} ...");
                             var (ic, iout, ie) = await RunProcessAsync(_adbExe,
@@ -1709,7 +1713,7 @@ namespace WpfApp1
                 }
                 catch (Exception ex)
                 {
-                    LogEvent("module", "error", "模块安装失败: " + ex);
+                    LogEvent("module", "error", "模块安装失败:" + ex);
                     PushEventSafe("module.done", new { ok = false, error = BridgeErrorText.Sanitize(ex.Message), operationId, operation = moduleTail.Operation, subOperation = "install", epoch = moduleTail.Epoch });
                 }
                 finally
@@ -1756,7 +1760,7 @@ namespace WpfApp1
                     foreach (var entry in zip.Entries)
                     {
                         if (++entryCount > maxEntries)
-                            throw new InvalidOperationException($"模块 zip 条目数超过上限 {maxEntries}，已拒绝解压。");
+                            throw new InvalidOperationException($"模块 zip 条目数超过上限 {maxEntries}，已拒绝解压");
                         var destination = SafePath.CombineUnderRoot(tmpDir, entry.FullName);
                         if (entry.Name.Length == 0)
                         {
@@ -1764,7 +1768,7 @@ namespace WpfApp1
                             continue;
                         }
                         if (entry.Length > maxFileBytes)
-                            throw new InvalidOperationException($"模块 zip 单文件超过上限 {maxFileBytes} 字节，已拒绝解压。");
+                            throw new InvalidOperationException($"模块 zip 单文件超过上限 {maxFileBytes} 字节，已拒绝解压");
                         Directory.CreateDirectory(Path.GetDirectoryName(destination) ?? tmpDir);
                         using var input = entry.Open();
                         using var output = new FileStream(destination, FileMode.CreateNew, FileAccess.Write, FileShare.None);
@@ -1777,7 +1781,7 @@ namespace WpfApp1
                             fileBytes += read;
                             totalBytes += read;
                             if (fileBytes > maxFileBytes || totalBytes > maxTotalBytes)
-                                throw new InvalidOperationException("模块 zip 解压体积超过预算，已拒绝解压。");
+                                throw new InvalidOperationException("模块 zip 解压体积超过预算，已拒绝解压");
                             output.Write(buffer, 0, read);
                         }
                     }
@@ -1810,7 +1814,7 @@ namespace WpfApp1
                 }
                 catch (Exception cleanupEx)
                 {
-                    LogEvent("module", "warn", "远端临时文件清理失败: " + BridgeErrorText.Sanitize(cleanupEx.Message));
+                    LogEvent("module", "warn", "远端临时文件清理失败:" + BridgeErrorText.Sanitize(cleanupEx.Message));
                 }
             }
         }
@@ -1830,7 +1834,7 @@ namespace WpfApp1
             foreach (var entry in archive.Entries)
             {
                 if (++entryCount > maxEntries)
-                    throw new InvalidOperationException($"7z 条目数超过上限 {maxEntries}，已拒绝解压。");
+                    throw new InvalidOperationException($"7z 条目数超过上限 {maxEntries}，已拒绝解压");
 
                 var target = SafePath.CombineUnderRoot(destination, entry.Key);
                 if (entry.IsDirectory)
@@ -1851,9 +1855,9 @@ namespace WpfApp1
                     fileBytes += read;
                     totalBytes += read;
                     if (fileBytes > maxFileBytes)
-                        throw new InvalidOperationException($"7z 单文件解压超过上限 {maxFileBytes} 字节，已拒绝。");
+                        throw new InvalidOperationException($"7z 单文件解压超过上限 {maxFileBytes} 字节，已拒绝");
                     if (totalBytes > maxTotalBytes)
-                        throw new InvalidOperationException($"7z 总解压体积超过上限 {maxTotalBytes} 字节，已拒绝。");
+                        throw new InvalidOperationException($"7z 总解压体积超过上限 {maxTotalBytes} 字节，已拒绝");
                     output.Write(buffer, 0, read);
                 }
             }
@@ -1878,13 +1882,18 @@ namespace WpfApp1
             var extraLsp = Bool(args, "extraLsp", false);
             var rescueModule = Bool(args, "rescueModule", false);
 
+            // Exactly one known hidden-root scheme is required (upstream single selection).
+            var schemeError = HiddenRootSchemePolicy.Validate(schemes);
+            if (schemeError != null)
+                throw new InvalidOperationException(schemeError);
+
             // Destructive operation: hidden root modifies system modules and reboots the device.
             RequireConfirm(args, "HIDDEN-ROOT");
 
             var cts = new CancellationTokenSource();
             _moduleCts.Replace(cts);
             if (!_moduleCts.TryGetToken(out var ct))
-                throw new InvalidOperationException("任务槽已关闭，请重试");
+                throw new InvalidOperationException("任务通道已关闭，请重试");
             var operationId = NextLongOperationId();
             var moduleTail = DoneEventContract.Tail(DoneEventContract.OperationModule);
             _ = LongTaskCancelHelper.RunDetachedBodyAsync(async ct =>
@@ -1913,17 +1922,19 @@ namespace WpfApp1
                     // uses `su -c` + magisk.
                     var (suCommand, moduleInstallCommand) = HiddenRootSchemeCommand.Resolve(schemes);
                     var isSuki = schemes.Any(s => s.Contains("suki", StringComparison.OrdinalIgnoreCase));
-                    LogEvent("module", "info", $"方案: {(schemes.Count == 0 ? "magisk" : string.Join(",", schemes))}，命令前缀: {suCommand}");
+                    LogEvent("module", "info", $"方案: {string.Join(",", schemes)}，命令前缀: {suCommand}");
+                    if (HiddenRootSchemePolicy.IsGkiScheme(schemes[0]))
+                        LogEvent("module", "warn", HiddenRootSchemePolicy.GkiWarning);
 
                     serial = await RequireSingleAdbSerialAsync();
 
                     // Extract the 7z archive.
                     extractPath = Path.Combine(Path.GetTempPath(), "violet_hiddenroot_" + Guid.NewGuid().ToString("N"));
                     Directory.CreateDirectory(extractPath);
-                    LogEvent("module", "info", "解压资源包（内置 SharpCompress）...");
+                    LogEvent("module", "info", "解压资源包（使用 SharpCompress）");
                     await Task.Run(() => ExtractSevenZipWithSharpCompress(zipPath, extractPath));
 
-                    LogEvent("module", "info", "检查 ROOT 权限（请在手机上允许 su 弹窗）...");
+                    LogEvent("module", "info", "检查 ROOT 权限（请在手机上确认 su 授权请求）");
                     var (rc, rout, _) = await RunAdbAsync(serial, $"shell \"su -c 'echo root_check'\"", timeoutSeconds: 15);
                     if (rc != 0 || !rout.Contains("root_check")) throw new InvalidOperationException("ROOT 权限未授予");
 
@@ -1942,7 +1953,7 @@ namespace WpfApp1
                         .ToList();
                     int total = files.Count + 4 + (extraLsp ? 1 : 0) + (rescueModule ? 1 : 0);
                     int done = 0;
-                    LogEvent("module", "info", $"推送 {files.Count} 个文件到设备...");
+                    LogEvent("module", "info", $"推送 {files.Count} 个文件到设备");
                     foreach (var file in files)
                     {
                         ct.ThrowIfCancellationRequested();
@@ -1966,7 +1977,7 @@ namespace WpfApp1
                     var missingCore = HiddenRootModuleResolver.MissingCoreModules(extractedZipNames);
                     if (missingCore.Count > 0)
                         throw new InvalidOperationException(
-                            "资源包缺少核心模块: " + string.Join("、", missingCore) + "，请使用完整隐藏环境资源包。");
+                            "资源包缺少核心模块:" + string.Join("、", missingCore) + "，请使用完整隐藏环境资源包");
 
                     var installList = new List<string>();
                     foreach (var prefix in HiddenRootModuleResolver.CorePrefixes)
@@ -1995,7 +2006,7 @@ namespace WpfApp1
 
                     foreach (var mod in installList)
                     {
-                        LogEvent("module", "info", $"安装模块 {mod} ...");
+                        LogEvent("module", "info", $"安装模块 {mod}");
                         var remoteModulePath = $"{deviceStaging}/{mod}";
                         var (ic, iout, ie) = await RunProcessAsync(_adbExe,
                             $"-s {serial} {suCommand} \"{moduleInstallCommand} {QuoteAndroidShellArg(remoteModulePath)}\"");
@@ -2015,7 +2026,7 @@ namespace WpfApp1
                     // persist, swap in the staged .feature_config as a fallback.
                     if (isSuki)
                     {
-                        LogEvent("module", "info", "启用 SukiSU selinux_hide 并持久化...");
+                        LogEvent("module", "info", "启用 SukiSU selinux_hide 并持久化");
                         var (fc, fout, fe) = await RunProcessAsync(_adbExe,
                             $"-s {serial} {suCommand} \"ksud feature set selinux_hide 1 && ksud feature save\"", timeoutSeconds: 20);
                         if (fc != 0 || !fout.Contains("selinux_hide", StringComparison.OrdinalIgnoreCase))
@@ -2033,7 +2044,7 @@ namespace WpfApp1
                             }
                             else
                             {
-                                LogEvent("module", "warn", "资源包未提供 .feature_config，selinux_hide 持久化需真机复核");
+                                LogEvent("module", "warn", "资源包未提供 .feature_config，selinux_hide 需在设备端确认持久化");
                             }
                         }
                         else
@@ -2044,7 +2055,7 @@ namespace WpfApp1
 
                     // PATCH-13: stabilize the ADB link before the reboot point.
                     await EnsureAdbDeviceReadyForRebootAsync(serial, ct);
-                    LogEvent("module", "info", "重启设备...");
+                    LogEvent("module", "info", "重启设备");
                     var (rebootCode, _, rebootErr) = await RunAdbAsync(serial, $"reboot", timeoutSeconds: 15);
                     if (rebootCode != 0)
                         throw new InvalidOperationException($"重启设备失败: {TruncateBridge(rebootErr, 160)}");
@@ -2060,7 +2071,7 @@ namespace WpfApp1
                 }
                 catch (Exception ex)
                 {
-                    LogEvent("module", "error", "隐藏 ROOT 刷写失败: " + ex);
+                    LogEvent("module", "error", "隐藏 ROOT 刷写失败:" + ex);
                     PushEventSafe("module.done", new { ok = false, error = BridgeErrorText.Sanitize(ex.Message), operationId, operation = moduleTail.Operation, subOperation = "hidden-root", epoch = moduleTail.Epoch });
                     await CleanupHiddenRootStaging(serial, stagingPrepared, deviceStaging);
                 }
@@ -2107,7 +2118,7 @@ namespace WpfApp1
             var cts = new CancellationTokenSource();
             _moduleCts.Replace(cts);
             if (!_moduleCts.TryGetToken(out var ct))
-                throw new InvalidOperationException("任务槽已关闭，请重试");
+                throw new InvalidOperationException("任务通道已关闭，请重试");
             var operationId = NextLongOperationId();
             var moduleTail = DoneEventContract.Tail(DoneEventContract.OperationModule);
             _ = LongTaskCancelHelper.RunDetachedBodyAsync(async ct =>
@@ -2156,7 +2167,7 @@ namespace WpfApp1
                     foreach (var (display, apk) in selected)
                     {
                         ct.ThrowIfCancellationRequested();
-                        LogEvent("module", "info", $"安装检测应用 {display} ({Path.GetFileName(apk)}) ...");
+                        LogEvent("module", "info", $"安装检测应用 {display} ({Path.GetFileName(apk)})");
                         var (ic, iout, ie) = await RunAdbAsync(serial, $"install -r \"{apk}\"", cancellationToken: ct);
                         var combined = iout + ie;
                         if (combined.Contains("Success"))
@@ -2216,7 +2227,7 @@ namespace WpfApp1
                 }
                 catch (Exception ex)
                 {
-                    LogEvent("module", "error", "检测应用安装失败: " + ex);
+                    LogEvent("module", "error", "检测应用安装失败:" + ex);
                     PushEventSafe("module.done", new { ok = false, error = BridgeErrorText.Sanitize(ex.Message), operationId, operation = moduleTail.Operation, subOperation = "detect-apps", epoch = moduleTail.Epoch });
                 }
                 finally
@@ -2236,14 +2247,6 @@ namespace WpfApp1
             return new { ok = outcome.Ok, cancelled, message = cancelled ? "已发送取消信号" : "没有正在执行的模块任务" };
         }
 
-        // ════════════════════════ 6. upgrade.check ════════════════════════
-
-        private object UpgradeCheckImpl()
-        {
-            // Legacy code has no online update endpoint: report local version info honestly
-            return new { hasUpdate = false, version = BuildInfo.Version, error = "在线检查通道未配置" };
-        }
-
         // ════════════════════════ 8. contacts.exportVcf ════════════════════════
 
         private async Task<object> ContactsExportVcfImpl(JsonElement args)
@@ -2256,7 +2259,7 @@ namespace WpfApp1
             var serial = await RequireSingleAdbSerialAsync();
             if (string.IsNullOrEmpty(serial)) throw new InvalidOperationException("未检测到 ADB 设备");
 
-            LogEvent("backup", "info", "正在从设备读取联系人...");
+            LogEvent("backup", "info", "正在从设备读取联系人");
             string? tempVcf = null;
             try
             {
@@ -2301,7 +2304,7 @@ namespace WpfApp1
                 }
                 catch (Exception cleanupEx)
                 {
-                    LogEvent("backup", "warn", "设备临时 VCF 清理失败: " + cleanupEx.Message);
+                    LogEvent("backup", "warn", "设备临时 VCF 清理失败:" + cleanupEx.Message);
                 }
             }
         }
@@ -2417,7 +2420,7 @@ namespace WpfApp1
                     }
                     else
                     {
-                        PushEventSafe("transfer.done", new { ok = false, error = "传输未完成，请重试。", operation = transferTail.Operation, epoch = transferTail.Epoch });
+                        PushEventSafe("transfer.done", new { ok = false, error = "传输未完成，请重试", operation = transferTail.Operation, epoch = transferTail.Epoch });
                     }
                 }
                 catch (OperationCanceledException)
@@ -2426,7 +2429,7 @@ namespace WpfApp1
                 }
                 catch (Exception ex)
                 {
-                    LogEvent("transfer", "error", "传输失败: " + ex);
+                    LogEvent("transfer", "error", "传输失败:" + ex);
                     PushEventSafe("transfer.done", new { ok = false, error = BridgeErrorText.Sanitize(ex.Message), operation = transferTail.Operation, epoch = transferTail.Epoch });
                 }
                 finally
@@ -2560,7 +2563,7 @@ namespace WpfApp1
                 }
                 catch (Exception ex)
                 {
-                    LogEvent("transfer", "error", "批量传输失败: " + ex);
+                    LogEvent("transfer", "error", "批量传输失败:" + ex);
                     PushEventSafe("transfer.done", new { ok = false, error = BridgeErrorText.Sanitize(ex.Message), operation = transferTail.Operation, epoch = transferTail.Epoch });
                 }
                 finally
@@ -2677,7 +2680,7 @@ namespace WpfApp1
                     if (!string.IsNullOrWhiteSpace(deviceApk))
                     {
                         if (!IsSafeDeviceApkPath(deviceApk))
-                            throw new InvalidOperationException("pm path 返回了非法 APK 路径，已拒绝调用 aapt。");
+                            throw new InvalidOperationException("pm path 返回了非法 APK 路径，已拒绝调用 aapt");
                         var badging = await AdbShellAsync($"-s {serial} shell {deviceAapt} d badging \"{deviceApk}\"");
                         var mCn = Regex.Match(badging, "application-label-zh-CN:'([^']+)'", RegexOptions.IgnoreCase);
                         var mZh = Regex.Match(badging, "application-label-zh:'([^']+)'", RegexOptions.IgnoreCase);
@@ -2724,7 +2727,7 @@ namespace WpfApp1
                 throw new InvalidOperationException("仅允许安装 .apk 文件");
             var gateAcquired = false;
             if (!await TryAcquireDeviceOperationGateAsync())
-                return new { ok = false, reason = "busy", message = "有其它设备操作在进行，请等待当前操作完成后再试。" };
+                return new { ok = false, reason = "busy", message = "有其它设备操作在进行，请等待当前操作完成后再试" };
             gateAcquired = true;
             try
             {
@@ -2789,7 +2792,7 @@ namespace WpfApp1
 
             var gateAcquired = false;
             if (!await TryAcquireDeviceOperationGateAsync())
-                return new { ok = false, reason = "busy", message = "有其它设备操作在进行，请等待当前操作完成后再试。" };
+                return new { ok = false, reason = "busy", message = "有其它设备操作在进行，请等待当前操作完成后再试" };
             gateAcquired = true;
             try
             {
@@ -2898,7 +2901,7 @@ namespace WpfApp1
                 using var resp = await BridgeHttp.PostAsync(LenovoPackageQueryUrl, content);
                 var body = await ReadBoundedStringAsync(resp);
                 if (!resp.IsSuccessStatusCode)
-                    return new { ok = false, items = Array.Empty<object>(), error = "服务暂时不可用，请稍后重试。" };
+                    return new { ok = false, items = Array.Empty<object>(), error = "服务暂时不可用，请稍后重试" };
                 using var pdoc = JsonDocument.Parse(body);
                 if (TryGetInt(pdoc.RootElement, "code") != 200 ||
                     !pdoc.RootElement.TryGetProperty("data", out var pData))
@@ -3188,7 +3191,7 @@ namespace WpfApp1
             try
             {
                 if (!await TryAcquireDeviceOperationGateAsync())
-                    return new { ok = false, reason = "busy", message = "有其它设备操作在进行，请等待当前操作完成后再试。" };
+                    return new { ok = false, reason = "busy", message = "有其它设备操作在进行，请等待当前操作完成后再试" };
                 gateAcquired = true;
 
                 var serial = await RequireSingleAdbSerialAsync();
@@ -3252,7 +3255,7 @@ namespace WpfApp1
             try
             {
                 if (!await TryAcquireDeviceOperationGateAsync())
-                    return new { ok = false, reason = "busy", message = "有其它设备操作在进行，请等待当前操作完成后再试。" };
+                    return new { ok = false, reason = "busy", message = "有其它设备操作在进行，请等待当前操作完成后再试" };
                 gateAcquired = true;
 
                 var serial = await RequireSingleAdbSerialAsync();
@@ -3377,7 +3380,7 @@ namespace WpfApp1
             psi.ArgumentList.Add(path);
 
             using var process = Process.Start(psi);
-            if (process is null) return new { ok = false, reason = "exec", message = "adb 进程启动失败" };
+            if (process is null) return new { ok = false, reason = "exec", message = "ADB 命令启动失败" };
 
             byte[] bytes;
             try

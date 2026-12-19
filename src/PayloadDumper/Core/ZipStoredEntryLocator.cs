@@ -751,7 +751,7 @@ public static class ZipStoredEntryLocator
             return;
         }
 
-        throw new InvalidDataException($"暂不支持的压缩方法: {entry.CompressionMethod} ({entry.Name})");
+        throw new InvalidDataException($"不支持的压缩方法: {entry.CompressionMethod} ({entry.Name})");
     }
 
     private static async Task<long> GetEntryDataOffsetAsync(
@@ -865,7 +865,7 @@ public static class ZipStoredEntryLocator
         /// <see cref="ReadAsync(Memory{byte}, CancellationToken)"/> for all consumption.
         /// </summary>
         public override int Read(byte[] buffer, int offset, int count)
-            => throw new NotSupportedException("RandomAccessSliceStream supports asynchronous reads only; use ReadAsync.");
+            => throw new NotSupportedException("RandomAccessSliceStream supports asynchronous reads only; use ReadAsync");
 
         public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken)
         {

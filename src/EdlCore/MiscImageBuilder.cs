@@ -47,14 +47,14 @@ namespace OplusEdlTool.Services
         public static byte[] Build(string command)
         {
             if (string.IsNullOrWhiteSpace(command))
-                throw new InvalidOperationException("misc 命令不能为空。");
+                throw new InvalidOperationException("misc 命令不能为空");
 
             var bytes = Encoding.ASCII.GetBytes(command.Trim());
             if (bytes.Length == 0)
-                throw new InvalidOperationException("misc 命令不能为空。");
+                throw new InvalidOperationException("misc 命令不能为空");
             if (bytes.Length > CommandLength - 1)
                 throw new InvalidOperationException(
-                    $"misc 命令长度 {bytes.Length} 字节超出命令字段 {CommandLength - 1} 字节上限。");
+                    $"misc 命令长度 {bytes.Length} 字节超出命令字段 {CommandLength - 1} 字节上限");
 
             var image = new byte[TotalSize];
             bytes.CopyTo(image, CommandOffset);

@@ -46,7 +46,7 @@ public sealed class EdlBuildPropReader
                 if (result.PartitionProps.ContainsKey(baseName))
                     continue;
 
-                onStatus?.Invoke($"解析 {partition.Name} 版本信息...");
+                onStatus?.Invoke($"解析 {partition.Name} 版本信息");
                 var reader = new LogicalPartitionReader(superReader, partition.Extents, 512);
                 Dictionary<string, string>? properties = ReadBuildProp(reader, result);
                 if (properties == null || properties.Count == 0)
@@ -84,7 +84,7 @@ public sealed class EdlBuildPropReader
         if (result.PartitionProps.ContainsKey(baseName))
             return;
 
-        onStatus?.Invoke($"解析 {partitionName} 版本信息...");
+        onStatus?.Invoke($"解析 {partitionName} 版本信息");
         Dictionary<string, string>? properties = ReadBuildProp(reader, result);
         if (properties == null || properties.Count == 0)
             return;

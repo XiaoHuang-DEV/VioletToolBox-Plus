@@ -2,7 +2,8 @@ import { useState } from "react";
 import { Minus, Square, X, Sun, Moon, Terminal, MonitorSmartphone, Languages } from "lucide-react";
 import { Button } from "@heroui/react";
 import { api } from "../lib/api";
-import { useI18n } from "../i18n";
+import { useI18n, type Lang } from "../i18n";
+import { ensureLang } from "../i18n/translate.ts";
 
 function ThemeToggle() {
   const { t } = useI18n();
@@ -34,15 +35,21 @@ function ThemeToggle() {
 function LanguageToggle() {
   const { t, lang, setLang } = useI18n();
   // The label names the target language, mirroring the theme button.
-  const next = lang === "zh" ? "en" : "zh";
+  // Cycle Simplified Chinese -> English -> Japanese -> Simplified Chinese.
+  const next: Lang = lang === "zh" ? "en" : lang === "en" ? "ja" : "zh";
+  const prefetch = () => {
+    if (next !== "zh") void ensureLang(next).catch(() => {});
+  };
   return (
     <Button
       isIconOnly
       variant="ghost"
       size="sm"
       className="h-8 w-8 min-w-0 rounded-lg text-foreground/60 hover:bg-foreground/10 hover:text-foreground"
+      onPointerEnter={prefetch}
+      onFocus={prefetch}
       onPress={() => setLang(next)}
-      aria-label={next === "en" ? t("titlebar.langEn") : t("titlebar.langZh")}
+      aria-label={next === "en" ? t("titlebar.langEn") : next === "ja" ? t("titlebar.langJa") : t("titlebar.langZh")}
     >
       <Languages size={14} />
     </Button>

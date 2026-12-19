@@ -3,7 +3,6 @@ import {
   AlertDialog,
   Button,
   Card,
-  Checkbox,
   Chip,
   Input,
   Label,
@@ -33,7 +32,7 @@ import {
 } from "lucide-react";
 import { PageEmpty } from "../components/PageEmpty";
 import ConfirmDialog, { ConfirmSpec } from "../components/ConfirmDialog";
-import { RadioOption } from "../components/Choice";
+import { CheckboxOption, RadioOption } from "../components/Choice";
 import { api, onHostEvent } from "../lib/api";
 import type { DeviceInfo } from "../lib/api";
 import { useI18n } from "../i18n";
@@ -49,11 +48,7 @@ import {
   type FsEntry,
   type FsLocation,
 } from "../lib/fs";
-
-interface LogLine {
-  level: "info" | "success" | "warn" | "error";
-  text: string;
-}
+import { useLogLines, type LogLine } from "../lib/useLogLines";
 
 interface PreviewState {
   status: "idle" | "loading" | "ready" | "error";
@@ -180,7 +175,7 @@ export default function Transfer() {
   const [busy, setBusy] = useState(false);
   const [progress, setProgress] = useState(0);
   const [speed, setSpeed] = useState("");
-  const [logs, setLogs] = useState<LogLine[]>([]);
+  const { logs, pushLog, clearLogs } = useLogLines();
   const logRef = useRef<HTMLDivElement>(null);
   const watchdogRef = useRef<DoneWatchdog | null>(null);
 
@@ -198,10 +193,6 @@ export default function Transfer() {
   const [batchFiles, setBatchFiles] = useState<{ local: string; remote?: string }[]>([]);
   // Batch pull: device file paths ticked in the browser grid.
   const [pullSelected, setPullSelected] = useState<Set<string>>(new Set());
-
-  const pushLog = useCallback((level: LogLine["level"], text: string) => {
-    setLogs((l) => [...l.slice(-499), { level, text }]);
-  }, []);
 
   const armTransferWatchdog = useCallback(() => {
     watchdogRef.current?.clear();
@@ -604,7 +595,7 @@ export default function Transfer() {
   return (
     <div className="mx-auto max-w-[1400px] px-6 py-6">
       {/* Header */}
-      <div className="mb-4 flex items-start justify-between">
+      <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
         <div>
           <h1 className="page-title">{t("transfer.title")}</h1>
           <p className="page-subtitle">
@@ -687,13 +678,16 @@ export default function Transfer() {
             <Button
               variant="danger"
               size="sm"
+              className="min-w-0 max-w-[260px]"
               isDisabled={fsBusy || !selectedEntry}
               onPress={requestDelete}
             >
-              <Trash2 size={13} />
-              {selectedEntry
-                ? t("transfer.browser.deleteNamed", { name: selectedEntry.name })
-                : t("transfer.browser.delete")}
+              <Trash2 size={13} className="shrink-0" />
+              <span className="truncate">
+                {selectedEntry
+                  ? t("transfer.browser.deleteNamed", { name: selectedEntry.name })
+                  : t("transfer.browser.delete")}
+              </span>
             </Button>
             <Button
               variant="secondary"
@@ -726,13 +720,20 @@ export default function Transfer() {
           ) : (
             <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6">
               {sortedEntries.map((entry) => (
-                <button
+                <div
                   key={entry.path}
-                  type="button"
+                  role="button"
+                  tabIndex={0}
                   onClick={() => setSelectedPath(entry.path)}
                   onDoubleClick={() => openEntry(entry)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" || e.key === " ") {
+                      e.preventDefault();
+                      setSelectedPath(entry.path);
+                    }
+                  }}
                   className={[
-                    "relative flex flex-col items-center gap-1.5 rounded-xl border p-3 text-center transition-colors",
+                    "relative flex cursor-pointer flex-col items-center gap-1.5 rounded-xl border p-3 text-center transition-colors",
                     selectedPath === entry.path
                       ? "border-accent bg-accent/5"
                       : "border-foreground/10 hover:border-foreground/20",
@@ -740,16 +741,18 @@ export default function Transfer() {
                 >
                   {!entry.isDir && (
                     <span
-                      className="absolute right-1.5 top-1.5"
+                      className="absolute right-1.5 top-1.5 z-10"
                       onClick={(e) => e.stopPropagation()}
                       onDoubleClick={(e) => e.stopPropagation()}
+                      onKeyDown={(e) => e.stopPropagation()}
                     >
-                      <Checkbox
-                        slot="selection"
+                      <CheckboxOption
                         aria-label={t("transfer.browser.ariaBatchDownload", { name: entry.name })}
                         isSelected={pullSelected.has(entry.path)}
                         onChange={() => togglePullSelected(entry.path)}
-                      />
+                      >
+                        <span className="sr-only">{t("transfer.browser.ariaBatchDownload", { name: entry.name })}</span>
+                      </CheckboxOption>
                     </span>
                   )}
                   <PreviewTile entry={entry} />
@@ -759,7 +762,7 @@ export default function Transfer() {
                   <span className="text-[11px] text-foreground/40">
                     {entry.isDir ? t("transfer.browser.entryDir") : entry.ext || t("transfer.browser.entryFile")}
                   </span>
-                </button>
+                </div>
               ))}
             </div>
           )}
@@ -946,7 +949,7 @@ export default function Transfer() {
             variant="ghost"
             size="sm"
             isIconOnly
-            onPress={() => setLogs([])}
+            onPress={() => clearLogs()}
             aria-label={t("transfer.log.clearAria")}
           >
             <Trash2 size={13} />

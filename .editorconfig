@@ -211,18 +211,6 @@ dotnet_diagnostic.CA1707.severity = none
 
 # --- Format and lifetime exceptions (kept out of the generated block above) ---
 
-[src/EdlDynamicSuper/LpMake/LpMakeConstants.cs]
-# CA1707 : constants mirror AOSP lp_metadata field names; renaming breaks the one-to-one audit mapping.
-dotnet_diagnostic.CA1707.severity = none
-
-[src/EdlDynamicSuper/LpMake/LpExtent.cs]
-# CA1036 : Interval implements IComparable only for sorting extent ranges; operators would add unused API.
-dotnet_diagnostic.CA1036.severity = none
-
-[src/EdlDynamicSuper/LpMake/LpMakeStructs.cs]
-# CA1051 : public fields mirror the on-disk LP metadata layout; properties would change the struct shape.
-dotnet_diagnostic.CA1051.severity = none
-
 [src/Services/DowngradeTool.cs]
 # CA1051 : legacy DTO fields created with object initializers; CA1805 : explicit defaults document protocol state.
 dotnet_diagnostic.CA1051.severity = none
@@ -259,13 +247,7 @@ dotnet_diagnostic.CA1305.severity = none
 # CA1805 : explicit default initializer documents protocol state
 dotnet_diagnostic.CA1805.severity = none
 
-[src/EdlDynamicSuper/LpMake/LpMetadataBuilder.cs]
-# CA1822 : instance member so the bridge dispatch table resolves uniformly
-dotnet_diagnostic.CA1822.severity = none
 
-[src/EdlDynamicSuper/LpMake/LpMetadataSerializer.cs]
-# CA1859 : interface parameter kept for readability on an internal helper
-dotnet_diagnostic.CA1859.severity = none
 
 [src/SuperRepair/Core/LpMetadataTemplateReader.cs]
 # CA1859 : interface parameter kept for readability on an internal helper

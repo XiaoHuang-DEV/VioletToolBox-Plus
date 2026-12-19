@@ -61,7 +61,7 @@ namespace VioletToolBox.Patch
         public static string KsudBootPatchArgs(string sourceImage, string modulePath, string kmi, string outDirectory, string outFileName)
         {
             if (!AutoRootKernelParser.IsValidKmi(kmi))
-                throw new InvalidOperationException($"无效的 LKM KMI: {kmi}。");
+                throw new InvalidOperationException($"无效的 LKM KMI: {kmi}");
             return $"boot-patch -b \"{sourceImage}\" -m \"{modulePath}\" --kmi \"{kmi}\" --out \"{outDirectory}\" --out-name \"{outFileName}\"";
         }
 
@@ -74,9 +74,9 @@ namespace VioletToolBox.Patch
             var probeExists = exists ?? File.Exists;
             var probeLength = length ?? (p => new FileInfo(p).Length);
             if (string.IsNullOrWhiteSpace(imagePath) || !probeExists(imagePath))
-                throw new FileNotFoundException("修补流程未生成目标镜像。", imagePath);
+                throw new FileNotFoundException("修补流程未生成目标镜像", imagePath);
             if (probeLength(imagePath!) <= 0)
-                throw new FileNotFoundException("修补镜像为空文件。", imagePath);
+                throw new FileNotFoundException("修补镜像为空文件", imagePath);
         }
     }
 }

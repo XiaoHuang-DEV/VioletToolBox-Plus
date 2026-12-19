@@ -47,12 +47,7 @@ import { startDoneWatchdogBudget, doneTimeoutMessage, type DoneWatchdog } from "
 import { buildXiaomiFlashConfirmToken } from "../lib/xiaomiFlash";
 import ConfirmDialog, { ConfirmSpec } from "../components/ConfirmDialog";
 import { useI18n } from "../i18n";
-
-interface LogLine {
-  level: "info" | "success" | "warn" | "error";
-  text: string;
-  ts: number;
-}
+import { useLogLines, type LogLine } from "../lib/useLogLines";
 
 interface PartitionRow {
   name: string;
@@ -109,13 +104,9 @@ export default function BasicFlash() {
   const [partitions, setPartitions] = useState<PartitionRow[]>([]);
   const [search, setSearch] = useState("");
   const [selectedKeys, setSelectedKeys] = useState<Selection>(new Set());
-  const [logs, setLogs] = useState<LogLine[]>([]);
+  const { logs, pushLog, clearLogs } = useLogLines();
   const logRef = useRef<HTMLDivElement>(null);
   const watchdogRef = useRef<DoneWatchdog | null>(null);
-
-  const pushLog = useCallback((level: LogLine["level"], text: string) => {
-    setLogs((l) => [...l.slice(-499), { level, text, ts: Date.now() }]);
-  }, []);
 
   const onWatchdogTimeout = useCallback(() => {
     watchdogRef.current = null;
@@ -163,7 +154,20 @@ export default function BasicFlash() {
         bumpWatchdog();
       }
       if (ev.method === "basic.done") {
-        const e = ev.args as { ok?: boolean; subOperation?: string; error?: string } | null | undefined;
+        const e = ev.args as { ok?: boolean; subOperation?: string; error?: string; partition?: string; path?: string; backupPath?: string } | null | undefined;
+        if (e?.subOperation === "read-partition" || e?.subOperation === "backup-gpt") {
+          watchdogRef.current?.clear();
+          watchdogRef.current = null;
+          setBusy(false);
+          if (e.ok) {
+            pushLog("success", e.subOperation === "read-partition" ? t("basicFlash.log.readBackDone") : t("basicFlash.log.gptBackupDone"));
+          } else if (e.subOperation === "read-partition") {
+            pushLog("error", t("basicFlash.error.readBackFailed", { error: userMessage(e.error) || t("basicFlash.error.unknown") }));
+          } else {
+            pushLog("error", t("basicFlash.error.gptBackupFailed", { error: userMessage(e.error) || t("basicFlash.error.unknown") }));
+          }
+          return;
+        }
         if (e?.subOperation === "xiaomi-flash") {
           watchdogRef.current?.clear();
           watchdogRef.current = null;
@@ -584,18 +588,25 @@ export default function BasicFlash() {
   // ══ Basic flash extras: partition read-back / GPT backup / Xiaomi flash / ADB maintenance ══
   const readBackPartition = async () => {
     const keys = selectedKeys === "all" ? partitions.map((p) => p.name) : [...selectedKeys];
-    if (keys.length === 0) {
+    if (keys.length !== 1) {
       pushLog("warn", t("basicFlash.error.pickReadBackFirst"));
       return;
     }
     const partName = keys[0] as string;
     const r = await api.folderPick(t("basicFlash.pick.readBackDir"));
     if (!r?.path) return;
+    setBusy(true);
     try {
       const res = await api.basicReadPartition(partName, r.path);
-      if (!res.ok) pushLog("error", userMessage(res.error) || t("basicFlash.error.readBackSubmitFailed"));
-      else pushLog("info", t("basicFlash.log.readBackSubmitted", { partition: partName }));
+      if (!res.ok) {
+        setBusy(false);
+        pushLog("error", userMessage(res.error) || t("basicFlash.error.readBackSubmitFailed"));
+      } else {
+        armWatchdog();
+        pushLog("info", t("basicFlash.log.readBackSubmitted", { partition: partName }));
+      }
     } catch (e) {
+      setBusy(false);
       pushLog("error", t("basicFlash.error.readBackFailed", { error: userMessage((e as Error).message) }));
     }
   };
@@ -603,11 +614,18 @@ export default function BasicFlash() {
   const backupGpt = async () => {
     const r = await api.folderPick(t("basicFlash.pick.gptDir"));
     if (!r?.path) return;
+    setBusy(true);
     try {
       const res = await api.basicBackupGpt(r.path);
-      if (!res.ok) pushLog("error", userMessage(res.error) || t("basicFlash.error.gptSubmitFailed"));
-      else pushLog("info", t("basicFlash.log.gptSubmitted"));
+      if (!res.ok) {
+        setBusy(false);
+        pushLog("error", userMessage(res.error) || t("basicFlash.error.gptSubmitFailed"));
+      } else {
+        armWatchdog();
+        pushLog("info", t("basicFlash.log.gptSubmitted"));
+      }
     } catch (e) {
+      setBusy(false);
       pushLog("error", t("basicFlash.error.gptBackupFailed", { error: userMessage((e as Error).message) }));
     }
   };
@@ -616,6 +634,8 @@ export default function BasicFlash() {
     try {
       const res = await api.basicStop();
       if (res.ok) {
+        watchdogRef.current?.clear();
+        watchdogRef.current = null;
         setBusy(false);
         pushLog("warn", userMessage(res.message) || t("basicFlash.log.stopSent"));
       } else {
@@ -780,7 +800,7 @@ export default function BasicFlash() {
         </div>
       </div>
 
-      <div className="grid grid-cols-[minmax(0,1fr)_320px] items-start gap-3">
+      <div className="grid grid-cols-1 items-start gap-3 min-[1120px]:grid-cols-[minmax(0,1fr)_320px]">
         {/* Main column: core flash + partition table */}
         <div className="flex min-w-0 flex-col gap-3">
           {/* Standard image flash (core card) */}
@@ -837,13 +857,13 @@ export default function BasicFlash() {
 
           {/* Partition table */}
           <Card className="flex min-h-0 min-w-0 flex-1 flex-col">
-            <Card.Header className="flex items-center justify-between gap-2">
-              <h2 className="card__title flex items-center gap-2 text-[15px]">
+            <Card.Header className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="card__title flex shrink-0 items-center gap-2 whitespace-nowrap text-[15px]">
                 <Database size={16} className="text-accent" /> {t("basicFlash.card.partitionTable")}
               </h2>
-              <div className="flex items-center gap-2">
-                <div className="w-44"><SearchField value={search} onChange={setSearch} className="w-full"><SearchField.Group><SearchField.Input placeholder={t("basicFlash.placeholder.searchPart")} /><SearchField.ClearButton /></SearchField.Group></SearchField></div>
-                <Button variant="secondary" size="sm" onPress={readTable} isDisabled={busy}>
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="w-44 min-w-[140px] max-w-full"><SearchField value={search} onChange={setSearch} className="w-full"><SearchField.Group><SearchField.Input placeholder={t("basicFlash.placeholder.searchPart")} /><SearchField.ClearButton /></SearchField.Group></SearchField></div>
+                <Button variant="secondary" size="sm" className="shrink-0 whitespace-nowrap" onPress={readTable} isDisabled={busy}>
                   <Cpu size={13} />
                   {t("basicFlash.button.readTable")}
                 </Button>
@@ -1060,17 +1080,18 @@ export default function BasicFlash() {
               <Accordion.Panel>
                 <Accordion.Body>
                   <div className="grid grid-cols-2 gap-2 pt-1">
-                    <Button variant="secondary" size="sm" onPress={formatDevice} isDisabled={busy}>
+                    <Button variant="secondary" size="sm" className="h-auto min-w-0 whitespace-normal py-1.5 leading-snug" onPress={formatDevice} isDisabled={busy}>
                       <Eraser size={13} />
                       {t("basicFlash.button.formatDevice")}
                     </Button>
-                    <Button variant="secondary" size="sm" onPress={eraseFrp} isDisabled={busy}>
+                    <Button variant="secondary" size="sm" className="h-auto min-w-0 whitespace-normal py-1.5 leading-snug" onPress={eraseFrp} isDisabled={busy}>
                       <Trash2 size={13} />
                       {t("basicFlash.button.eraseFrp")}
                     </Button>
                     <Button
                       variant="tertiary"
                       size="sm"
+                      className="h-auto min-w-0 whitespace-normal py-1.5 leading-snug"
                       onPress={runFixAdb}
                     >
                       <CircleDashed size={13} />
@@ -1079,6 +1100,7 @@ export default function BasicFlash() {
                     <Button
                       variant="tertiary"
                       size="sm"
+                      className="h-auto min-w-0 whitespace-normal py-1.5 leading-snug"
                       onPress={openForceUsb}
                     >
                       <CircleDashed size={13} />
@@ -1087,6 +1109,7 @@ export default function BasicFlash() {
                     <Button
                       variant="tertiary"
                       size="sm"
+                      className="h-auto min-w-0 whitespace-normal py-1.5 leading-snug"
                       onPress={runReadDdr}
                     >
                       <CircleDashed size={13} />
@@ -1095,6 +1118,7 @@ export default function BasicFlash() {
                     <Button
                       variant="tertiary"
                       size="sm"
+                      className="h-auto min-w-0 whitespace-normal py-1.5 leading-snug"
                       onPress={openSwitchMtp}
                     >
                       <CircleDashed size={13} />
@@ -1103,6 +1127,7 @@ export default function BasicFlash() {
                     <Button
                       variant="tertiary"
                       size="sm"
+                      className="h-auto min-w-0 whitespace-normal py-1.5 leading-snug"
                       onPress={openEnableDiagPort}
                     >
                       <CircleDashed size={13} />
@@ -1127,7 +1152,7 @@ export default function BasicFlash() {
           <span className="text-[12px] font-medium text-foreground/55">
             {busy ? t("basicFlash.status.busy") : progress >= 100 ? t("basicFlash.status.done") : t("basicFlash.status.idle")}
           </span>
-          <Tooltip delay={0}><Button variant="ghost" size="sm" isIconOnly onPress={() => setLogs([])} aria-label={t("basicFlash.log.clearAria")}>
+          <Tooltip delay={0}><Button variant="ghost" size="sm" isIconOnly onPress={() => clearLogs()} aria-label={t("basicFlash.log.clearAria")}>
             <Trash2 size={14} />
           </Button><Tooltip.Content><p>{t("basicFlash.log.clearTooltip")}</p></Tooltip.Content></Tooltip>
         </div>

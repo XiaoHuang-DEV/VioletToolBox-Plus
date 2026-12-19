@@ -24,7 +24,7 @@ namespace WpfApp1.Avb
         {
             if (vbmetaBlob == null || vbmetaBlob.Length < VbmetaHeaderSize)
             {
-                throw new InvalidDataException("auth block 验签失败：vbmeta 内容不足一个 AVB0 头部。");
+                throw new InvalidDataException("auth block 验签失败：vbmeta 内容不足一个 AVB0 头部");
             }
 
             var header = NativeAvbRebuilder.AvbVbmetaHeader.Parse(vbmetaBlob.AsSpan(0, VbmetaHeaderSize));
@@ -38,7 +38,7 @@ namespace WpfApp1.Avb
             var auxBase = checked(authBase + (int)header.AuxiliaryDataBlockSize);
             if (auxBase > vbmetaBlob.Length)
             {
-                throw new InvalidDataException("auth block 验签失败：辅助块超出 vbmeta 长度。");
+                throw new InvalidDataException("auth block 验签失败：辅助块超出 vbmeta 长度");
             }
 
             var signedData = new byte[VbmetaHeaderSize + (int)header.AuxiliaryDataBlockSize];
@@ -53,7 +53,7 @@ namespace WpfApp1.Avb
             var sigSize = checked((int)header.SignatureSize);
             if (sigOffset + sigSize > (int)header.AuthenticationDataBlockSize)
             {
-                throw new InvalidDataException("auth block 验签失败：签名区域越界。");
+                throw new InvalidDataException("auth block 验签失败：签名区域越界");
             }
 
             var signature = new byte[sigSize];
@@ -68,7 +68,7 @@ namespace WpfApp1.Avb
             if (!rsa.VerifyHash(digest, signature, hashName, RSASignaturePadding.Pkcs1))
             {
                 throw new InvalidDataException(
-                    "auth block 验签失败：RSA 签名与重算摘要不一致（PKCS#1 v1.5），签名或摘要已被篡改。");
+                    "auth block 验签失败：RSA 签名与重算摘要不一致（PKCS#1 v1.5），签名或摘要已被篡改");
             }
         }
 
@@ -78,14 +78,14 @@ namespace WpfApp1.Avb
             var pubSize = checked((int)header.PublicKeySize);
             if (pubSize <= 0 || pubOffset + pubSize > blob.Length)
             {
-                throw new InvalidDataException("auth block 验签失败：内嵌公钥区域缺失或越界。");
+                throw new InvalidDataException("auth block 验签失败：内嵌公钥区域缺失或越界");
             }
 
             var numBits = (int)BigIntegerExtensions.ReadUInt32BigEndian(blob.AsSpan(pubOffset, 4));
             var modulusLen = numBits / 8;
             if (8 + modulusLen > pubSize)
             {
-                throw new InvalidDataException("auth block 验签失败：内嵌公钥模数长度越界。");
+                throw new InvalidDataException("auth block 验签失败：内嵌公钥模数长度越界");
             }
 
             var modulus = new byte[modulusLen];

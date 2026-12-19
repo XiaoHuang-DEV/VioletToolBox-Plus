@@ -60,10 +60,10 @@ namespace WpfApp1.Avb
         public static AvbPublicKeyProfile AnalyzePublicKeys(string imagePath)
         {
             var info = ParseImage(imagePath)
-                ?? throw new InvalidDataException("无法解析 vbmeta 镜像，未检测到有效的 AVB0 Header。");
+                ?? throw new InvalidDataException("无法解析 vbmeta 镜像，未检测到有效的 AVB0 Header");
             if (info.PublicKey.Length < 8)
             {
-                throw new InvalidDataException("vbmeta 中没有可分析的 AVB 公钥。");
+                throw new InvalidDataException("vbmeta 中没有可分析的 AVB 公钥");
             }
 
             var chainKeys = info.ChainPublicKeys.ToDictionary(
@@ -89,47 +89,23 @@ namespace WpfApp1.Avb
         {
             if (publicKey.Length < 8)
             {
-                throw new InvalidDataException("AVB 公钥数据长度无效。");
+                throw new InvalidDataException("AVB 公钥数据长度无效");
             }
 
             var keyBits = checked((int)ReadU32(publicKey, 0));
             var expectedSize = checked(8 + (keyBits / 8 * 2));
             if (keyBits <= 0 || keyBits % 8 != 0 || publicKey.Length != expectedSize)
             {
-                throw new InvalidDataException("AVB 公钥结构或长度无效。");
+                throw new InvalidDataException("AVB 公钥结构或长度无效");
             }
 
             return new AvbPublicKeyDetails(keyBits, ToHex(SHA256.HashData(publicKey)));
         }
 
-        public static string DetectPartitionName(string imagePath, IEnumerable<string> allowedNames, string fallbackName)
-        {
-            var allowed = new HashSet<string>(allowedNames, StringComparer.OrdinalIgnoreCase);
-            var info = ParseImage(imagePath);
-            if (info != null)
-            {
-                var detected = info.Descriptors
-                    .OfType<AvbHashDescriptor>()
-                    .Select(x => x.PartitionName)
-                    .FirstOrDefault(x => allowed.Contains(x));
-                if (!string.IsNullOrWhiteSpace(detected))
-                {
-                    return detected;
-                }
-            }
-
-            var fileName = Path.GetFileNameWithoutExtension(imagePath);
-            var inferred = allowed
-                .OrderByDescending(x => x.Length)
-                .FirstOrDefault(x =>
-                    string.Equals(fileName, x, StringComparison.OrdinalIgnoreCase) ||
-                    fileName.Contains(x, StringComparison.OrdinalIgnoreCase));
-            return string.IsNullOrWhiteSpace(inferred) ? fallbackName : inferred;
-        }
 
         public void Verify(string? vbmetaPath, IReadOnlyDictionary<string, string> partitionImages)
         {
-            Log("开始验证AVB镜像...", "yellow");
+            Log("开始验证AVB镜像", "yellow");
             var signatureChecked = false;
 
             if (!string.IsNullOrWhiteSpace(vbmetaPath) && File.Exists(vbmetaPath))
@@ -181,7 +157,7 @@ namespace WpfApp1.Avb
             ReadExactly(fs, header);
             if (Encoding.ASCII.GetString(header) != "AVB0")
             {
-                throw new InvalidDataException("auth block 验签失败：未检测到 AVB0 头部。");
+                throw new InvalidDataException("auth block 验签失败：未检测到 AVB0 头部");
             }
 
             fs.Position = 0;
@@ -201,7 +177,7 @@ namespace WpfApp1.Avb
             _userKeyFile = string.IsNullOrWhiteSpace(keyFile) ? null : Path.GetFullPath(keyFile);
             if (string.IsNullOrWhiteSpace(vbmetaPath) || !File.Exists(vbmetaPath))
             {
-                throw new FileNotFoundException("未找到 vbmeta 镜像。", vbmetaPath);
+                throw new FileNotFoundException("未找到 vbmeta 镜像", vbmetaPath);
             }
 
             var requested = partitions
@@ -211,7 +187,7 @@ namespace WpfApp1.Avb
                 .ToList();
             if (requested.Count == 0)
             {
-                throw new InvalidOperationException("AOSP 链式模式未选择任何可重签分区。");
+                throw new InvalidOperationException("AOSP 链式模式未选择任何可重签分区");
             }
 
             var images = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
@@ -221,7 +197,7 @@ namespace WpfApp1.Avb
                     string.IsNullOrWhiteSpace(imagePath) ||
                     !File.Exists(imagePath))
                 {
-                    throw new FileNotFoundException($"未找到 {partition} 镜像。", imagePath);
+                    throw new FileNotFoundException($"未找到 {partition} 镜像", imagePath);
                 }
 
                 images[partition] = Path.GetFullPath(imagePath);
@@ -238,7 +214,7 @@ namespace WpfApp1.Avb
             }
             _signingPublicKey = LoadPublicParameters(keyPath);
 
-            Log("开始新版本 AOSP 链式 AVB 重构...", "yellow");
+            Log("开始新版本 AOSP 链式 AVB 重构", "yellow");
             Log($"使用私钥: {Path.GetFileName(keyPath)}");
 
             foreach (var partition in requested)
@@ -272,8 +248,8 @@ namespace WpfApp1.Avb
         {
             _userKeyFile = string.IsNullOrWhiteSpace(keyFile) ? null : Path.GetFullPath(keyFile);
             _signingPublicKey = null;
-            Log("开始AVB签名...", "yellow");
-            Log($"模式: {(chainedMode ? "链式" : "非链式")}");
+            Log("开始AVB签名", "yellow");
+            Log($"模式: {(chainedMode ?"链式" : "非链式")}");
 
             var partitionImages = selectedPartitionImages
                 .Where(x => !string.IsNullOrWhiteSpace(x.Key) && File.Exists(x.Value))
@@ -312,13 +288,13 @@ namespace WpfApp1.Avb
 
                 if (chained.Count == 0)
                 {
-                    throw new InvalidOperationException("链式模式下未发现任何链式分区，请使用非链式签名。");
+                    throw new InvalidOperationException("链式模式下未发现任何链式分区，请使用非链式签名");
                 }
             }
             else if (regular.Count > 0 &&
                      (string.IsNullOrWhiteSpace(vbmetaPath) || !File.Exists(vbmetaPath)))
             {
-                throw new FileNotFoundException("发现普通分区但缺少 vbmeta.img；如只处理链式分区请选择链式模式。", vbmetaPath);
+                throw new FileNotFoundException("发现普通分区但缺少 vbmeta.img；如只处理链式分区请选择链式模式", vbmetaPath);
             }
 
             var successCount = 0;
@@ -363,7 +339,7 @@ namespace WpfApp1.Avb
 
             var partitionSize = new FileInfo(imagePath).Length;
             var info = ParseImage(imagePath) ??
-                       throw new InvalidDataException($"无法解析 {partitionName} 的 AVB 信息。");
+                       throw new InvalidDataException($"无法解析 {partitionName} 的 AVB 信息");
             var props = ExtractAospBuildProps(info, partitionName);
 
             EraseFooter(imagePath);
@@ -419,7 +395,7 @@ namespace WpfApp1.Avb
         {
             Log("重签 vbmeta_system", "yellow");
 
-            var info = ParseImage(imagePath) ?? throw new InvalidDataException("无法解析 vbmeta_system.img。");
+            var info = ParseImage(imagePath) ?? throw new InvalidDataException("无法解析 vbmeta_system.img");
             var originalSize = new FileInfo(imagePath).Length;
             var vbmeta = GenerateVbmetaBlob(
                 "SHA256_RSA4096",
@@ -469,7 +445,7 @@ namespace WpfApp1.Avb
             {
                 if (!chains.ContainsKey(partition))
                 {
-                    throw new InvalidDataException($"主 vbmeta 中缺少 {partition} 的 chain descriptor（rollback index location 缺失），已拒绝。");
+                    throw new InvalidDataException($"主 vbmeta 中缺少 {partition} 的 chain descriptor（rollback index location 缺失），已拒绝");
                 }
             }
 
@@ -602,7 +578,7 @@ namespace WpfApp1.Avb
             }
             else
             {
-                Log($"生成新的salt: {ToHex(salt)[..16]}...");
+                Log($"生成新的salt: {ToHex(salt)[..16]}");
             }
 
             var newHash = new AvbHashDescriptor
@@ -853,11 +829,11 @@ namespace WpfApp1.Avb
         {
             if (blob.Length < VbmetaHeaderSize || Encoding.ASCII.GetString(blob, 0, 4) != "AVB0")
             {
-                throw new InvalidDataException("Invalid vbmeta header.");
+                throw new InvalidDataException("Invalid vbmeta header");
             }
             if (blob.Length > MaxVbmetaSize)
             {
-                throw new InvalidDataException($"vbmeta 超过 64 KiB 上限（{blob.Length} 字节），已拒绝解析。");
+                throw new InvalidDataException($"vbmeta 超过 64 KiB 上限（{blob.Length} 字节），已拒绝解析");
             }
 
             var header = AvbVbmetaHeader.Parse(blob.AsSpan(0, VbmetaHeaderSize));
@@ -878,7 +854,7 @@ namespace WpfApp1.Avb
             if (publicKeyOffset < 0 || publicKeySize < 0 ||
                 publicKeyOffset > blob.Length - publicKeySize)
             {
-                throw new InvalidDataException("AVB public key range is invalid.");
+                throw new InvalidDataException("AVB public key range is invalid");
             }
             info.PublicKey = blob.AsSpan(publicKeyOffset, publicKeySize).ToArray();
 
@@ -886,7 +862,7 @@ namespace WpfApp1.Avb
             var descriptorEnd = descriptorBase + (int)header.DescriptorsSize;
             if (descriptorEnd > blob.Length)
             {
-                throw new InvalidDataException("AVB descriptor region exceeds vbmeta blob.");
+                throw new InvalidDataException("AVB descriptor region exceeds vbmeta blob");
             }
             var offset = descriptorBase;
             while (offset + 16 <= descriptorEnd)
@@ -985,7 +961,7 @@ namespace WpfApp1.Avb
                 var footerBlockOffset = partitionSize - BlockSize;
                 if (footerBlockOffset < fs.Length)
                 {
-                    throw new InvalidOperationException("分区空间不足，无法写入 vbmeta/footer。");
+                    throw new InvalidOperationException("分区空间不足，无法写入 vbmeta/footer");
                 }
 
                 fs.SetLength(footerBlockOffset);
@@ -1100,7 +1076,7 @@ namespace WpfApp1.Avb
                 binarySignature = SignDigest(keyPath!, binaryHash, alg);
                 if (binarySignature.Length != alg.SignatureSize)
                 {
-                    throw new InvalidOperationException("RSA签名长度与AVB算法不匹配。");
+                    throw new InvalidOperationException("RSA签名长度与AVB算法不匹配");
                 }
             }
 
@@ -1110,7 +1086,7 @@ namespace WpfApp1.Avb
 
             if (blob.Length > MaxVbmetaSize)
             {
-                throw new InvalidDataException($"vbmeta 超过 64 KiB 上限（{blob.Length} 字节），已拒绝写入。");
+                throw new InvalidDataException($"vbmeta 超过 64 KiB 上限（{blob.Length} 字节），已拒绝写入");
             }
             return blob;
         }
@@ -1194,7 +1170,7 @@ namespace WpfApp1.Avb
             // drives the expected modulus size (user-supplied keys have arbitrary names).
             using var rsa = AvbKeyStore.LoadPrivateKey(keyPath, 0);
             var p = rsa.ExportParameters(false);
-            if (p.Modulus == null || p.Exponent == null) throw new InvalidDataException("Invalid RSA key.");
+            if (p.Modulus == null || p.Exponent == null) throw new InvalidDataException("Invalid RSA key");
 
             var modulus = new BigInteger(p.Modulus, isUnsigned: true, isBigEndian: true);
             var numBits = RoundToPow2(BitLength(modulus));
@@ -1456,17 +1432,6 @@ namespace WpfApp1.Avb
                        ?? throw new NotSupportedException($"Unsupported AVB algorithm type: {type}");
             }
 
-            // Picks the expected modulus size from the testkey file name so key
-            // loading rejects a bit mismatch before signing.
-            public static AlgorithmSpec FromPath(string keyPath)
-            {
-                var fileName = Path.GetFileName(keyPath);
-                if (fileName.Contains("4096", StringComparison.OrdinalIgnoreCase))
-                    return FromName("SHA256_RSA4096");
-                if (fileName.Contains("2048", StringComparison.OrdinalIgnoreCase))
-                    return FromName("SHA256_RSA2048");
-                throw new NotSupportedException($"无法从私钥文件名推断位数: {fileName}");
-            }
 
             private static readonly List<AlgorithmSpec> Specs = new()
             {

@@ -21,7 +21,7 @@ public static class XblConfigArbParser
     public static XblArbResult ParseFile(string path)
     {
         if (string.IsNullOrWhiteSpace(path) || !File.Exists(path))
-            throw new InvalidDataException("xbl_config 镜像文件不存在。");
+            throw new InvalidDataException("xbl_config 镜像文件不存在");
         return Parse(File.ReadAllBytes(path));
     }
 
@@ -29,21 +29,21 @@ public static class XblConfigArbParser
     {
         ArgumentNullException.ThrowIfNull(image);
         if (image.Length < 64)
-            throw new InvalidDataException("文件过小，不是有效的 xbl_config 镜像。");
+            throw new InvalidDataException("文件过小，不是有效的 xbl_config 镜像");
 
         if (image[0] != 0x7F || image[1] != (byte)'E' || image[2] != (byte)'L' || image[3] != (byte)'F')
-            throw new InvalidDataException("文件不是有效的 ELF 镜像。");
+            throw new InvalidDataException("文件不是有效的 ELF 镜像");
         if (image[4] != 2)
-            throw new InvalidDataException("xbl_config 不是 ELF64 格式。");
+            throw new InvalidDataException("xbl_config 不是 ELF64 格式");
         if (image[5] != 1)
-            throw new InvalidDataException("不支持非小端序的 ELF 镜像。");
+            throw new InvalidDataException("不支持非小端序的 ELF 镜像");
 
         ulong programHeaderOffset = ReadUInt64(image, 0x20);
         ushort programHeaderEntrySize = ReadUInt16(image, 0x36);
         ushort programHeaderCount = ReadUInt16(image, 0x38);
 
         if (programHeaderEntrySize < 56 || programHeaderCount == 0)
-            throw new InvalidDataException("ELF 程序头信息无效。");
+            throw new InvalidDataException("ELF 程序头信息无效");
 
         ulong hashSegmentOffset = 0;
         ulong hashSegmentSize = 0;
@@ -51,7 +51,7 @@ public static class XblConfigArbParser
         {
             ulong entryOffset = checked(programHeaderOffset + (ulong)index * programHeaderEntrySize);
             if (entryOffset > (ulong)image.Length || 56UL > (ulong)image.Length - entryOffset)
-                throw new InvalidDataException("ELF 程序头超出文件范围。");
+                throw new InvalidDataException("ELF 程序头超出文件范围");
 
             uint segmentType = ReadUInt32(image, (int)entryOffset);
             ulong segmentOffset = ReadUInt64(image, (int)entryOffset + 8);
@@ -67,12 +67,12 @@ public static class XblConfigArbParser
         }
 
         if (hashSegmentSize == 0)
-            throw new InvalidDataException("未找到 xbl_config 的 HASH 段。");
+            throw new InvalidDataException("未找到 xbl_config 的 HASH 段");
         if (hashSegmentOffset > (ulong)image.Length ||
             hashSegmentSize > (ulong)image.Length - hashSegmentOffset)
-            throw new InvalidDataException("HASH 段超出文件范围。");
+            throw new InvalidDataException("HASH 段超出文件范围");
         if (hashSegmentSize > int.MaxValue)
-            throw new InvalidDataException("HASH 段过大，无法安全解析。");
+            throw new InvalidDataException("HASH 段过大，无法安全解析");
 
         var hashSegment = new byte[hashSegmentSize];
         Array.Copy(image, (long)hashSegmentOffset, hashSegment, 0, (int)hashSegmentSize);
@@ -108,14 +108,14 @@ public static class XblConfigArbParser
         }
 
         if (metadataHeaderOffset < 0)
-            throw new InvalidDataException("未找到 HASH Table Segment Header。");
+            throw new InvalidDataException("未找到 HASH Table Segment Header");
 
         ulong oemMetadataOffsetValue =
             (ulong)metadataHeaderOffset + 36UL + commonMetadataSize + qtiMetadataSize;
         if (oemMetadataSize < 12 ||
             oemMetadataOffsetValue > int.MaxValue ||
             oemMetadataOffsetValue + 12UL > (ulong)hashSegment.Length)
-            throw new InvalidDataException("OEM Metadata 范围无效。");
+            throw new InvalidDataException("OEM Metadata 范围无效");
 
         int oemMetadataOffset = (int)oemMetadataOffsetValue;
         uint majorVersion = ReadUInt32(hashSegment, oemMetadataOffset);

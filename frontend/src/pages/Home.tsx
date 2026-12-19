@@ -206,6 +206,11 @@ export default function Home() {
     setWifiMessage(null);
     try {
       const r = await api.deviceWirelessConnect(endpoint);
+      if (!r.ok) {
+        const detail = userMessage(r.message) || r.reason || t("home.unknown");
+        setWifiMessage({ kind: "error", text: t("home.wireless.connectFailed", { error: detail }) });
+        return;
+      }
       setWifiMessage({ kind: "success", text: t("home.wireless.connected", { endpoint: r.endpoint }) });
     } catch (e) {
       setWifiMessage({ kind: "error", text: t("home.wireless.connectFailed", { error: userMessage((e as Error).message) }) });
@@ -340,7 +345,7 @@ export default function Home() {
 
   return (
     <div className="mx-auto max-w-[1400px] px-6 py-6">
-      <header className="mb-4 flex items-start justify-between gap-6">
+      <header className="mb-4 flex flex-wrap items-start justify-between gap-4">
         <div className="min-w-0">
           <h1 className="page-title">{t("nav.home")}</h1>
           <p className="page-subtitle">{t("home.subtitle")}</p>

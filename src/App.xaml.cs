@@ -28,7 +28,7 @@ namespace WpfApp1
                 try
                 {
                     System.Windows.MessageBox.Show(
-                        $"程序遇到未处理的错误：\n{BridgeErrorText.Sanitize(args.Exception.Message)}\n\n详细信息已写入 crash.log。",
+                        $"程序发生未处理异常：\n{BridgeErrorText.Sanitize(args.Exception.Message)}\n\n详细信息已记录至 crash.log",
                         "VioletToolBox",
                         MessageBoxButton.OK,
                         fatal ? MessageBoxImage.Error : MessageBoxImage.Warning);
@@ -43,7 +43,7 @@ namespace WpfApp1
             };
             TaskScheduler.UnobservedTaskException += (s, args) =>
             {
-                LogCrash("后台任务", args.Exception);
+                LogCrash("未处理任务", args.Exception);
                 args.SetObserved();
             };
 
@@ -59,9 +59,9 @@ namespace WpfApp1
             if (!createdNew)
             {
                 if (mcpStdio)
-                    Console.Error.WriteLine("VioletToolBox is already running; refusing to start a second device writer.");
+                    Console.Error.WriteLine("VioletToolBox is already running; refusing to start a second device writer");
                 else
-                    System.Windows.MessageBox.Show("VioletToolBox 已在运行。请切换到已打开的窗口。",
+                    System.Windows.MessageBox.Show("VioletToolBox 已在运行，请切换至已打开的窗口",
                         "VioletToolBox", MessageBoxButton.OK, MessageBoxImage.Information);
                 Shutdown();
                 return;
@@ -74,7 +74,7 @@ namespace WpfApp1
                 if (!ConsentStore.IsAccepted())
                 {
                     Console.Error.WriteLine(
-                        "VioletToolBox: 免责声明尚未同意，已拒绝启动 MCP stdio。请先启动图形界面并点击“同意并继续”。");
+                        "VioletToolBox: 尚未同意免责声明，已拒绝启动 MCP stdio；请先启动图形界面并选择“同意并继续”");
                     Shutdown(2);
                     return;
                 }
@@ -103,6 +103,9 @@ namespace WpfApp1
                 // before any window is created. OnExplicitShutdown keeps the process alive
                 // between the consent dialog closing and the main window opening.
                 ShutdownMode = System.Windows.ShutdownMode.OnExplicitShutdown;
+                // Warm WebView2 while the user reads the consent gate so the shell
+                // does not wait for browser process startup after accepting.
+                WebUIWindow.StartEnvironmentPrewarm();
                 if (new DisclaimerWindow().ShowDialog() != true)
                 {
                     Shutdown();

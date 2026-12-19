@@ -1,8 +1,11 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using VioletToolBox.Patch;
@@ -59,7 +62,7 @@ namespace WpfApp1
             var kmi = Str(args, "kmi");
 
             if (string.IsNullOrWhiteSpace(sourceImage) || !File.Exists(sourceImage))
-                throw new InvalidOperationException("请先选择有效的 init_boot.img 或 boot.img。");
+                throw new InvalidOperationException("请先选择有效的 init_boot.img 或 boot.img");
             sourceImage = BridgePathPolicy.EnsureRegularFile(sourceImage, "sourceImage");
 
             var sourceSize = new FileInfo(sourceImage).Length;
@@ -210,7 +213,7 @@ namespace WpfApp1
                 lastError = string.Join(" ", new[] { rerr, rout }.Where(t => !string.IsNullOrWhiteSpace(t))).Trim();
                 if (!waitingLogged)
                 {
-                    LogEvent("patch", "warn", "等待ADB设备连接稳定...");
+                    LogEvent("patch", "warn", "等待ADB设备连接稳定");
                     waitingLogged = true;
                 }
                 await Task.Delay(TimeSpan.FromMilliseconds(750), ct);
@@ -235,10 +238,10 @@ namespace WpfApp1
                     .ToList();
                 if (devices.Count == 1) return devices[0];
                 if (devices.Count > 1)
-                    throw new InvalidOperationException("检测到多台Fastboot设备，请仅保留一台设备连接。");
+                    throw new InvalidOperationException("检测到多台Fastboot设备，请仅保留一台设备连接");
                 await Task.Delay(TimeSpan.FromSeconds(1), ct);
             }
-            throw new TimeoutException("等待Fastboot设备连接超时，请检查数据线或驱动。");
+            throw new TimeoutException("等待Fastboot设备连接超时，请检查数据线或驱动");
         }
 
         // ── Destructive: independent patched-image write entry (FLASH-BOOT) ────
@@ -249,16 +252,16 @@ namespace WpfApp1
             var patchedImage = Str(args, "patchedImage");
             var partition = Str(args, "partition").Trim();
             if (string.IsNullOrWhiteSpace(patchedImage))
-                throw new InvalidOperationException("未提供修补镜像路径。");
+                throw new InvalidOperationException("未提供修补镜像路径");
             patchedImage = BridgePathPolicy.EnsureRegularFile(patchedImage, "patchedImage");
             if (new FileInfo(patchedImage).Length <= 0)
-                throw new InvalidOperationException("修补镜像为空文件，已拒绝刷写。");
+                throw new InvalidOperationException("修补镜像为空文件，已拒绝刷写");
 
             // Backend re-check: only boot / init_boot may be written; the gate itself
             // throws for critical, data-state, and unknown partitions.
             GuardPartitionWrite(partition);
             if (partition is not ("boot" or "init_boot"))
-                throw new InvalidOperationException($"已阻止写入：脱机修补仅允许 boot / init_boot，收到 {partition}。");
+                throw new InvalidOperationException($"已阻止写入：脱机修补仅允许 boot / init_boot，收到 {partition}");
 
             var cts = RegisterLongTaskCts(ref _patchCts);
             var ct = cts.Token;
@@ -276,7 +279,7 @@ namespace WpfApp1
                     if (!File.Exists(FastbootExe))
                         throw new InvalidOperationException("未找到 platform-tools\\fastboot.exe");
 
-                    LogEvent("patch", "info", $"等待 Fastboot 单设备（上限60秒）...");
+                    LogEvent("patch", "info", $"等待 Fastboot 单设备（上限60秒）");
                     var fastbootSerial = await WaitForSingleFastbootDeviceAsync(TimeSpan.FromSeconds(60), ct);
                     LogEvent("patch", "success", $"已连接【Fastboot】: {fastbootSerial}");
 
@@ -284,14 +287,30 @@ namespace WpfApp1
                         FastbootExe, $"-s \"{fastbootSerial}\" getvar unlocked", timeoutSeconds: 15, cancellationToken: ct);
                     var unlocked = RegexUnlockedYes(uout + Environment.NewLine + uerr);
                     if (!unlocked)
-                        throw new InvalidOperationException("Bootloader 未确认解锁（unlocked:no/未知），已拒绝刷写。");
+                        throw new InvalidOperationException("Bootloader 未确认解锁（unlocked:no/未知），已拒绝刷写");
                     LogEvent("patch", "success", "解锁状态：Bootloader 已解锁");
 
-                    // Real fastboot flash and reboot execute only on a real Windows device;
-                    // the cloud build cannot drive fastboot over USB. Construction and gates
-                    // above are validated; the actual write is unverified on device.
-                    LogEvent("patch", "warn",
-                        $"真机未验：fastboot flash {partition} \"{patchedImage}\" 需在真机 Windows 环境执行；当前仅完成参数与门禁校验。");
+                    // Resolve the concrete slot and verify capacity before the first write so an
+// oversized image or a wrong-slot target cannot reach fastboot.
+                    var slotOut = await ReadFastbootGetvarAsync(fastbootSerial, "current-slot", ct);
+                    var slotMatch = Regex.Match(slotOut, @"current-slot:\s*([ab])", RegexOptions.IgnoreCase);
+                    var target = slotMatch.Success ? $"{partition}_{slotMatch.Groups[1].Value}" : partition;
+                    var slotSizeText = await VfFastbootGetvarAsync(fastbootSerial, $"partition-size:{target}");
+                    if (!TryParseFastbootSize(slotSizeText, out var partitionSize) || partitionSize == 0)
+                    {
+                        target = partition;
+                        var unslottedText = await VfFastbootGetvarAsync(fastbootSerial, $"partition-size:{target}");
+                        if (!TryParseFastbootSize(unslottedText, out partitionSize) || partitionSize == 0)
+                            throw new InvalidOperationException($"无法读取分区 {partition} 的容量，已拒绝刷写");
+                    }
+                    var imageSize = (ulong)new FileInfo(patchedImage).Length;
+                    if (imageSize > partitionSize)
+                        throw new InvalidOperationException(
+                            $"修补镜像大小 {imageSize} 字节超过分区 {target} 容量 {partitionSize} 字节，已拒绝刷写");
+
+                    LogEvent("patch", "info", $"fastboot flash {target} <- {Path.GetFileName(patchedImage)}");
+                    await RunFastbootCheckedAsync(fastbootSerial, $"flash {target} \"{patchedImage}\"", $"刷写 {target}", ct: ct);
+                    LogEvent("patch", "success", $"修补镜像已写入 {target}");
 
                     PushEventSafe("patch.done", new
                     {
@@ -300,7 +319,7 @@ namespace WpfApp1
                         operation = patchTail.Operation,
                         subOperation = "flash-patched",
                         epoch = patchTail.Epoch,
-                        note = "真机未验：fastboot 刷写未在云主机执行",
+                        partition = target,
                     });
                 }
                 catch (OperationCanceledException)
@@ -314,7 +333,7 @@ namespace WpfApp1
                 }
                 catch (Exception ex)
                 {
-                    LogEvent("patch", "error", "修补镜像刷写失败: " + ex);
+                    LogEvent("patch", "error", "修补镜像刷写失败:" + ex);
                     PushEventSafe("patch.done", new
                     {
                         ok = false, error = BridgeErrorText.Sanitize(ex.Message), operationId,
@@ -338,7 +357,7 @@ namespace WpfApp1
             var scheme = PatchScheme.Normalize(Str(args, "scheme"));
             var kmi = Str(args, "kmi");
             if (string.IsNullOrWhiteSpace(sourceImage) || !File.Exists(sourceImage))
-                throw new InvalidOperationException("请先选择有效的 init_boot.img 或 boot.img。");
+                throw new InvalidOperationException("请先选择有效的 init_boot.img 或 boot.img");
             sourceImage = BridgePathPolicy.EnsureRegularFile(sourceImage, "sourceImage");
 
             var cts = RegisterLongTaskCts(ref _patchCts);
@@ -369,20 +388,20 @@ namespace WpfApp1
                         KernelPatchResource.EnsureBootImage(sourceImage, scheme);
                         var (kptools, kpimg) = KernelPatchResource.EnsureResources(scheme, root);
                         LogEvent("patch", "info", $"kptools: {kptools}，kpimg: {kpimg}");
-                        LogEvent("patch", "warn", "真机未验：kptools unpack/-f/-l/patch/repack 需在真机 Windows 环境执行");
+                        LogEvent("patch", "warn", "脱机修补需在 Windows 环境执行：kptools unpack / -f / -l / patch / repack");
                     }
                     else if (PatchScheme.IsLkmPatchScheme(scheme))
                     {
                         if (!AutoRootKernelParser.IsValidKmi(kmi))
-                            throw new InvalidOperationException($"无效的 LKM KMI: {kmi}。");
+                            throw new InvalidOperationException($"无效的 LKM KMI: {kmi}");
                         var root = LkmPatchResource.ResolveRoot(AppContext.BaseDirectory);
                         var modulePath = LkmPatchResource.SelectModulePath(scheme, kmi, root);
                         LogEvent("patch", "info", $"ksud boot-patch，模块: {modulePath}，KMI: {kmi}");
-                        LogEvent("patch", "warn", "真机未验：ksud boot-patch 需在真机 Windows 环境执行");
+                        LogEvent("patch", "warn", "脱机修补需在 Windows 环境执行：ksud boot-patch");
                     }
                     else
                     {
-                        throw new InvalidOperationException("Alpha 脱机修补需要 magiskboot.exe，当前发布包未随附（见资源清单），未执行。");
+                        throw new InvalidOperationException("Alpha 脱机修补需要 magiskboot.exe，当前发布包未随附（见资源清单），未执行");
                     }
 
                     // Report success only when the patched image was actually produced and
@@ -398,7 +417,7 @@ namespace WpfApp1
                             subOperation = "offline-patch",
                             epoch = patchTail.Epoch,
                             outputImage,
-                            note = "真机未验：PE 修补未在云主机执行",
+                            note = "脱机修补产物已生成",
                         });
                     }
                     else
@@ -426,7 +445,7 @@ namespace WpfApp1
                 }
                 catch (Exception ex)
                 {
-                    LogEvent("patch", "error", "脱机修补失败: " + ex);
+                    LogEvent("patch", "error", "脱机修补失败:" + ex);
                     PushEventSafe("patch.done", new
                     {
                         ok = false, error = BridgeErrorText.Sanitize(ex.Message), operationId,
@@ -467,7 +486,7 @@ namespace WpfApp1
                     var serial = await RequireSingleAdbSerialAsync();
                     var brand = await AdbGetPropAsync(serial, "ro.product.brand");
                     if (!brand.Contains("OnePlus", StringComparison.OrdinalIgnoreCase))
-                        throw new InvalidOperationException($"当前设备品牌为 {brand}，不是 OnePlus 设备，已停止。");
+                        throw new InvalidOperationException($"当前设备品牌为 {brand}，不是 OnePlus 设备，已停止");
                     LogEvent("patch", "success", $"设备品牌: {brand}");
 
                     var model = await AdbGetPropAsync(serial, "ro.product.model");
@@ -480,29 +499,29 @@ namespace WpfApp1
 
                     // Cloud ROM matching reuses the existing rom.* catalog/download endpoints
                     // from the ROM zone; this scaffold does not add a new external service.
-                    LogEvent("patch", "info", "云端 ROM 匹配请经 ROM 专区接口查询全量包；本机不重复实现取包。");
+                    LogEvent("patch", "info", "云端 ROM 匹配请经 ROM 专区接口查询全量包；本机不重复实现取包");
 
                     // Reboot-to-bootloader, unlock check, fastboot flash and manager install are
                     // destructive stages executed only on a real device; the cloud build cannot
                     // drive USB fastboot. Each stage would require its own confirm at runtime.
                     LogEvent("patch", "warn",
-                        "真机未验：重启到 Bootloader、解锁校验、fastboot 刷入、管理器安装均需真机 Windows 环境，云主机仅完成识别与方案校验，不自动重试刷写。");
+                        "自动 ROOT 的设备刷写阶段需连接设备后执行；已完成机型识别与方案校验，不自动重试刷写");
 
-                    LogEvent("patch", "error", "全自动 ROOT 未完成：刷写链未执行");
+                    LogEvent("patch", "error", "自动 ROOT 未完成：刷写链未执行");
                     PushEventSafe("patch.done", new
                     {
                         ok = false,
-                        error = "全自动 ROOT 未完成：刷写链未执行",
+                        error = "自动 ROOT 未完成：刷写链未执行",
                         operationId,
                         operation = patchTail.Operation,
                         subOperation = "auto-root",
                         epoch = patchTail.Epoch,
-                        note = "真机未验：全自动 ROOT 刷写链未在云主机执行",
+                        note = "刷写链未执行，设备未改动",
                     });
                 }
                 catch (OperationCanceledException)
                 {
-                    LogEvent("patch", "warn", "全自动 ROOT 已取消");
+                    LogEvent("patch", "warn", "自动 ROOT 已取消");
                     PushEventSafe("patch.done", new
                     {
                         ok = false, error = "已取消", operationId,
@@ -512,7 +531,7 @@ namespace WpfApp1
                 catch (Exception ex)
                 {
                     // Stop at the failing stage; keep the log on screen, never retry flashing.
-                    LogEvent("patch", "error", $"全自动 ROOT 失败（停在当前步骤，保留现场日志）: " + ex);
+                    LogEvent("patch", "error", $"自动 ROOT 失败（停在当前步骤，保留现场日志）:" + ex);
                     PushEventSafe("patch.done", new
                     {
                         ok = false, error = BridgeErrorText.Sanitize(ex.Message), operationId,
@@ -555,6 +574,122 @@ namespace WpfApp1
             var value = match.Groups[1].Value;
             return value.Equals("yes", StringComparison.OrdinalIgnoreCase) ||
                    value.Equals("true", StringComparison.OrdinalIgnoreCase) || value == "1";
+        }
+
+        // ── GKI repack: GKIPatch.bat + magiskboot.exe (upstream GkiStartBuildButton_Click) ──
+        private async Task<object> PatchGkiBuildImpl(JsonElement args)
+        {
+            var bootImage = Str(args, "bootImage").Trim();
+            if (string.IsNullOrWhiteSpace(bootImage) || !File.Exists(bootImage))
+                throw new InvalidOperationException("请先选择有效的 Boot 镜像文件");
+            bootImage = BridgePathPolicy.EnsureRegularFile(bootImage, "bootImage");
+
+            var kernel = Str(args, "kernel").Trim();
+            if (!string.IsNullOrWhiteSpace(kernel))
+            {
+                if (!File.Exists(kernel))
+                    throw new InvalidOperationException("所选内核文件不存在");
+                kernel = BridgePathPolicy.EnsureRegularFile(kernel, "kernel");
+            }
+
+            var outputDir = Str(args, "outputDir").Trim();
+            if (string.IsNullOrWhiteSpace(outputDir))
+                throw new InvalidOperationException("请先选择输出目录");
+            outputDir = Path.GetFullPath(outputDir);
+            var patchDtb = Bool(args, "patchDtb", true);
+            var wantInitramfs = Bool(args, "wantInitramfs", false);
+
+            var baseDir = AppDomain.CurrentDomain.BaseDirectory;
+            var gkiBat = Path.Combine(baseDir, "GKIPatch.bat");
+            if (!File.Exists(gkiBat))
+                throw new InvalidOperationException("缺少 GKIPatch.bat，无法制作 GKI 镜像");
+            var magiskboot = Path.Combine(baseDir, "magiskboot.exe");
+            if (!File.Exists(magiskboot))
+                throw new InvalidOperationException("缺少 magiskboot.exe，无法制作 GKI 镜像；请将 magiskboot.exe 放到程序目录后重试");
+
+            Directory.CreateDirectory(outputDir);
+            var workDir = Path.Combine(outputDir, "gki-build-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(workDir);
+            try
+            {
+                File.Copy(bootImage, Path.Combine(workDir, "boot.img"), true);
+                var batchArgs = new List<string> { "boot.img" };
+                if (!string.IsNullOrWhiteSpace(kernel))
+                {
+                    // Fixed work-copy name keeps cmd /c quoting simple regardless of the source name.
+                    File.Copy(kernel, Path.Combine(workDir, "kernel_image"), true);
+                    batchArgs.Add("kernel_image");
+                }
+                if (!patchDtb) batchArgs.Add("--no-patch-dtb");
+                if (wantInitramfs) batchArgs.Add("--want-initramfs");
+                File.Copy(gkiBat, Path.Combine(workDir, "GKIPatch.bat"), true);
+                File.Copy(magiskboot, Path.Combine(workDir, "magiskboot.exe"), true);
+
+                LogEvent("patch", "info", "开始 GKI 打包");
+                var (code, stdout, stderr) = await RunBatchClosedStdinAsync("GKIPatch.bat", batchArgs, workDir, 300);
+                foreach (var line in (stdout + "\n" + stderr).Split(NewLineSeparators, StringSplitOptions.RemoveEmptyEntries))
+                {
+                    var trimmed = line.Trim();
+                    if (trimmed.Length == 0) continue;
+                    LogEvent("patch", "info", $"[GKIPatch] {BridgeErrorText.Sanitize(trimmed)}");
+                }
+                if (code != 0)
+                    throw new InvalidOperationException($"GKIPatch 打包失败，退出码: {code}");
+                var newBoot = Path.Combine(workDir, "boot-new.img");
+                if (!File.Exists(newBoot) || new FileInfo(newBoot).Length == 0)
+                    throw new InvalidOperationException("未生成新的 GKI 镜像");
+                var finalBoot = Path.Combine(outputDir, "boot-new.img");
+                File.Copy(newBoot, finalBoot, true);
+                LogEvent("patch", "success", $"GKI 镜像已生成: {finalBoot}");
+                return new { ok = true, outputPath = finalBoot };
+            }
+            finally
+            {
+                try { if (Directory.Exists(workDir)) Directory.Delete(workDir, true); } catch { }
+            }
+        }
+
+        /// <summary>Runs a batch file with stdin closed so an error-path PAUSE cannot block a headless launch.</summary>
+        private static async Task<(int Code, string Out, string Err)> RunBatchClosedStdinAsync(
+            string batchName, IReadOnlyList<string> arguments, string workingDirectory, int timeoutSeconds)
+        {
+            var psi = new ProcessStartInfo
+            {
+                FileName = "cmd.exe",
+                UseShellExecute = false,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                RedirectStandardInput = true,
+                CreateNoWindow = true,
+                WorkingDirectory = workingDirectory,
+                StandardOutputEncoding = Encoding.UTF8,
+                StandardErrorEncoding = Encoding.UTF8
+            };
+            psi.ArgumentList.Add("/d");
+            psi.ArgumentList.Add("/c");
+            psi.ArgumentList.Add(batchName);
+            foreach (var argument in arguments)
+                psi.ArgumentList.Add(argument);
+
+            using var process = Process.Start(psi) ?? throw new InvalidOperationException("无法启动 GKIPatch");
+            try { process.StandardInput.Close(); } catch { }
+            var outTask = VioletToolBox.Core.BoundedProcessOutput.ReadAsync(process.StandardOutput);
+            var errTask = VioletToolBox.Core.BoundedProcessOutput.ReadAsync(process.StandardError);
+            using var timeoutCts = new CancellationTokenSource(TimeSpan.FromSeconds(timeoutSeconds));
+            try
+            {
+                await process.WaitForExitAsync(timeoutCts.Token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                try { process.Kill(entireProcessTree: true); } catch { }
+                try { process.WaitForExit(3000); } catch { }
+                var partialOut = await outTask.ConfigureAwait(false);
+                return (-1, partialOut, "GKIPatch 执行超时");
+            }
+            var stdout = await outTask.ConfigureAwait(false);
+            var stderr = await errTask.ConfigureAwait(false);
+            return (process.ExitCode, stdout, stderr);
         }
     }
 }

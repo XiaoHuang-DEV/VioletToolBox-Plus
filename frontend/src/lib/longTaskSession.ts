@@ -8,9 +8,9 @@ import type { DoneWatchdog } from "./awaitDone.ts";
  * late progress events are ignored, which prevents a stale progress event from
  * refreshing a watchdog and re-triggering a cancel request.
  */
-export type LongTaskState = "idle" | "running" | "cancel-accepted" | "released";
+type LongTaskState = "idle" | "running" | "cancel-accepted" | "released";
 
-export interface LongTaskSessionOptions {
+interface LongTaskSessionOptions {
   setTimeout?: typeof setTimeout;
   clearTimeout?: typeof clearTimeout;
 }

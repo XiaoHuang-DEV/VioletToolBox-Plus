@@ -36,7 +36,7 @@ internal static class McpInvocation
             return new
             {
                 ok = false,
-                error = "免责声明尚未同意，工具调用已被拦截。请先启动图形界面并同意免责声明。"
+                error = "免责声明尚未同意，工具调用已拒绝，请先启动图形界面并同意免责声明"
             };
         }
 

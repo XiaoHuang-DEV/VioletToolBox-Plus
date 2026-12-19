@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Net.Http;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
@@ -9,6 +10,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using OplusEdlTool.Services;
 using VioletToolBox.Core;
+using VioletToolBox.Edl;
 
 namespace WpfApp1
 {
@@ -40,18 +42,18 @@ namespace WpfApp1
                         LogEvent("edl", "warn", $"分区 {name} 未在分区表中找到，跳过");
                         continue;
                     }
-                    LogEvent("edl", "info", $"擦除 {name} ...");
+                    LogEvent("edl", "info", $"擦除 {name}");
                     var ok = await svc.ErasePartitionAsync(port, rwmode, part, ct);
                     if (ok) erased++; else failed++;
-                    LogEvent("edl", ok ? "success" : "error", $"擦除 {name} {(ok ? "成功" : "失败")}");
+                    LogEvent("edl", ok ? "success" : "error", $"擦除 {name} {(ok ?"成功" : "失败")}");
                 }
                 if (erased == 0)
-                    throw new InvalidOperationException("没有成功擦除任何目标分区，恢复出厂设置中止。");
+                    throw new InvalidOperationException("没有成功擦除任何目标分区，恢复出厂设置中止");
                 if (failed > 0)
-                    throw new InvalidOperationException($"恢复出厂设置存在失败分区：成功 {erased}，失败 {failed}。");
-                LogEvent("edl", "info", "数据擦除完成，正在重启设备...");
+                    throw new InvalidOperationException($"恢复出厂设置存在失败分区：成功 {erased}，失败 {failed}");
+                LogEvent("edl", "info", "数据擦除完成，正在重启设备");
                 if (!await svc.ResetDeviceAsync(port, ct))
-                    throw new InvalidOperationException("设备复位命令失败，无法确认设备已重启。");
+                    throw new InvalidOperationException("设备复位命令失败，无法确认设备已重启");
                 LogEvent("edl", "success", "恢复出厂设置完成（设备已重启）");
             }, storage);
             return new { ok = true, operationId };
@@ -100,7 +102,7 @@ namespace WpfApp1
                         }
                     }
                     if (rawSaved == 0)
-                        throw new InvalidOperationException("分区表中未识别到 GPT 分区，且无法读取任何 LUN 的原始 GPT 表。");
+                        throw new InvalidOperationException("分区表中未识别到 GPT 分区，且无法读取任何 LUN 的原始 GPT 表");
                     LogEvent("edl", "success", $"GPT 备份完成（原始表 {rawSaved} 个文件）-> {backupDir}");
                     return;
                 }
@@ -109,7 +111,7 @@ namespace WpfApp1
                 foreach (var part in gptParts)
                 {
                     ctCheck();
-                    LogEvent("edl", "info", $"备份 GPT 分区 {part.Name} (LUN {part.Lun}) ...");
+                    LogEvent("edl", "info", $"备份 GPT 分区 {part.Name} (LUN {part.Lun})");
                     var file = await svc.BackupPartitionAsync(port, rwmode, part, backupDir, ct);
                     if (string.IsNullOrEmpty(file) || !File.Exists(file))
                     {
@@ -121,9 +123,9 @@ namespace WpfApp1
                     LogEvent("edl", "success", $"已备份 -> {file}");
                 }
                 if (saved == 0)
-                    throw new InvalidOperationException("GPT 分区备份全部失败。");
+                    throw new InvalidOperationException("GPT 分区备份全部失败");
                 if (failed > 0)
-                    throw new InvalidOperationException($"GPT 备份未全部成功：成功 {saved}，失败 {failed}。");
+                    throw new InvalidOperationException($"GPT 备份未全部成功：成功 {saved}，失败 {failed}");
                 LogEvent("edl", "success", $"GPT 备份完成 -> {backupDir}");
                 }
                 catch
@@ -150,7 +152,7 @@ namespace WpfApp1
                     .Where(p => Regex.IsMatch(p.Name, @"^(modemst1|modemst2|modem)$", RegexOptions.IgnoreCase))
                     .ToList();
                 if (modemParts.Count == 0)
-                    throw new InvalidOperationException("分区表中未识别到基带指纹分区（modemst1/modemst2）。");
+                    throw new InvalidOperationException("分区表中未识别到基带指纹分区（modemst1/modemst2）");
                 var backupDir = Path.Combine(destDir, "Violet_Backup_Modem_backup_" + DateTime.Now.ToString("yyyyMMdd_HHmmss"));
                 var dirExisted = Directory.Exists(backupDir);
                 var preExisting = dirExisted
@@ -164,7 +166,7 @@ namespace WpfApp1
                 foreach (var part in modemParts)
                 {
                     ctCheck();
-                    LogEvent("edl", "info", $"备份基带分区 {part.Name} ...");
+                    LogEvent("edl", "info", $"备份基带分区 {part.Name}");
                     var file = await svc.BackupPartitionAsync(port, rwmode, part, backupDir, ct);
                     if (string.IsNullOrEmpty(file) || !File.Exists(file))
                     {
@@ -176,9 +178,9 @@ namespace WpfApp1
                     LogEvent("edl", "success", $"已备份 -> {file}");
                 }
                 if (saved == 0)
-                    throw new InvalidOperationException("基带指纹分区备份全部失败。");
+                    throw new InvalidOperationException("基带指纹分区备份全部失败");
                 if (failed > 0)
-                    throw new InvalidOperationException($"基带指纹备份未全部成功：成功 {saved}，失败 {failed}。");
+                    throw new InvalidOperationException($"基带指纹备份未全部成功：成功 {saved}，失败 {failed}");
                 LogEvent("edl", "success", $"基带指纹备份完成 -> {backupDir}");
                 }
                 catch
@@ -203,11 +205,11 @@ namespace WpfApp1
                 var table = await svc.ReadPartitionTableAsync(port, rwmode, ct) ?? throw new InvalidOperationException("读取分区表失败");
                 var frp = table.FirstOrDefault(p => string.Equals(p.Name, "frp", StringComparison.OrdinalIgnoreCase));
                 if (frp == null)
-                    throw new InvalidOperationException("分区表中未找到 frp 分区，无法强开 OEM。");
-                LogEvent("edl", "info", "正在擦除 frp 分区（强开 OEM 解锁）...");
+                    throw new InvalidOperationException("分区表中未找到 frp 分区，无法强开 OEM");
+                LogEvent("edl", "info", "正在擦除 frp 分区（强开 OEM 解锁）");
                 var ok = await svc.ErasePartitionAsync(port, rwmode, frp, ct);
                 if (!ok)
-                    throw new InvalidOperationException("frp 擦除失败，OEM 解锁未完成。");
+                    throw new InvalidOperationException("frp 擦除失败，OEM 解锁未完成");
                 LogEvent("edl", "success", "frp 已擦除，OEM 解锁完成");
             }, storage);
             return new { ok = true, operationId };
@@ -219,7 +221,7 @@ namespace WpfApp1
             RequireConfirm(args, "BASIC-USB-CONFIG");
             var gateAcquired = false;
             if (!await TryAcquireDeviceOperationGateAsync())
-                return new { ok = false, reason = "busy", message = "有其它设备操作在进行，请等待当前操作完成后再试。" };
+                return new { ok = false, reason = "busy", message = "有其它设备操作在进行，请等待当前操作完成后再试" };
             gateAcquired = true;
             try
             {
@@ -241,7 +243,7 @@ namespace WpfApp1
                 }
                 var success = failed == 0;
                 LogEvent("basic", success ? "success" : "error",
-                    $"基带调试端口命令{(success ? "已执行（切换后请重插 USB）" : "存在失败")}:\n{sb}");
+                    $"基带调试端口命令{(success ?"已执行（切换后请重插 USB）" : "存在失败")}:\n{sb}");
                 return new { ok = success, @out = sb.ToString() };
             }
             finally
@@ -257,10 +259,10 @@ namespace WpfApp1
             var storage = StorageArg(args);
             var operationId = EdlLongTaskAsync(port, async (svc, rwmode, ct) =>
             {
-                LogEvent("edl", "info", "正在发送重启到 EDL 命令（power reset）...");
+                LogEvent("edl", "info", "正在发送重启到 EDL 命令（power reset）");
                 if (!await svc.RebootToEdlAsync(port, ct))
-                    throw new InvalidOperationException("重启到 EDL 命令发送失败，请查看通信日志。");
-                LogEvent("edl", "success", "重启命令已发送，设备正在重启进入 EDL。");
+                    throw new InvalidOperationException("重启到 EDL 命令发送失败，请查看通信日志");
+                LogEvent("edl", "success", "重启命令已发送，设备正在重启进入 EDL");
             }, storage);
             return new { ok = true, operationId };
         }
@@ -313,13 +315,13 @@ namespace WpfApp1
         {
             var projId = Int(args, "projId");
             if (projId is < 1 or > 65535)
-                throw new InvalidOperationException("projId 需为 1–65535 的数字项目号。");
+                throw new InvalidOperationException("projId 需为 1–65535 的数字项目号");
             var size = Str(args, "size", "128kb").ToLowerInvariant();
             if (size is not ("8mb" or "128kb"))
-                throw new InvalidOperationException("size 仅支持 8mb / 128kb。");
+                throw new InvalidOperationException("size 仅支持 8mb / 128kb");
             var variant = Str(args, "variant", "standard");
             if (variant is not ("standard" or "fill02" or "geyixue_fill" or "mixed_projid"))
-                throw new InvalidOperationException("variant 仅支持 standard / fill02 / geyixue_fill / mixed_projid。");
+                throw new InvalidOperationException("variant 仅支持 standard / fill02 / geyixue_fill / mixed_projid");
             var strId = Str(args, "strId");
             var destDir = SafePath.ValidateUserOutputDirectory(Str(args, "destDir", Str(args, "outputDir")), "destDir");
 
@@ -376,7 +378,7 @@ namespace WpfApp1
             try
             {
                 if (!await TryAcquireDeviceOperationGateAsync())
-                    return new { ok = false, reason = "busy", message = "有其它设备操作在进行，请等待当前操作完成后再试。" };
+                    return new { ok = false, reason = "busy", message = "有其它设备操作在进行，请等待当前操作完成后再试" };
                 gateAcquired = true;
 
                 serial = await RequireSingleAdbSerialAsync();
@@ -389,7 +391,7 @@ namespace WpfApp1
                     $"-s {serial} {prefix} \"blockdev --getsize64 {dev}\"", timeoutSeconds: 15);
                 if (bsCode != 0 || !long.TryParse(bsOut.Trim(), out var deviceSize) || deviceSize < MiscImageBuilder.TotalSize)
                     throw new InvalidOperationException(
-                        $"无法读取 misc 分区容量，拒绝写入（{(bsOut + bsErr).Trim()}）。");
+                        $"无法读取 misc 分区容量，拒绝写入（{(bsOut + bsErr).Trim()}）");
 
                 var stamp = DateTime.Now.ToString("yyyyMMdd_HHmmss");
                 remoteBackup = $"/sdcard/violet_misc_backup_{stamp}.bin";
@@ -397,15 +399,15 @@ namespace WpfApp1
                 var (dc, dout, de) = await RunProcessAsync(_adbExe,
                     $"-s {serial} {prefix} \"dd if={dev} of={remoteBackup} bs=4M\"", timeoutSeconds: 0);
                 if (dc != 0)
-                    throw new InvalidOperationException("dd 备份原 misc 失败: " + (dout + de).Trim());
+                    throw new InvalidOperationException("dd 备份原 misc 失败:" + (dout + de).Trim());
                 var (pullCode, pullOut, pullErr) = await RunProcessAsync(_adbExe,
                     $"-s {serial} pull \"{remoteBackup}\" \"{backupLocal}\"", timeoutSeconds: 0);
                 if (pullCode != 0)
-                    throw new InvalidOperationException("备份拉取到本地失败: " + (pullOut + pullErr).Trim());
+                    throw new InvalidOperationException("备份拉取到本地失败:" + (pullOut + pullErr).Trim());
                 var backupBytes = await File.ReadAllBytesAsync(backupLocal);
                 if (backupBytes.Length != deviceSize)
                     throw new InvalidOperationException(
-                        $"备份大小校验失败：设备 {deviceSize} 字节，本地备份 {backupBytes.Length} 字节。");
+                        $"备份大小校验失败：设备 {deviceSize} 字节，本地备份 {backupBytes.Length} 字节");
 
                 // 2) Push the fixed 2048-byte patch and verify its size on device before writing.
                 remotePatch = $"/sdcard/violet_misc_patch_{stamp}.bin";
@@ -414,12 +416,12 @@ namespace WpfApp1
                 var (pushCode, pushOut, pushErr) = await RunProcessAsync(_adbExe,
                     $"-s {serial} push \"{localPatch}\" \"{remotePatch}\"", timeoutSeconds: 30);
                 if (pushCode != 0)
-                    throw new InvalidOperationException("补丁推送失败: " + (pushOut + pushErr).Trim());
+                    throw new InvalidOperationException("补丁推送失败:" + (pushOut + pushErr).Trim());
                 var (statCode, statOut, statErr) = await RunProcessAsync(_adbExe,
                     $"-s {serial} shell \"stat -c %s {remotePatch}\"", timeoutSeconds: 15);
                 if (statCode != 0 || !long.TryParse(statOut.Trim(), out var patchSize) || patchSize != MiscImageBuilder.TotalSize)
                     throw new InvalidOperationException(
-                        $"补丁大小校验失败（应为 {MiscImageBuilder.TotalSize} 字节，收到 {(statOut + statErr).Trim()}）。");
+                        $"补丁大小校验失败（应为 {MiscImageBuilder.TotalSize} 字节，收到 {(statOut + statErr).Trim()}）");
 
                 // 3) Write the patch. Cancellation is suppressed for dd: an interrupted write
                 //    would leave misc half-patched.
@@ -429,7 +431,7 @@ namespace WpfApp1
                 if (wc != 0)
                 {
                     await RollbackMiscBackupAsync(serial, prefix, dev, backupLocal, remoteBackup);
-                    throw new InvalidOperationException("dd 写入 misc 失败，已回滚备份: " + (wout + we).Trim());
+                    throw new InvalidOperationException("dd 写入 misc 失败，已回滚备份:" + (wout + we).Trim());
                 }
                 await RunProcessAsync(_adbExe,
                     $"-s {serial} {prefix} \"sync\"", cancellationToken: CancellationToken.None, timeoutSeconds: 30);
@@ -443,7 +445,7 @@ namespace WpfApp1
                 if (rc != 0)
                 {
                     await RollbackMiscBackupAsync(serial, prefix, dev, backupLocal, remoteBackup);
-                    throw new InvalidOperationException("回读 misc 失败，已回滚备份: " + (rout + re_).Trim());
+                    throw new InvalidOperationException("回读 misc 失败，已回滚备份:" + (rout + re_).Trim());
                 }
                 var (rbPullCode, _, rbPullErr) = await RunProcessAsync(_adbExe,
                     $"-s {serial} pull \"{remoteReadback}\" \"{localReadback}\"", timeoutSeconds: 0);
@@ -453,7 +455,7 @@ namespace WpfApp1
                     if (!MiscImageBuilder.ReadbackMatches(image, readback))
                     {
                         await RollbackMiscBackupAsync(serial, prefix, dev, backupLocal, remoteBackup);
-                        throw new InvalidOperationException("misc 回读与内置镜像不一致，已回滚备份。");
+                        throw new InvalidOperationException("misc 回读与随应用提供的镜像不一致，已回滚备份");
                     }
                 }
                 else
@@ -461,7 +463,7 @@ namespace WpfApp1
                     // A written-but-unverified misc block is not acceptable: the whole point of
                     // the read-back is to prove the bytes landed. Restore the backup instead.
                     await RollbackMiscBackupAsync(serial, prefix, dev, backupLocal, remoteBackup);
-                    throw new InvalidOperationException("回读拉取失败，无法校验写入结果，已回滚备份: " + rbPullErr.Trim());
+                    throw new InvalidOperationException("回读拉取失败，无法校验写入结果，已回滚备份:" + rbPullErr.Trim());
                 }
 
                 LogEvent("edl", "success",
@@ -616,6 +618,61 @@ namespace WpfApp1
             {
                 LogEvent("edl", "warn", $"备份半成品回滚失败: {BridgeErrorText.Sanitize(ex.Message)}");
             }
+        }
+
+        // ═══════════ EDL cloud loader catalog / download cache ═══════════
+
+        private static readonly HttpClient EdlCloudCatalogHttp = new() { Timeout = TimeSpan.FromSeconds(20) };
+
+        /// <summary>Fetches the Firehose loader catalog (manifest.php / index.json / manifest.json, legacy oneplus fallback).</summary>
+        private static async Task<object> EdlCloudLoadersAsync()
+        {
+            var loaders = await EdlCloudCatalog.FetchOptionsAsync(EdlCloudCatalogHttp).ConfigureAwait(false);
+            return new { ok = true, loaders };
+        }
+
+        /// <summary>Downloads, caches and resolves one cloud loader package selected from the catalog.</summary>
+        private async Task<object> EdlCloudDownloadAsync(JsonElement args)
+        {
+            var displayName = Str(args, "displayName").Trim();
+            var brand = Str(args, "brandName").Trim();
+            var folder = Str(args, "folderName").Trim();
+            var downloadUrl = Str(args, "downloadUrl").Trim();
+            if (string.IsNullOrWhiteSpace(downloadUrl))
+                throw new InvalidOperationException("缺少云端引导下载地址");
+            var entry = new EdlCloudLoaderEntry(
+                string.IsNullOrWhiteSpace(displayName) ? folder : displayName,
+                brand,
+                folder,
+                downloadUrl,
+                Bool(args, "requiresOplusPackage"),
+                Int(args, "sortOrder", 0),
+                Str(args, "loaderType"),
+                Str(args, "firehoseProfile"),
+                Str(args, "authType"));
+
+            LogEvent("edl", "info", $"下载云端引导包: {entry.DisplayName}");
+            using var client = new HttpClient { Timeout = TimeSpan.FromMinutes(5) };
+            var lastPercent = -1;
+            var result = await EdlCloudDownloader.ResolveAsync(entry, client, null, percent =>
+            {
+                var value = (int)Math.Clamp(percent, 0, 100);
+                if (value >= lastPercent + 5 || value == 100)
+                {
+                    lastPercent = value;
+                    PushEventSafe("edlCloudProgress", new { percent = value });
+                }
+            }).ConfigureAwait(false);
+            LogEvent("edl", "success", $"云端引导包已加载: {entry.DisplayName}{(result.FromCache ?"（缓存）" : "")}");
+            return new
+            {
+                ok = true,
+                programmer = result.ProgrammerPath,
+                digest = result.DigestPath ?? "",
+                sig = result.SignaturePath ?? "",
+                cacheDir = result.CacheDirectory,
+                fromCache = result.FromCache
+            };
         }
     }
 }

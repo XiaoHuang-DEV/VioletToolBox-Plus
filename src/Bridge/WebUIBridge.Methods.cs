@@ -54,7 +54,7 @@ namespace WpfApp1
         {
             var content = response.Content;
             if (content.Headers.ContentLength is long declared && declared > MaxHttpJsonBodyBytes)
-                throw new InvalidOperationException("响应大小超过 8 MiB 上限，已拒绝读取。");
+                throw new InvalidOperationException("响应大小超过 8 MiB 上限，已拒绝读取");
 
             await using var source = await content.ReadAsStreamAsync();
             using var buffer = new MemoryStream();
@@ -64,7 +64,7 @@ namespace WpfApp1
             {
                 buffer.Write(chunk, 0, read);
                 if (buffer.Length > MaxHttpJsonBodyBytes)
-                    throw new InvalidOperationException("响应大小超过 8 MiB 上限，已中止读取。");
+                    throw new InvalidOperationException("响应大小超过 8 MiB 上限，已中止读取");
             }
             return Encoding.UTF8.GetString(buffer.ToArray());
         }
@@ -85,12 +85,17 @@ namespace WpfApp1
         private CancellationTokenSource? _mirrorCts;
         private readonly object _mirrorGate = new();
         private Process? _mirrorProcess;
-        // Auto-reconnect watchdog: when enabled, a 2-second tick checks the tracked
-        // scrcpy process and relaunches it with the stored arguments after exit.
+        // Periodic mirror watchdog shared by auto-reconnect and full auto-mirror.
+        // Auto-reconnect relaunches the tracked process with the stored arguments
+        // after exit; auto-mirror (upstream AutoMirrorCheckBox) launches with the
+        // stored arguments once an ADB device is connected while no scrcpy runs.
         private readonly object _mirrorAutoGate = new();
         private System.Threading.Timer? _mirrorAutoTimer;
         private bool _mirrorAutoEnabled;
         private List<string>? _mirrorAutoArgs;
+        private bool _mirrorAutoMirrorEnabled;
+        private List<string>? _mirrorAutoMirrorArgs;
+        private int _mirrorAutoLaunching;
         private static readonly char[] WindowTitleForbiddenChars = { '"', '\r', '\n' };
         private static readonly AsyncLocal<CancellationToken> EdlCurrentToken = new();
 
@@ -120,7 +125,7 @@ namespace WpfApp1
                 if (rejectIfActive && slot != null)
                 {
                     cts.Dispose();
-                    throw new InvalidOperationException("已有任务正在执行，请等待完成或先停止后再提交。");
+                    throw new InvalidOperationException("已有任务正在执行，请等待完成或先停止后再提交");
                 }
                 var previous = slot;
                 slot = cts;
@@ -433,7 +438,7 @@ namespace WpfApp1
                             }
                             catch (Exception ex) when (ex is InvalidOperationException or UriFormatException)
                             {
-                                LogEvent("rom", "warn", "解析结果未通过校验: " + BridgeErrorText.Sanitize(ex.Message));
+                                LogEvent("rom", "warn", "解析结果未通过校验:" + BridgeErrorText.Sanitize(ex.Message));
                                 return "";
                             }
                         }
@@ -499,7 +504,7 @@ namespace WpfApp1
             if (maxBytes <= 0 || maxBytes > MaxDownloadBytesAllowed)
                 throw new InvalidOperationException($"下载大小上限必须在 1 字节到 {MaxDownloadBytesAllowed} 字节之间");
             var aria2 = Aria2DownloadService.ResolveExecutablePath();
-            if (aria2 == null) return new { ok = false, error = "缺少下载组件，请按提示放置后重试。" };
+            if (aria2 == null) return new { ok = false, error = "缺少下载组件，请按提示放置后重试" };
 
             var headers = new List<string>();
             if (args.TryGetProperty("headers", out var ha) && ha.ValueKind == JsonValueKind.Array)
@@ -621,7 +626,7 @@ namespace WpfApp1
                     catch (Exception ex)
                     {
                         PushEventSafe("download.verified", new { ok = false, error = BridgeErrorText.Sanitize(ex.Message), path = outputPath });
-                        LogEvent("download", "error", "下载校验异常: " + ex);
+                        LogEvent("download", "error", "下载校验异常:" + ex);
                         CleanupDownloadArtifacts(outputPath);
                     }
                 }
@@ -646,7 +651,7 @@ namespace WpfApp1
                 {
                     DownloadProcesses.TryRemove(downloadId, out _);
                     process.Dispose();
-                    return new { ok = false, error = "下载组件启动失败，请重试。" };
+                    return new { ok = false, error = "下载组件启动失败，请重试" };
                 }
             }
             catch
@@ -770,7 +775,7 @@ namespace WpfApp1
 
             return failedStops == 0
                 ? new { ok = true }
-                : new { ok = false, error = "部分下载任务未能停止，请重新打开下载页后重试。" };
+                : new { ok = false, error = "部分下载任务未能停止，请重新打开下载页后重试" };
         }
 
         // ════════════════════════ Download zone ════════════════════════
@@ -791,7 +796,7 @@ namespace WpfApp1
         {
             var category = Str(args, "category");
             if (!DownloadZoneSources.TryGetValue(category, out var source))
-                return new { ok = false, items = Array.Empty<object>(), error = "未知的资源分类。" };
+                return new { ok = false, items = Array.Empty<object>(), error = "未知的资源分类" };
 
             // ROM-28: Gitee blob/raw dual-source fallback; HTML / human-verification pages
             // are skipped instead of being parsed as an empty list.
@@ -930,11 +935,11 @@ namespace WpfApp1
         {
             var scrcpy = ResolveScrcpy();
             if (scrcpy == null)
-                return new { ok = false, error = "缺少投屏组件，请按提示放置后重试。" };
+                return new { ok = false, error = "缺少投屏组件，请按提示放置后重试" };
 
             var serial = Str(args, "serial");
             if (!string.IsNullOrEmpty(serial) && !Regex.IsMatch(serial, @"^[A-Za-z0-9._:-]+$"))
-                return new { ok = false, error = "设备序列号包含非法字符，已拒绝。" };
+                return new { ok = false, error = "设备序列号包含非法字符，已拒绝" };
 
             var bitrate = Int(args, "bitrateMbps", 8);
             if (bitrate is < 1 or > 1000) return new { ok = false, error = "码率需在 1–1000 Mbps 之间" };
@@ -969,12 +974,17 @@ namespace WpfApp1
             StopMirrorProcess();
             var cts = RegisterLongTaskCts(ref _mirrorCts);
 
-            if (Bool(args, "autoReconnect", false))
+            lock (_mirrorAutoGate)
             {
-                lock (_mirrorAutoGate)
+                if (Bool(args, "autoReconnect", false))
                 {
                     _mirrorAutoEnabled = true;
                     _mirrorAutoArgs = targetArgs;
+                    StartMirrorAutoTimer();
+                }
+                if (_mirrorAutoMirrorEnabled)
+                {
+                    _mirrorAutoMirrorArgs = targetArgs;
                     StartMirrorAutoTimer();
                 }
             }
@@ -1078,7 +1088,7 @@ namespace WpfApp1
                 if (!process.Start())
                 {
                     ReleaseMirrorProcess(process, cts);
-                    return new { ok = false, error = "投屏组件启动失败，请重试。" };
+                    return new { ok = false, error = "投屏组件启动失败，请重试" };
                 }
                 RunningProcesses.TryAdd(process.Id, process);
                 lock (_mirrorGate) { _mirrorProcess = process; }
@@ -1117,22 +1127,12 @@ namespace WpfApp1
                 {
                     if (args.TryGetProperty("params", out var p) && p.ValueKind == JsonValueKind.Object)
                     {
-                        var stored = BuildMirrorArguments(p, Str(p, "serial"), Int(p, "bitrateMbps", 8),
-                            Int(p, "maxFps", 30), Int(p, "maxSize", 0),
-                            p.TryGetProperty("windowWidth", out var wv) && wv.ValueKind == JsonValueKind.Number ? wv.GetInt32() : 0,
-                            p.TryGetProperty("windowHeight", out var hv) && hv.ValueKind == JsonValueKind.Number ? hv.GetInt32() : 0,
-                            Int(p, "captureOrientation", 0));
-                        var title = BuildMirrorWindowTitle(p);
-                        if (!string.IsNullOrWhiteSpace(title))
-                        {
-                            stored.Add("--window-title");
-                            stored.Add(title);
-                        }
+                        var stored = BuildStoredMirrorArguments(p);
                         if (stored.Count > 0) _mirrorAutoArgs = stored;
                     }
                     StartMirrorAutoTimer();
                 }
-                else
+                else if (!_mirrorAutoMirrorEnabled)
                 {
                     StopMirrorAutoTimer();
                 }
@@ -1140,9 +1140,50 @@ namespace WpfApp1
             return new { ok = true, enabled };
         }
 
+        // ── mirror.autoMirror: full auto-mirror switch (upstream AutoMirrorCheckBox) ──
+        private object MirrorAutoMirror(JsonElement args)
+        {
+            var enabled = Bool(args, "enabled", false);
+            lock (_mirrorAutoGate)
+            {
+                _mirrorAutoMirrorEnabled = enabled;
+                if (enabled)
+                {
+                    if (args.TryGetProperty("params", out var p) && p.ValueKind == JsonValueKind.Object)
+                    {
+                        var stored = BuildStoredMirrorArguments(p);
+                        if (stored.Count > 0) _mirrorAutoMirrorArgs = stored;
+                    }
+                    StartMirrorAutoTimer();
+                }
+                else if (!_mirrorAutoEnabled)
+                {
+                    StopMirrorAutoTimer();
+                }
+            }
+            return new { ok = true, enabled };
+        }
+
+        /// <summary>Rebuilds the stored scrcpy argument list from a parameters object.</summary>
+        private static List<string> BuildStoredMirrorArguments(JsonElement p)
+        {
+            var stored = BuildMirrorArguments(p, Str(p, "serial"), Int(p, "bitrateMbps", 8),
+                Int(p, "maxFps", 30), Int(p, "maxSize", 0),
+                p.TryGetProperty("windowWidth", out var wv) && wv.ValueKind == JsonValueKind.Number ? wv.GetInt32() : 0,
+                p.TryGetProperty("windowHeight", out var hv) && hv.ValueKind == JsonValueKind.Number ? hv.GetInt32() : 0,
+                Int(p, "captureOrientation", 0));
+            var title = BuildMirrorWindowTitle(p);
+            if (!string.IsNullOrWhiteSpace(title))
+            {
+                stored.Add("--window-title");
+                stored.Add(title);
+            }
+            return stored;
+        }
+
         private void StartMirrorAutoTimer()
         {
-            _mirrorAutoTimer ??= new System.Threading.Timer(_ => MirrorAutoTick(), null,
+            _mirrorAutoTimer ??= new System.Threading.Timer(_ => _ = MirrorAutoTickAsync(), null,
                 TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(2));
         }
 
@@ -1152,35 +1193,129 @@ namespace WpfApp1
             _mirrorAutoTimer = null;
         }
 
-        private void MirrorAutoTick()
+        private bool IsTrackedMirrorRunning()
         {
-            List<string>? args;
+            lock (_mirrorGate)
+            {
+                try { return _mirrorProcess != null && !_mirrorProcess.HasExited; }
+                catch { return false; }
+            }
+        }
+
+        private static bool IsAnyScrcpyRunning()
+        {
+            try
+            {
+                var processes = Process.GetProcessesByName("scrcpy");
+                var any = processes.Length > 0;
+                foreach (var process in processes)
+                {
+                    try { process.Dispose(); } catch { }
+                }
+                return any;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        /// <summary>Returns a connected ADB serial matching the stored <c>-s</c> argument, if any.</summary>
+        private async Task<string?> FindAutoMirrorSerialAsync(List<string>? args)
+        {
+            if (string.IsNullOrEmpty(_adbExe) || !File.Exists(_adbExe)) return null;
+            string? wanted = null;
+            if (args != null)
+            {
+                var serialIndex = args.IndexOf("-s");
+                if (serialIndex >= 0 && serialIndex + 1 < args.Count) wanted = args[serialIndex + 1];
+            }
+            var (code, outText, _) = await RunProcessAsync(_adbExe, "devices", timeoutSeconds: 10);
+            if (code != 0) return null;
+            foreach (var line in outText.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries))
+            {
+                var trimmed = line.Trim();
+                if (trimmed.StartsWith("List of devices", StringComparison.OrdinalIgnoreCase)) continue;
+                var parts = trimmed.Split(new[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries);
+                if (parts.Length < 2 || parts[1] != "device") continue;
+                if (wanted == null || string.Equals(parts[0], wanted, StringComparison.Ordinal))
+                    return parts[0];
+            }
+            return null;
+        }
+
+        private async Task MirrorAutoTickAsync()
+        {
+            bool autoMirror, autoReconnect;
+            List<string>? mirrorArgs, reconnectArgs;
             lock (_mirrorAutoGate)
             {
-                if (!_mirrorAutoEnabled || _mirrorAutoTimer == null) return;
-                args = _mirrorAutoArgs;
+                autoMirror = _mirrorAutoMirrorEnabled;
+                autoReconnect = _mirrorAutoEnabled;
+                mirrorArgs = _mirrorAutoMirrorArgs;
+                reconnectArgs = _mirrorAutoArgs;
             }
-            if (args == null || args.Count == 0) return;
-            Process? current;
-            lock (_mirrorGate) { current = _mirrorProcess; }
-            if (current != null && !current.HasExited) return;
+            if (!autoMirror && !autoReconnect) return;
 
-            PushEventSafe("log", new { channel = "cast", level = "info", message = "自动重连：scrcpy 已退出，按原参数重启" });
-            var cts = RegisterLongTaskCts(ref _mirrorCts);
-            var scrcpy = new[]
+            if (autoMirror && mirrorArgs is { Count: > 0 })
             {
-                Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "platform-tools", "scrcpy.exe"),
-                Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "scrcpy", "scrcpy.exe"),
-                Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "scrcpy.exe"),
-                Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "exe", "scrcpy", "scrcpy.exe")
-            }.FirstOrDefault(File.Exists);
-            if (scrcpy == null)
-            {
-                ReleaseLongTaskCts(ref _mirrorCts, cts);
-                PushEventSafe("log", new { channel = "cast", level = "error", message = "自动重连失败：未找到 scrcpy.exe" });
+                if (MirrorAutoMirrorPolicy.Decide(true, false, IsTrackedMirrorRunning(), IsAnyScrcpyRunning(), true)
+                    != MirrorAutoMirrorPolicy.AutoMirror)
+                    return;
+                if (Interlocked.CompareExchange(ref _mirrorAutoLaunching, 1, 0) != 0) return;
+                try
+                {
+                    var serial = await FindAutoMirrorSerialAsync(mirrorArgs);
+                    lock (_mirrorAutoGate)
+                    {
+                        if (!_mirrorAutoMirrorEnabled) return;
+                    }
+                    if (serial == null) return;
+                    if (MirrorAutoMirrorPolicy.Decide(true, false, IsTrackedMirrorRunning(), IsAnyScrcpyRunning(), true)
+                        != MirrorAutoMirrorPolicy.AutoMirror)
+                        return;
+                    LaunchStoredMirror(mirrorArgs, "自动投屏：检测到已连接设备，按当前参数自动启动", "自动投屏启动失败");
+                }
+                finally
+                {
+                    Interlocked.Exchange(ref _mirrorAutoLaunching, 0);
+                }
                 return;
             }
-            LaunchScrcpy(scrcpy, args, cts);
+
+            if (!autoReconnect || reconnectArgs is not { Count: > 0 }) return;
+            if (MirrorAutoMirrorPolicy.Decide(false, true, IsTrackedMirrorRunning(), false, true)
+                != MirrorAutoMirrorPolicy.AutoReconnect)
+                return;
+            if (Interlocked.CompareExchange(ref _mirrorAutoLaunching, 1, 0) != 0) return;
+            try
+            {
+                LaunchStoredMirror(reconnectArgs, "自动重连：scrcpy 已退出，按原参数重启", "自动重连失败");
+            }
+            finally
+            {
+                Interlocked.Exchange(ref _mirrorAutoLaunching, 0);
+            }
+        }
+
+        private void LaunchStoredMirror(List<string> args, string infoMessage, string failurePrefix)
+        {
+            PushEventSafe("log", new { channel = "cast", level = "info", message = infoMessage });
+            var scrcpy = ResolveScrcpy();
+            if (scrcpy == null)
+            {
+                PushEventSafe("log", new { channel = "cast", level = "error", message = $"{failurePrefix}：未找到 scrcpy.exe" });
+                return;
+            }
+            var cts = RegisterLongTaskCts(ref _mirrorCts);
+            try
+            {
+                LaunchScrcpy(scrcpy, args, cts);
+            }
+            catch (Exception ex)
+            {
+                PushEventSafe("log", new { channel = "cast", level = "error", message = $"{failurePrefix}：{BridgeErrorText.Sanitize(ex.Message)}" });
+            }
         }
 
         private void ReleaseMirrorProcess(Process? process, CancellationTokenSource cts)
@@ -1203,11 +1338,12 @@ namespace WpfApp1
 
         private object MirrorStop(JsonElement args)
         {
-            // A manual stop also disengages the watchdog: otherwise the tick would
+            // A manual stop also disengages both watchdogs: otherwise the tick would
             // relaunch the process the user just asked to quit.
             lock (_mirrorAutoGate)
             {
                 _mirrorAutoEnabled = false;
+                _mirrorAutoMirrorEnabled = false;
                 StopMirrorAutoTimer();
             }
             StopMirrorProcess();
@@ -1221,7 +1357,7 @@ namespace WpfApp1
                     try { previous.Dispose(); } catch { }
                 }
             }
-            return new { ok = true };
+            return new { ok = true, autoMirror = false };
         }
 
         /// <summary>Kills the tracked scrcpy process, removes it from the process registry, and disposes it.</summary>
@@ -1342,12 +1478,12 @@ namespace WpfApp1
                     percent => PushEventSafe("progress", new { percent }));
                 svc.StorageType = storage;
                 if (!await svc.ConfigureAsync(port, ct))
-                    throw new InvalidOperationException("Firehose 存储配置失败。");
+                    throw new InvalidOperationException("Firehose 存储配置失败");
                 _edlSession.Mark(port);
                 var (rwmode, _) = await svc.TestRwModeAsync(port, ct);
                 var entries = await svc.ReadPartitionTableAsync(port, rwmode, ct);
                 if (entries == null || entries.Count == 0)
-                    throw new InvalidOperationException("读取分区表失败：设备未返回任何分区，已拒绝按空表继续操作。");
+                    throw new InvalidOperationException("读取分区表失败：设备未返回任何分区，已拒绝按空表继续操作");
                 var rows = new List<object>();
                 foreach (var e in entries)
                 {
@@ -1399,7 +1535,7 @@ namespace WpfApp1
                 var available = detected.Select(NormalizeEdlPort).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
                 if (!available.Contains(requested, StringComparer.OrdinalIgnoreCase))
                     throw new InvalidOperationException(
-                        $"端口 {requested} 已不在当前 9008 设备列表中（当前：{string.Join(", ", available)}），请重新检测端口。");
+                        $"端口 {requested} 已不在当前 9008 设备列表中（当前：{string.Join(", ", available)}），请重新检测端口");
                 return requested;
             }
 
@@ -1408,10 +1544,10 @@ namespace WpfApp1
                 .Distinct(StringComparer.OrdinalIgnoreCase)
                 .ToList();
             if (portsNow.Count == 0)
-                throw new InvalidOperationException("未检测到 9008 端口，请确认设备处于 EDL 模式并连接 USB。");
+                throw new InvalidOperationException("未检测到 9008 端口，请确认设备处于 EDL 模式并连接 USB");
             if (portsNow.Count > 1)
                 throw new InvalidOperationException(
-                    $"检测到多个 9008 端口（{string.Join(", ", portsNow)}），请显式选择目标端口，拒绝盲操作。");
+                    $"检测到多个 9008 端口（{string.Join(", ", portsNow)}），请显式选择目标端口，拒绝盲操作");
             return portsNow[0];
         }
 
@@ -1433,12 +1569,12 @@ namespace WpfApp1
                     var lastLba = RequiredUlong(p, "end", name);
                     var sizeBytes = RequiredUlong(p, "size", name);
                     if (lastLba < firstLba)
-                        throw new InvalidOperationException($"分区 {name} 的结束 LBA 小于起始 LBA（{firstLba}-{lastLba}）。");
+                        throw new InvalidOperationException($"分区 {name} 的结束 LBA 小于起始 LBA（{firstLba}-{lastLba}）");
                     if (sizeBytes == 0)
-                        throw new InvalidOperationException($"分区 {name} 的 size 为 0，拒绝生成刷写/擦除/备份参数。");
+                        throw new InvalidOperationException($"分区 {name} 的 size 为 0，拒绝生成刷写/擦除/备份参数");
                     var numSectors = lastLba - firstLba + 1;
                     if (numSectors == 0)
-                        throw new InvalidOperationException($"分区 {name} 的 LBA 范围为空。");
+                        throw new InvalidOperationException($"分区 {name} 的 LBA 范围为空");
 
                     list.Add(new PartitionEntry
                     {
@@ -1456,7 +1592,7 @@ namespace WpfApp1
         private static int RequiredLun(JsonElement item, string partitionName, int maxLun)
         {
             if (!item.TryGetProperty("lun", out var value))
-                throw new InvalidOperationException($"分区 {partitionName} 缺少 lun 字段，无法继续。");
+                throw new InvalidOperationException($"分区 {partitionName} 缺少 lun 字段，无法继续");
 
             int lun;
             if (value.ValueKind == JsonValueKind.Number)
@@ -1464,17 +1600,17 @@ namespace WpfApp1
                 try { lun = value.GetInt32(); }
                 catch (Exception ex) when (ex is InvalidOperationException or FormatException or OverflowException)
                 {
-                    throw new InvalidOperationException($"分区 {partitionName} 的 lun 不是有效的整数。");
+                    throw new InvalidOperationException($"分区 {partitionName} 的 lun 不是有效的整数");
                 }
             }
             else if (value.ValueKind == JsonValueKind.String)
             {
                 if (!int.TryParse(value.GetString(), out lun))
-                    throw new InvalidOperationException($"分区 {partitionName} 的 lun 不是有效的整数。");
+                    throw new InvalidOperationException($"分区 {partitionName} 的 lun 不是有效的整数");
             }
             else
             {
-                throw new InvalidOperationException($"分区 {partitionName} 的 lun 不是有效的整数。");
+                throw new InvalidOperationException($"分区 {partitionName} 的 lun 不是有效的整数");
             }
 
             return EdlPartitionRules.ValidateLun(lun, maxLun, partitionName);
@@ -1497,7 +1633,7 @@ namespace WpfApp1
         private static ulong RequiredUlong(JsonElement item, string field, string partitionName)
         {
             if (!item.TryGetProperty(field, out var value))
-                throw new InvalidOperationException($"分区 {partitionName} 缺少 {field} 字段，无法继续。");
+                throw new InvalidOperationException($"分区 {partitionName} 缺少 {field} 字段，无法继续");
 
             if (value.ValueKind == JsonValueKind.Number)
             {
@@ -1510,7 +1646,7 @@ namespace WpfApp1
                 if (ulong.TryParse(text, out var parsed)) return parsed;
             }
 
-            throw new InvalidOperationException($"分区 {partitionName} 的 {field} 不是有效的无符号整数。");
+            throw new InvalidOperationException($"分区 {partitionName} 的 {field} 不是有效的无符号整数");
         }
 
         private static string? ResolvePartitionFilePath(string? file, string imagesPath)
@@ -1547,26 +1683,57 @@ namespace WpfApp1
         private static void ValidateSelectedImagesBeforeWrite(
             IReadOnlyList<PartitionEntry> parts,
             Dictionary<string, string> files,
-            string imagesPath)
+            string imagesPath,
+            int sectorSize)
         {
+            var duplicateNames = parts
+                .GroupBy(p => p.Name ?? string.Empty, StringComparer.OrdinalIgnoreCase)
+                .Where(g => g.Count() > 1)
+                .Select(g => g.Key)
+                .ToList();
+            if (duplicateNames.Count > 0)
+                throw new InvalidOperationException(
+                    $"分区列表包含重复项：{string.Join(", ", duplicateNames)}，已在写入 GPT 前拒绝");
+
             foreach (var part in parts)
             {
+                if (part.FirstLBA == 0)
+                    throw new InvalidOperationException($"分区 {part.Name} 的起始 LBA 为 0，已在写入 GPT 前拒绝");
+                if (part.LastLBA < part.FirstLBA)
+                    throw new InvalidOperationException(
+                        $"分区 {part.Name} 的 LBA 范围无效（{part.FirstLBA}-{part.LastLBA}），已在写入 GPT 前拒绝");
+                if (part.SizeBytes == 0)
+                    throw new InvalidOperationException($"分区 {part.Name} 的容量为 0，已在写入 GPT 前拒绝");
+                var partitionSectors = EdlBounds.TrySectorCount(part.FirstLBA, part.LastLBA)
+                    ?? throw new InvalidOperationException($"分区 {part.Name} 的 LBA 范围无效，已在写入 GPT 前拒绝");
+                var rangeBytes = EdlPartitionRules.MaxSizeBytes(part.FirstLBA, part.LastLBA, sectorSize, part.Name);
+                if (part.SizeBytes > rangeBytes)
+                    throw new InvalidOperationException(
+                        $"分区 {part.Name} 声明容量 {part.SizeBytes:N0} 超过 LBA 范围容量 {rangeBytes:N0}，已在写入 GPT 前拒绝");
+
                 if (!files.TryGetValue(part.Name, out var file) || string.IsNullOrWhiteSpace(file))
                     throw new InvalidOperationException(
-                        $"分区 {part.Name} 缺少镜像文件，已在写入 GPT 前拒绝。");
+                        $"分区 {part.Name} 缺少镜像文件，已在写入 GPT 前拒绝");
 
                 var resolved = ResolvePartitionFilePath(file, imagesPath)
                     ?? throw new InvalidOperationException(
-                        $"分区 {part.Name} 的镜像文件不存在或不是常规文件：{file}，已在写入 GPT 前拒绝。");
+                        $"分区 {part.Name} 的镜像文件不存在或不是常规文件：{file}，已在写入 GPT 前拒绝");
 
                 var length = new FileInfo(resolved).Length;
                 if (length <= 0)
                     throw new InvalidOperationException(
-                        $"分区 {part.Name} 的镜像为空：{resolved}，已在写入 GPT 前拒绝。");
+                        $"分区 {part.Name} 的镜像为空：{resolved}，已在写入 GPT 前拒绝");
 
-                if (part.SizeBytes > 0 && (ulong)length > part.SizeBytes)
+                if ((ulong)length > part.SizeBytes)
                     throw new InvalidOperationException(
-                        $"镜像超出分区容量：{part.Name} 分区 {part.SizeBytes:N0} bytes，镜像 {length:N0} bytes，已在写入 GPT 前拒绝。");
+                        $"镜像超出分区容量：{part.Name} 分区 {part.SizeBytes:N0} bytes，镜像 {length:N0} bytes，已在写入 GPT 前拒绝");
+                if ((ulong)length % (ulong)sectorSize != 0)
+                    throw new InvalidOperationException(
+                        $"镜像未按 {sectorSize} 字节扇区对齐：{part.Name} 镜像 {length:N0} bytes，已在写入 GPT 前拒绝");
+                var actualSectors = ((ulong)length + (ulong)sectorSize - 1) / (ulong)sectorSize;
+                if (actualSectors > partitionSectors)
+                    throw new InvalidOperationException(
+                        $"镜像扇区数超出分区边界：{part.Name} 可用 {partitionSectors} sectors，镜像需要 {actualSectors} sectors，已在写入 GPT 前拒绝");
             }
         }
 
@@ -1622,7 +1789,7 @@ namespace WpfApp1
                         percent => PushEventSafe("progress", new { percent, operationId }));
                     svc.StorageType = storage;
                     if (!await svc.ConfigureAsync(port, ct))
-                        throw new InvalidOperationException("Firehose 存储配置失败。");
+                        throw new InvalidOperationException("Firehose 存储配置失败");
                     _edlSession.Mark(port);
                     var (rwmode, _) = await svc.TestRwModeAsync(port, ct);
                     await body(svc, rwmode, ct);
@@ -1638,7 +1805,7 @@ namespace WpfApp1
                 catch (Exception ex)
                 {
                     _edlSession.Clear();
-                    LogEvent("edl", "error", "操作失败: " + ex);
+                    LogEvent("edl", "error", "操作失败:" + ex);
                     PushEventSafe("edl.done", new { ok = false, error = BridgeErrorText.Sanitize(ex.Message), operationId, operation = edlTail.Operation, epoch = edlTail.Epoch });
                 }
                 finally
@@ -1669,7 +1836,7 @@ namespace WpfApp1
                 foreach (var part in parts)
                 {
                     if (part.SizeBytes > (ulong)(long.MaxValue - requiredBytes))
-                        throw new InvalidOperationException("备份总大小超出支持范围，已拒绝。");
+                        throw new InvalidOperationException("备份总大小超出支持范围，已拒绝");
                     requiredBytes += (long)part.SizeBytes;
                 }
                 var root = Path.GetPathRoot(Path.GetFullPath(destDir)) ?? string.Empty;
@@ -1679,7 +1846,7 @@ namespace WpfApp1
                     // Keep headroom for filesystem metadata and the XML export.
                     if (available < requiredBytes + 256L * 1024 * 1024)
                         throw new InvalidOperationException(
-                            $"备份目录空间不足：需要约 {requiredBytes + 256L * 1024 * 1024:N0} bytes，可用 {available:N0} bytes。");
+                            $"备份目录空间不足：需要约 {requiredBytes + 256L * 1024 * 1024:N0} bytes，可用 {available:N0} bytes");
                 }
                 var preExistingBackup = new HashSet<string>(
                     Directory.EnumerateFiles(destDir), StringComparer.OrdinalIgnoreCase);
@@ -1689,7 +1856,7 @@ namespace WpfApp1
                     foreach (var part in parts)
                     {
                         ctCheck();
-                        LogEvent("edl", "info", $"备份分区 {part.Name} ...");
+                        LogEvent("edl", "info", $"备份分区 {part.Name}");
                         var file = await svc.BackupPartitionAsync(port, rwmode, part, destDir, ct);
                         if (!string.IsNullOrEmpty(file) && File.Exists(file))
                         {
@@ -1697,13 +1864,13 @@ namespace WpfApp1
                         }
                     }
                     if (exported.Count == 0)
-                        throw new InvalidOperationException("没有成功备份任何分区。");
+                        throw new InvalidOperationException("没有成功备份任何分区");
                     if (exported.Count != parts.Count)
                         throw new InvalidOperationException(
-                            $"备份未全部成功：成功 {exported.Count}，失败 {parts.Count - exported.Count}。");
+                            $"备份未全部成功：成功 {exported.Count}，失败 {parts.Count - exported.Count}");
                     if (exportXml && exported.Count > 0)
                     {
-                        LogEvent("edl", "info", "导出 rawprogram XML 备份清单...");
+                        LogEvent("edl", "info", "导出 rawprogram XML 备份清单");
                         var sb = new StringBuilder();
                         var sectorSize = storage == "emmc" ? 512UL : 4096UL;
                         sb.AppendLine("<?xml version=\"1.0\" encoding=\"UTF-8\"?>");
@@ -1735,6 +1902,35 @@ namespace WpfApp1
             return new { ok = true, operationId };
         }
 
+        /// <summary>
+        /// Read-only static preflight for edl.flashSelected. It never touches the device or
+        /// writes files, and wrong confirm words are reported in the result instead of
+        /// aborting the call.
+        /// </summary>
+        private FlashPreflight.Result EdlFlashPreflight(JsonElement args)
+        {
+            var protectLun5 = BoolArgOrOptions(args, "protectLun5", false);
+            var formatDataAfter = BoolArgOrOptions(args, "formatDataAfter", false);
+            var imagesPath = Str(args, "imagesPath", "");
+
+            string storage;
+            List<PartitionEntry> parts;
+            Dictionary<string, string> files;
+            try
+            {
+                storage = StorageArg(args);
+                parts = ParsePartitionsArg(args, MaxLunForStorage(storage));
+                files = ParsePartitionFiles(args);
+            }
+            catch (Exception ex)
+            {
+                return FlashPreflight.ArgumentError(ex.Message);
+            }
+
+            return FlashPreflight.Check(
+                parts, files, imagesPath, protectLun5, formatDataAfter, Str(args, "confirm"), storage);
+        }
+
         private async Task<object> EdlFlashSelected(JsonElement args)
         {
             var port = await ResolveEdlPortAsync(Str(args, "port"));
@@ -1746,19 +1942,14 @@ namespace WpfApp1
             var expectedProduct = Str(args, "expectedProduct", "");
             var parts = ParsePartitionsArg(args, MaxLunForStorage(storage));
             var files = ParsePartitionFiles(args);
-            // Safety gate: writing critical partitions is rejected outright (dynamic partitions/GPT/modem cannot be flashed alone)
-            foreach (var part in parts) GuardPartitionWrite(part.Name);
-            var selectedPackageRoot = imagesPath;
-            if (string.IsNullOrWhiteSpace(selectedPackageRoot))
-            {
-                var firstFile = files.Values.FirstOrDefault(v => !string.IsNullOrWhiteSpace(v));
-                if (!string.IsNullOrWhiteSpace(firstFile) && Path.IsPathRooted(firstFile))
-                    selectedPackageRoot = Path.GetDirectoryName(firstFile) ?? string.Empty;
-            }
-            if (!string.IsNullOrWhiteSpace(selectedPackageRoot) &&
-                FirmwareIntegrityVerifier.HasManifest(selectedPackageRoot))
-                VerifyPackageIntegrity(selectedPackageRoot);
-            ValidateFlashSelectedConfirm(Str(args, "confirm"), formatDataAfter);
+            // Fail-closed preflight before any EDL session or write: every selected partition
+            // must pass the partition gate, image existence/size/alignment checks, confirm
+            // grammar and package manifest verification. Runs off the UI thread because
+            // manifest verification hashes every listed file.
+            var preflight = await Task.Run(() => FlashPreflight.Check(
+                parts, files, imagesPath, protectLun5, formatDataAfter, Str(args, "confirm"), storage));
+            if (!preflight.Ok || !preflight.Ready)
+                throw new InvalidOperationException(string.Join("；", preflight.Errors));
             if (formatDataAfter)
             {
                 // Post-flash data wipe reuses the factory-reset erase channel: the same
@@ -1770,7 +1961,7 @@ namespace WpfApp1
             {
                 var table = await svc.ReadPartitionTableAsync(port, rwmode, ct);
                 if (table == null || table.Count == 0)
-                    throw new InvalidOperationException("无法读取设备 GPT，已拒绝按调用方提供的 LBA 盲刷。");
+                    throw new InvalidOperationException("无法读取设备 GPT，已拒绝按调用方提供的 LBA 盲刷");
                 ValidatePartitionsAgainstDevice(parts, table);
 
                 var flashNames = parts.Select(p => p.Name).ToList();
@@ -1808,7 +1999,7 @@ namespace WpfApp1
                     VerifyEdlPackageProduct(flashNames, packageProjectIds, deviceReadSucceeded, deviceProject,
                         expectedProduct, out var humanResponsible);
                     if (humanResponsible)
-                        LogEvent("edl", "warn", "人工担责路径：设备机型不可读，按显式声明 expectedProduct 放行引导分区写入。");
+                        LogEvent("edl", "warn", "人工担责路径：设备机型不可读，按显式声明 expectedProduct 放行引导分区写入");
                 }
 
                 int eligible = 0, flashed = 0, failed = 0;
@@ -1834,14 +2025,14 @@ namespace WpfApp1
                         LogEvent("edl", "error", $"分区 {part.Name} 的镜像文件不存在：{file}");
                         continue;
                     }
-                    LogEvent("edl", "info", $"刷写分区 {part.Name} <- {Path.GetFileName(resolved)} ...");
+                    LogEvent("edl", "info", $"刷写分区 {part.Name} <- {Path.GetFileName(resolved)}");
                     var ok = await svc.FlashPartitionNormalAsync(port, rwmode, part, resolved, ct);
                     if (ok) flashed++; else failed++;
                 }
                 if (eligible == 0)
-                    throw new InvalidOperationException("所有选定分区都被保护规则跳过，未执行刷写。");
+                    throw new InvalidOperationException("所有选定分区都被保护规则跳过，未执行刷写");
                 if (flashed == 0 || failed > 0)
-                    throw new InvalidOperationException($"刷写未全部成功：成功 {flashed}，失败 {failed}。");
+                    throw new InvalidOperationException($"刷写未全部成功：成功 {flashed}，失败 {failed}");
                 if (formatDataAfter)
                 {
                     foreach (var name in new[] { "userdata", "metadata", "frp" })
@@ -1853,16 +2044,16 @@ namespace WpfApp1
                             LogEvent("edl", "warn", $"刷后格式化：分区 {name} 未在分区表中找到，跳过");
                             continue;
                         }
-                        LogEvent("edl", "warn", $"刷后格式化：擦除 {name} ...");
+                        LogEvent("edl", "warn", $"刷后格式化：擦除 {name}");
                         if (!await svc.ErasePartitionAsync(port, rwmode, part, ct))
-                            throw new InvalidOperationException($"刷后格式化 {name} 失败，已中止。");
+                            throw new InvalidOperationException($"刷后格式化 {name} 失败，已中止");
                     }
                 }
                 if (autoReboot)
                 {
-                    LogEvent("edl", "info", "刷后自动重启设备...");
+                    LogEvent("edl", "info", "刷后自动重启设备");
                     if (!await svc.ResetDeviceAsync(port, ct))
-                        throw new InvalidOperationException("设备复位命令失败，无法确认设备已重启。");
+                        throw new InvalidOperationException("设备复位命令失败，无法确认设备已重启");
                     _edlSession.Clear();
                 }
             }, storage);
@@ -1881,19 +2072,19 @@ namespace WpfApp1
             {
                 var table = await svc.ReadPartitionTableAsync(port, rwmode, ct);
                 if (table == null || table.Count == 0)
-                    throw new InvalidOperationException("无法读取设备 GPT，已拒绝按调用方提供的 LBA 盲擦。");
+                    throw new InvalidOperationException("无法读取设备 GPT，已拒绝按调用方提供的 LBA 盲擦");
                 ValidatePartitionsAgainstDevice(parts, table);
 
                 int erased = 0, failed = 0;
                 foreach (var part in parts)
                 {
                     ctCheck();
-                    LogEvent("edl", "warn", $"擦除分区 {part.Name} ...");
+                    LogEvent("edl", "warn", $"擦除分区 {part.Name}");
                     var ok = await svc.ErasePartitionAsync(port, rwmode, part, ct);
                     if (ok) erased++; else failed++;
                 }
                 if (erased == 0 || failed > 0)
-                    throw new InvalidOperationException($"擦除未全部成功：成功 {erased}，失败 {failed}。");
+                    throw new InvalidOperationException($"擦除未全部成功：成功 {erased}，失败 {failed}");
             }, storage);
             return new { ok = true, operationId };
         }
@@ -1903,23 +2094,23 @@ namespace WpfApp1
             EdlCurrentToken.Value.ThrowIfCancellationRequested();
         }
 
-        /// <summary>
-        /// Combined confirm grammar for edl.flashSelected: the mandatory FLASH-BOOT base token,
-        /// plus ERASE only when the post-flash format option is requested. Unknown tokens reject.
-        /// </summary>
-        private static void ValidateFlashSelectedConfirm(string confirm, bool formatDataAfter)
-            => VfConfirmGrammar.ValidateFlashSelected(confirm, formatDataAfter);
-
         private void VerifyPackageIntegrity(string packageRoot)
         {
+            if (!FirmwareIntegrityVerifier.HasManifest(packageRoot))
+            {
+                var fingerprint = FirmwareIntegrityVerifier.ComputeFingerprint(packageRoot);
+                LogEvent("edl", "warn",
+                    $"未找到 {FirmwareIntegrityVerifier.ManifestName}，跳过整包 MD5；已计算内容指纹 {fingerprint} 用于审计追踪");
+                return;
+            }
             var integrity = FirmwareIntegrityVerifier.Verify(packageRoot);
             if (!integrity.Ok)
             {
                 var detail = string.Join("；", integrity.Errors.Take(10));
                 throw new InvalidOperationException(
-                    $"固件清单校验失败：{integrity.Errors.Count} 项错误（共 {integrity.Entries} 条）。{detail}");
+                    $"固件清单校验失败：{integrity.Errors.Count} 项错误（共 {integrity.Entries} 条）；{detail}");
             }
-            LogEvent("edl", "success", $"固件清单校验通过：{integrity.Verified}/{integrity.Entries} 个文件。");
+            LogEvent("edl", "success", $"固件清单校验通过：{integrity.Verified}/{integrity.Entries} 个文件");
         }
 
         private object EdlFlashRom(JsonElement args)
@@ -1967,7 +2158,7 @@ namespace WpfApp1
             var imagesPath = Str(args, "imagesPath", "");
             var expectedProduct = Str(args, "expectedProduct", "");
             if (parts.Count == 0 && !args.TryGetProperty("xmls", out _))
-                throw new InvalidOperationException("整包刷写至少需要提供分区列表或 rawprogram XML，拒绝空任务。");
+                throw new InvalidOperationException("整包刷写至少需要提供分区列表或 rawprogram XML，拒绝空任务");
             var xmls = new List<string>();
             if (args.TryGetProperty("xmls", out var xa) && xa.ValueKind == JsonValueKind.Array)
             {
@@ -1990,7 +2181,7 @@ namespace WpfApp1
             if (string.IsNullOrWhiteSpace(imagesPath) && xmls.Count > 0)
                 imagesPath = Path.GetDirectoryName(xmls[0]) ?? imagesPath;
             if (!skipPatch && xmls.Count > 0 && !Directory.Exists(imagesPath))
-                throw new InvalidOperationException("已提供 rawprogram XML，但缺少有效的镜像目录，拒绝继续。");
+                throw new InvalidOperationException("已提供 rawprogram XML，但缺少有效的镜像目录，拒绝继续");
 
             // Verify the package manifest after the images directory is resolved (including
             // the XML-directory fallback), so MCP callers without imagesPath still get the
@@ -1998,12 +2189,12 @@ namespace WpfApp1
             var packageRoot = !string.IsNullOrWhiteSpace(imagesPath)
                 ? imagesPath
                 : Path.GetDirectoryName(devprg) ?? string.Empty;
-            if (FirmwareIntegrityVerifier.HasManifest(packageRoot))
-                VerifyPackageIntegrity(packageRoot);
+            VerifyPackageIntegrity(packageRoot);
 
             // Resolve every selected image before any Firehose or GPT write. This is the
             // preflight that must run before WritePackageGptAsync, not inside the flash loop.
-            ValidateSelectedImagesBeforeWrite(parts, files, imagesPath);
+            var sectorSizeForStorage = storage == "emmc" ? 512 : 4096;
+            ValidateSelectedImagesBeforeWrite(parts, files, imagesPath, sectorSizeForStorage);
 
             // Validate rawprogram XML ranges against the live GPT before writing; otherwise the
             // XML-only path could still bypass the explicit partition validation below.
@@ -2026,7 +2217,7 @@ namespace WpfApp1
                     var firstLba = info.startSector;
                     var lastLbaOrNull = EdlBounds.TryLastLba(firstLba, info.numPartitionSectors);
                     if (lastLbaOrNull is null)
-                        throw new InvalidOperationException($"分区 {info.label} 的 LBA 范围超出无符号整数上限，已拒绝。");
+                        throw new InvalidOperationException($"分区 {info.label} 的 LBA 范围超出无符号整数上限，已拒绝");
                     var lastLba = lastLbaOrNull.Value;
                     var sizeBytes = checked(info.numPartitionSectors * sectorSize);
                     if (!string.IsNullOrWhiteSpace(info.filename))
@@ -2034,11 +2225,11 @@ namespace WpfApp1
                         var resolvedImage = ResolvePartitionFilePath(info.filename, imagesPath);
                         if (resolvedImage == null)
                             throw new InvalidOperationException(
-                                $"rawprogram XML 引用的镜像不存在：{info.label} <- {info.filename}，已拒绝继续。");
+                                $"rawprogram XML 引用的镜像不存在：{info.label} <- {info.filename}，已拒绝继续");
                         var actualBytes = (ulong)new FileInfo(resolvedImage).Length;
                         if (actualBytes > sizeBytes)
                             throw new InvalidOperationException(
-                                $"rawprogram XML 声明的分区容量小于实际镜像：{info.label} 声明 {sizeBytes:N0} bytes，镜像 {actualBytes:N0} bytes。");
+                                $"rawprogram XML 声明的分区容量小于实际镜像：{info.label} 声明 {sizeBytes:N0} bytes，镜像 {actualBytes:N0} bytes");
                     }
                     xmlParts.Add(new PartitionEntry
                     {
@@ -2051,6 +2242,29 @@ namespace WpfApp1
                 }
             }
 
+            var duplicateXmlRows = xmlParts
+                .GroupBy(p => $"{p.Lun}:{p.Name}", StringComparer.OrdinalIgnoreCase)
+                .Where(g => g.Count() > 1)
+                .Select(g => g.Key)
+                .ToList();
+            if (duplicateXmlRows.Count > 0)
+                throw new InvalidOperationException(
+                    $"rawprogram XML 包含重复分区行：{string.Join(", ", duplicateXmlRows)}，已在写入 GPT 前拒绝");
+            foreach (var group in xmlParts.GroupBy(p => p.Lun))
+            {
+                PartitionEntry? previous = null;
+                foreach (var row in group.OrderBy(p => p.FirstLBA))
+                {
+                    if (previous != null && row.FirstLBA <= previous.LastLBA)
+                        throw new InvalidOperationException(
+                            $"rawprogram XML 中分区 {previous.Name} 与 {row.Name} 的 LBA 范围重叠，已在写入 GPT 前拒绝");
+                    if (row.FirstLBA == 0 || row.LastLBA < row.FirstLBA || row.SizeBytes == 0)
+                        throw new InvalidOperationException(
+                            $"rawprogram XML 中分区 {row.Name} 的 LBA/容量无效，已在写入 GPT 前拒绝");
+                    previous = row;
+                }
+            }
+
             // Preflight patch XML: a package with no patch family is a normal no-patch
             // package, while a partially missing family must fail before any write.
             var applyPatch = !skipPatch && xmls.Count > 0;
@@ -2060,13 +2274,13 @@ namespace WpfApp1
                 var patchPlan = xmlReader.InspectPatchXmls(xmls, imagesPath);
                 if (patchPlan.Total > 0 && patchPlan.Missing == patchPlan.Total)
                 {
-                    LogEvent("edl", "warn", $"未找到 patch XML（共 {patchPlan.Total} 个），按无补丁包继续。");
+                    LogEvent("edl", "warn", $"未找到 patch XML（共 {patchPlan.Total} 个），按无补丁包继续");
                     applyPatch = false;
                 }
                 else if (patchPlan.Missing > 0)
                 {
                     throw new InvalidOperationException(
-                        $"patch XML 不完整：缺失 {patchPlan.Missing}/{patchPlan.Total} 个，已在写入前拒绝。");
+                        $"patch XML 不完整：缺失 {patchPlan.Missing}/{patchPlan.Total} 个，已在写入前拒绝");
                 }
                 foreach (var patchPath in patchPlan.PatchPaths.Where(File.Exists))
                     patchLabels.AddRange(xmlReader.ReadPatchXmlLabels(patchPath));
@@ -2082,7 +2296,7 @@ namespace WpfApp1
             // action instead of writing a new table and then failing with no data.
             if (parts.Count == 0)
                 throw new InvalidOperationException(
-                    "未勾选任何带镜像的分区，仅凭 rawprogram XML 不会下发写盘；请先加载 XML 预览并勾选要刷入的分区。");
+                    "未勾选任何带镜像的分区，仅凭 rawprogram XML 不会下发写盘；请先加载 XML 预览并勾选要刷入的分区");
 
             if (xmls.Count > 0 && HasPackageGpt(xmls))
             {
@@ -2092,12 +2306,12 @@ namespace WpfApp1
                 {
                     if (!packageTargets.TryGetValue($"{part.Lun}:{part.Name}", out var target))
                         throw new InvalidOperationException(
-                            $"所选分区 {part.Lun}:{part.Name} 不在包内 rawprogram 中；含 GPT 的整包不允许混入表外分区，已在写入前拒绝。");
+                            $"所选分区 {part.Lun}:{part.Name} 不在包内 rawprogram 中；含 GPT 的整包不允许混入表外分区，已在写入前拒绝");
                     if (part.FirstLBA != target.FirstLBA ||
                         part.LastLBA != target.LastLBA ||
                         part.SizeBytes != target.SizeBytes)
                         throw new InvalidOperationException(
-                            $"所选分区 {part.Name} 的 LBA/容量与包内 rawprogram 不一致，已在写入 GPT 前拒绝。");
+                            $"所选分区 {part.Name} 的 LBA/容量与包内 rawprogram 不一致，已在写入 GPT 前拒绝");
                 }
             }
 
@@ -2139,37 +2353,37 @@ namespace WpfApp1
                     var reuseSession = _edlSession.IsActive(port);
                     if (reuseSession)
                     {
-                        LogEvent("edl", "info", $"复用已建立的 Firehose 会话（{port}），跳过重复发送编程器。");
+                        LogEvent("edl", "info", $"复用已建立的 Firehose 会话（{port}），跳过重复发送编程器");
                     }
                     else
                     {
-                        LogEvent("edl", "info", $"发送编程器 {Path.GetFileName(devprg)} ...");
+                        LogEvent("edl", "info", $"发送编程器 {Path.GetFileName(devprg)}");
                         if (!await svc.SendProgrammerAsync(port, devprg, ct))
-                            throw new InvalidOperationException("发送编程器失败。");
+                            throw new InvalidOperationException("发送编程器失败");
                         if (!string.IsNullOrEmpty(digest) && File.Exists(digest))
                         {
-                            LogEvent("edl", "info", "发送摘要 ...");
+                            LogEvent("edl", "info", "发送摘要");
                             if (!await svc.SendDigestsAsync(port, digest, ct))
-                                throw new InvalidOperationException("发送摘要失败。");
+                                throw new InvalidOperationException("发送摘要失败");
                         }
                         if (verify && !await svc.SendVerifyAsync(port, ct))
-                            throw new InvalidOperationException("Firehose 连接校验失败。");
+                            throw new InvalidOperationException("Firehose 连接校验失败");
                         if (!string.IsNullOrEmpty(sig) && File.Exists(sig))
                         {
-                            LogEvent("edl", "info", "发送签名表 ...");
+                            LogEvent("edl", "info", "发送签名表");
                             if (!await svc.SendSignatureAsync(port, sig, ct))
-                                throw new InvalidOperationException("发送签名表失败。");
+                                throw new InvalidOperationException("发送签名表失败");
                         }
                         if (verify && !await svc.SendSha256InitAsync(port, ct))
-                            throw new InvalidOperationException("Firehose SHA256 初始化失败。");
+                            throw new InvalidOperationException("Firehose SHA256 初始化失败");
                     }
-                    LogEvent("edl", "info", $"配置存储 ({storage}) ...");
+                    LogEvent("edl", "info", $"配置存储 ({storage})");
                     if (!await svc.ConfigureAsync(port, ct))
                     {
                         if (reuseSession) _edlSession.Clear();
                         throw new InvalidOperationException(reuseSession
-                            ? "Firehose 会话已失效，请重新进入 Firehose 后再刷写。"
-                            : "Firehose 存储配置失败。");
+                            ? "Firehose 会话已失效，请重新进入 Firehose 后再刷写"
+                            : "Firehose 存储配置失败");
                     }
                     _edlSession.Mark(port);
                     var (rwmode, _) = await svc.TestRwModeAsync(port, ct);
@@ -2204,7 +2418,7 @@ namespace WpfApp1
                         VerifyEdlPackageProduct(flashPartitionNames, packageProjectIds, deviceReadSucceeded,
                             deviceProject, expectedProduct, out var humanResponsible);
                         if (humanResponsible)
-                            LogEvent("edl", "warn", "人工担责路径：设备机型不可读，按显式声明 expectedProduct 放行引导分区写入。");
+                            LogEvent("edl", "warn", "人工担责路径：设备机型不可读，按显式声明 expectedProduct 放行引导分区写入");
                     }
 
                     // Package GPT entries are written through a validated GPT-only XML before
@@ -2220,7 +2434,7 @@ namespace WpfApp1
                     {
                         var table = await svc.ReadPartitionTableAsync(port, rwmode, ct);
                         if (table == null || table.Count == 0)
-                            throw new InvalidOperationException("无法读取设备 GPT，已拒绝按调用方提供的 LBA 盲刷。");
+                            throw new InvalidOperationException("无法读取设备 GPT，已拒绝按调用方提供的 LBA 盲刷");
                         if (parts.Count > 0) ValidatePartitionsAgainstDevice(parts, table);
                         if (xmlParts.Count > 0) ValidatePartitionsAgainstDevice(xmlParts, table);
 
@@ -2240,7 +2454,7 @@ namespace WpfApp1
 
                         var romPolicy = WholeRomPolicy.Evaluate(packageImages, capacities);
                         if (romPolicy.Blocked)
-                            throw new InvalidOperationException(romPolicy.RejectReason ?? "整包策略拒绝刷写。");
+                            throw new InvalidOperationException(romPolicy.RejectReason ?? "整包策略拒绝刷写");
                         skippedRomPartitions = romPolicy.SkippedPartitions;
                         if (skippedRomPartitions.Count > 0)
                             LogEvent("edl", "warn", $"整包策略跳过受保护分区: {string.Join(", ", skippedRomPartitions)}");
@@ -2274,28 +2488,28 @@ namespace WpfApp1
                             LogEvent("edl", "error", $"分区 {part.Name} 的镜像文件不存在：{file}");
                             continue;
                         }
-                        LogEvent("edl", "info", $"刷写分区 {part.Name} <- {Path.GetFileName(resolved)} ...");
+                        LogEvent("edl", "info", $"刷写分区 {part.Name} <- {Path.GetFileName(resolved)}");
                         var ok = await svc.FlashPartitionNormalAsync(port, rwmode, part, resolved, ct);
                         if (ok) flashed++; else failed++;
                     }
                     if (eligible == 0)
-                        throw new InvalidOperationException("所有选定分区都被保护规则跳过，未执行刷写。");
+                        throw new InvalidOperationException("所有选定分区都被保护规则跳过，未执行刷写");
                     if (flashed == 0 || failed > 0)
-                        throw new InvalidOperationException($"整包刷写未全部成功：成功 {flashed}，失败 {failed}。");
+                        throw new InvalidOperationException($"整包刷写未全部成功：成功 {flashed}，失败 {failed}");
 
                     if (applyPatch)
                     {
-                        LogEvent("edl", "info", $"应用 Patch XML（{xmls.Count} 个，镜像目录 {imagesPath}）...");
+                        LogEvent("edl", "info", $"应用 Patch XML（{xmls.Count} 个，镜像目录 {imagesPath}）");
                         var patchResult = await svc.WritePatchXmlsAsync(port, xmls, imagesPath, rwmode, ct);
                         if (patchResult.Failed > 0)
                             throw new InvalidOperationException(
-                                $"Patch XML 应用失败：失败 {patchResult.Failed} 个，成功 {patchResult.Success} 个，缺失 {patchResult.Missing} 个（共 {patchResult.Total} 个）。");
+                                $"Patch XML 应用失败：失败 {patchResult.Failed} 个，成功 {patchResult.Success} 个，缺失 {patchResult.Missing} 个（共 {patchResult.Total} 个）");
                     }
                     if (autoReboot)
                     {
-                        LogEvent("edl", "info", "刷后自动重启设备...");
+                        LogEvent("edl", "info", "刷后自动重启设备");
                         if (!await svc.ResetDeviceAsync(port, ct))
-                            throw new InvalidOperationException("设备复位命令失败，无法确认设备已重启。");
+                            throw new InvalidOperationException("设备复位命令失败，无法确认设备已重启");
                         _edlSession.Clear();
                     }
                     LogEvent("edl", "success", "所有操作完成");
@@ -2308,7 +2522,7 @@ namespace WpfApp1
                 }
                 catch (Exception ex)
                 {
-                    LogEvent("edl", "error", "刷入失败: " + ex);
+                    LogEvent("edl", "error", "刷入失败:" + ex);
                     PushEventSafe("edl.done", new { ok = false, error = BridgeErrorText.Sanitize(ex.Message), operationId, operation = edlTail.Operation, epoch = edlTail.Epoch });
                 }
                 finally
@@ -2362,7 +2576,7 @@ namespace WpfApp1
                 InstallApkBeforeQuery = Bool(args, "installApkBeforeQuery")
             };
             if (options.QueryOnly && options.InstallApkBeforeQuery)
-                throw new InvalidOperationException("仅查询模式不允许安装 APK：安装会修改设备状态，已拒绝。");
+                throw new InvalidOperationException("仅查询模式不允许安装 APK：安装会修改设备状态，已拒绝");
             if (!string.IsNullOrWhiteSpace(options.DownloadDir))
                 options.DownloadDir = SafePath.ValidateUserOutputDirectory(options.DownloadDir, "downloadDir");
             if (!options.QueryOnly)
@@ -2407,7 +2621,7 @@ namespace WpfApp1
                 }
                 catch (Exception ex)
                 {
-                    LogEvent("downgrade", "error", "降级流程异常: " + ex);
+                    LogEvent("downgrade", "error", "降级流程异常:" + ex);
                     PushEventSafe("downgrade.done", new { ok = false, error = BridgeErrorText.Sanitize(ex.Message), operation = downgradeTail.Operation, epoch = downgradeTail.Epoch });
                 }
                 finally

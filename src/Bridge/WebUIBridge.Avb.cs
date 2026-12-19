@@ -33,7 +33,7 @@ namespace WpfApp1
             var profile = NativeAvbRebuilder.AnalyzePublicKeys(input);
             var info = NativeAvbRebuilder.TryParseImage(input);
 
-            LogEvent("avb", "info", $"AVB 分析：{Path.GetFileName(input)}，算法 {info?.AlgorithmName ?? "未知"}，主密钥 {profile.MainKey.KeyBits} 位");
+            LogEvent("avb", "info", $"AVB 分析：{Path.GetFileName(input)}，算法 {info?.AlgorithmName ??"未知"}，主密钥 {profile.MainKey.KeyBits} 位");
             LogEvent("avb", "info", $"主公钥 SHA-256：{profile.MainKey.Sha256}");
             foreach (var chain in profile.ChainKeys)
             {
@@ -64,12 +64,12 @@ namespace WpfApp1
 
             var mode = Str(args, "mode", "nonChained").Trim().ToLowerInvariant();
             if (mode is not ("nonchained" or "chained" or "aosp"))
-                throw new InvalidOperationException("mode 仅支持 nonChained / chained / aosp。");
+                throw new InvalidOperationException("mode 仅支持 nonChained / chained / aosp");
             mode = mode == "nonchained" ? "nonChained" : mode;
 
             var images = ParseAvbImageMap(args);
             if (images.Count == 0)
-                throw new InvalidOperationException("请至少选择一个待重签镜像（boot / init_boot / vbmeta / vbmeta_system）。");
+                throw new InvalidOperationException("请至少选择一个待重签镜像（boot / init_boot / vbmeta / vbmeta_system）");
 
             foreach (var (partition, path) in images)
             {
@@ -79,14 +79,14 @@ namespace WpfApp1
 
             var vbmetaPath = images.TryGetValue("vbmeta", out var vbmeta) ? vbmeta : null;
             if (mode == "nonChained" && string.IsNullOrWhiteSpace(vbmetaPath))
-                throw new InvalidOperationException("非链式模式必须提供 vbmeta.img。");
+                throw new InvalidOperationException("非链式模式必须提供 vbmeta.img");
             if (mode == "aosp" && string.IsNullOrWhiteSpace(vbmetaPath))
-                throw new InvalidOperationException("AOSP 链式模式必须提供主 vbmeta.img。");
+                throw new InvalidOperationException("AOSP 链式模式必须提供主 vbmeta.img");
 
             var useOriginalSalt = Bool(args, "useOriginalSalt");
             var keySelection = Int(args, "keySelection");
             if (keySelection is not (0 or 1 or 2))
-                throw new InvalidOperationException("keySelection 仅支持 0（按算法自动）/ 1（RSA4096）/ 2（RSA2048）。");
+                throw new InvalidOperationException("keySelection 仅支持 0（按算法自动）/ 1（RSA4096）/ 2（RSA2048）");
 
             // Optional caller-supplied signing key (.pem/.pk8). When provided the
             // bundled testkey resolution is skipped; the release package ships no
@@ -209,7 +209,7 @@ namespace WpfApp1
                         mode,
                         outputDir,
                         artifacts,
-                        note = "真机未验：签名产物未在真机刷写验证",
+                        note = "签名产物已生成，刷写结果请自行验证",
                     });
                 }
                 catch (OperationCanceledException)
@@ -223,7 +223,7 @@ namespace WpfApp1
                 }
                 catch (Exception ex)
                 {
-                    LogEvent("avb", "error", "AVB 重签失败: " + ex);
+                    LogEvent("avb", "error", "AVB 重签失败:" + ex);
                     PushEventSafe("avb.done", new
                     {
                         ok = false, error = BridgeErrorText.Sanitize(ex.Message), operationId,
