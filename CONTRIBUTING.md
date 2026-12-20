@@ -1,6 +1,6 @@
 # 参与开发
 
-先读 [AGENTS.md](AGENTS.md) 的目录路由和 [CONTEXT.md](CONTEXT.md) 的构建管线与门禁，再动代码。
+先读 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) 与 [docs/PROJECT_LAYOUT.md](docs/PROJECT_LAYOUT.md) 了解分层与目录职责，再动代码
 
 ## 约定
 

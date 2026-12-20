@@ -1,6 +1,6 @@
 # 待办与已知限制
 
-功能状态以 `CHANGELOG.md` 为准；打包与验收规则见 [PACKAGING.md](PACKAGING.md)，公开库导出方式见 `scripts/export-public.sh`。
+功能状态以 `CHANGELOG.md` 为准；打包与发布规则见 [PACKAGING.md](PACKAGING.md)
 
 ## 待办
 
