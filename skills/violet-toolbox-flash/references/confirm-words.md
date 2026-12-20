@@ -18,7 +18,7 @@
 | `edl_erase_partitions` | 擦除选定分区 | `ERASE` |
 | `edl_factory_reset` | EDL 恢复出厂设置 | `RESET` |
 | `edl_force_oem` | 擦除 frp 强开 OEM | `CONFIRM-UNLOCK` |
-| `edl_format_lun` | 指定 LUN | `FORMAT-LUN<lun>`（如 `FORMAT-LUN5`）；保留 LUN、含 GPT/关键分区的 LUN、无条目或非数据类 LUN 会被拒绝 |
+| `edl_format_lun` | 指定 LUN | `FORMAT-LUN<lun>`（如 `FORMAT-LUN5`）；LUN0 等保留 LUN、含 GPT/关键分区的 LUN、无条目或非数据类 LUN 会被拒绝 |
 | `vf_write_selected` | 可视刷写写入选定分区 | `FLASH-BOOT` |
 | `vf_erase_selected` | 可视刷写擦除选定分区 | `ERASE` |
 | `vf_replay_script` | 按勾选步骤与后置选项组合 | 见下方“可视刷写脚本回放确认词” |
@@ -29,7 +29,6 @@
 | `basic_switch_mtp`、`basic_force_usb_settings`、`basic_enable_diag_port` | USB/调试配置修改 | `BASIC-USB-CONFIG` |
 | `basic_adb_exec` | 仅 `pm uninstall` 写路径 | `ADB-UNINSTALL`；只读白名单命令可省略 |
 | `exec_command` | `fastboot flash`/`flash:raw`、`erase`、解锁/回锁、`set_active`、`wipe`、`adb sideload`、`adb shell pm uninstall`、其它破坏性 adb shell/exec-out | 分别为 `FLASH-BOOT`、`ERASE`、`BL-UNLOCK`/`BL-LOCK`、`SWITCH-SLOT`、`WIPE-DATA`、`SIDELOAD`、`ADB-UNINSTALL`、`ADB-SHELL`；刷机任务不得用本工具绕过专用刷机入口 |
-
 | `device_extra_reboot` | `mode` 为 `oem-edl` / `poweroff` | 分别为 `OEM-EDL` / `POWEROFF`；`sideload` 无需确认词 |
 | `device_switch_slot` | Fastboot 切换活动槽位 | `SWITCH-SLOT` |
 | `edl_write_gpt` | 写入 EDL 设备 GPT | `WRITE-GPT` |
@@ -41,6 +40,7 @@
 | `patch_auto_root_run` | 自动 ROOT | `AUTOROOT` |
 | `patch_flash_patched_image` | 刷入修补后的 boot / init_boot | `FLASH-BOOT` |
 | `avb_sign` | 离线重签 AVB 镜像 | `AVB-SIGN` |
+
 ### 可视刷写脚本回放确认词（`vf_replay_script`）
 
 允许的令牌集合固定为：`FLASH-BOOT`、`ERASE`、`SWITCH-SLOT`、`WIPE-DATA`、`BL-LOCK`；程序根据勾选的 `selected` 步骤与选项计算必需令牌，全部必须出现，出现集合外令牌即拒绝：

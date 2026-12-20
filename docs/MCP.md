@@ -53,7 +53,8 @@ stdio 传输，无窗口
 - `edl.erasePartitions` / `fastboot erase` / `vf_erase_selected`：`ERASE`
 - `vf_write_selected`：`FLASH-BOOT`；`mode` 只能是 `adb` 或 `fastboot`
 - `vf_replay_script`：按勾选步骤与后置选项动态组合确认词，`flash` 需 `FLASH-BOOT`、`erase` 需 `ERASE`、`set_active` 或 `switchSlotA` 需 `SWITCH-SLOT`、`wipeData` 需 `WIPE-DATA`、`lockBl` 需 `BL-LOCK`，多个令牌用 `+` 连接，未知令牌拒绝；`selected`、`slotA` 与 `skipCrc`/`wipeData`/`lockBl`/`switchSlotA`/`autoReboot` 为顶层参数
-- `edl.forceOem`：`CONFIRM-UNLOCK`，擦除 frp 强开 OEM
+- `edl.factoryReset`：`RESET`，擦除 `userdata`、`metadata`、`frp` 后复位设备
+- `edl.forceOem`：`CONFIRM-UNLOCK`，专用强开 OEM 入口，擦除 `frp`
 - `edl.formatLun`：`FORMAT-LUN<n>`，LUN0 直接拒绝
 - `ouga.flashStart`：`OUGA-FLASH`，含引导分区时必须传 `expectedProduct`；`mode=Ab` 时必须传 `abTargetSlot`（`a`/`b`）；`aftersalesMode` 显式三态 `fb`/`fbd`/`brick`，与 `fbdMode`/`autoBrickRecovery` 同时传入时必须一致，冲突会被程序拒绝；未传 `aftersalesMode` 时旧布尔开关按原逻辑生效
 - `basic.xiaomiFlash`：`XIAOMI-FLASH`，清除数据追加 `WIPE-DATA`，回锁加 `BL-LOCK`，跳过 anti 核对加 `SKIP-ARB-CHECK`

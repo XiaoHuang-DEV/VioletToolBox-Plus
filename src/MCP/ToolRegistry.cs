@@ -745,7 +745,7 @@ namespace WpfApp1.MCP
                 Destructive: true),
 
             Def("twrp_erase_partition",
-                "TWRP 模式整分区擦除：partition 为分区名；整分区清零，不可恢复；⚠️ 关键/引导分区（boot/system/super/GPT 等）一律拒绝；userdata/metadata/frp/cache/misc/persist/ddr 等可擦分区 confirm 必须传分区名本身；长任务：进度/日志走事件",
+                "TWRP 模式整分区擦除：partition 为分区名；整分区清零，不可恢复；⚠️ 关键分区及引导、校准、安全分区（boot/system/super/GPT/persist/sns/secdata 等）一律拒绝擦除；userdata/metadata/frp/cache/misc 等数据/状态分区可擦，confirm 必须传分区名本身；长任务：进度/日志走事件",
                 "twrp.erasePartition", @"{
                   ""type"":""object"",""properties"":{
                     ""partition"":{""type"":""string"",""description"":""分区名，如 userdata""},

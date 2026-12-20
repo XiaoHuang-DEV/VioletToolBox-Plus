@@ -27,7 +27,7 @@
 - 入口 A：同上，选「强制重启到 FastbootD（misc 补丁）」→ `MISC-REBOOT`
 - 预期 A：写入与校验过程和第 1 项一致，设备进入 fastbootd（`fastboot devices` 可见）
 - 入口 B：通用 EDL → 选定分区刷写，把 `misc` 选进去，输入 `FLASH-BOOT`
-- 预期 B：程序直接拒绝并提示非本工具预置的 `misc` 镜像；TWRP 用户镜像写 `misc` 同样拒绝
+- 预期 B：程序直接拒绝并提示 `misc` 属于数据/状态分区；TWRP 用户镜像写 `misc` 同样拒绝
 - 失败判据：入口 B 竟然写成功；入口 A 的回滚路径在故意断开数据线时不触发
 - 覆盖：`GuardPartitionWrite`（通用拒绝）与 `GuardBuiltinMiscWrite`（受控例外）互不影响
 

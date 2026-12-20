@@ -56,10 +56,11 @@ ADB 模式适合回读和 GPT 备份；Fastboot 模式不提供回读，也不�
 
 写入和擦除在提交时先经过 `GuardPartitionWrite` / `GuardPartitionErase`，后台任务开始后再次读取设备 GPT 核对 LUN、起始 LBA、结束 LBA、容量与扇区大小。ADB 回读还会核对块设备容量、设备临时文件大小和本地文件大小。
 
-- `super`、`system`、`vendor`、GPT、引导链、基带、安全分区等关键分区禁止写擦。
-- `boot`、`init_boot`、`vendor_boot`、`recovery`、`persist`、`sns`、`secdata` 等只允许写入，不允许擦除。
-- `userdata`、`metadata`、`frp`、`cache`、`misc` 等数据 / 状态分区允许写擦，但必须通过 `FLASH-BOOT` 或 `ERASE` 确认词。
-- 未在受控清单中的分区默认拒绝。
+- `super`、`system`、`vendor`、GPT、引导链、基带、安全分区等关键分区禁止写擦
+- `boot`、`init_boot`、`vendor_boot`、`recovery`、`persist`、`sns`、`secdata` 等只允许写入，不允许擦除
+- `userdata`、`metadata`、`frp`、`cache`、`misc` 等数据 / 状态分区禁止写入，仅允许在 `ERASE` 确认后擦除
+- `misc` 写入仅限 `edl.rebootToRecovery` / `edl.rebootToFastbootd` 的预置镜像受控入口，不由可视刷写提供
+- 未在受控清单中的分区默认拒绝
 - Fastboot 写入前读取 `partition-size:{name}`，如果无法读取容量或容量与当前分区表不一致，直接拒绝写入。
 - 写入 / 擦除的取消信号只阻止后续分区；已经开始的 `dd` / `fastboot flash` 会完整落盘后再响应取消，避免半写状态。回读任务在 `dd` 阶段可以响应取消并清理未完成的本地文件。
 

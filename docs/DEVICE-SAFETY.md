@@ -8,9 +8,9 @@
 - 关键分区写/擦一律拒绝，包含 super、system、vendor、product、GPT、abl、xbl、tz、hyp、bootloader、modem、vbmeta、dtbo、bootctrl 等；未知分区同样拒绝
 - `persist`、`sns`、`secdata` 擦除一律拒绝；写入只允许在 `FLASH-BOOT` 确认下执行
 - `boot`、`recovery`、`init_boot`、`vendor_boot` 写入需要 `FLASH-BOOT`；擦除拒绝
-- `userdata`、`metadata`、`cache`、`misc` 写入拒绝；擦除需要确认，TWRP 用分区名，EDL 与 Fastboot 用 `ERASE`
+- `userdata`、`metadata`、`frp`、`cache`、`misc` 写入拒绝；擦除需要确认，确认词按入口区分：TWRP 用分区名，通用 EDL / Fastboot / 可视刷写用 `ERASE`，EDL 恢复出厂设置用 `RESET`，EDL 刷后格式化用 `FLASH-BOOT+ERASE`
 - `misc` 受控例外：仅 `edl.rebootToRecovery` / `edl.rebootToFastbootd` 生成的固定 2048 字节预置镜像（boot-recovery / boot-fastboot）可写入，确认词 `MISC-REBOOT`，写前 dd 备份并校验大小、写后回读比对、失败自动回滚；回读拉取失败同样回滚，不按「写入成功」返回；通用 `edl.flashSelected` 与 TWRP 用户镜像写 `misc` 仍拒绝
-- `frp` 擦除只用于强开 OEM，确认词为 `CONFIRM-UNLOCK`
+- `frp` 擦除另提供强开 OEM 入口 `edl.forceOem`，确认词 `CONFIRM-UNLOCK`；该入口不改变通用擦除入口的守卫与确认词规则
 - LUN 格式化拒绝 LUN0；非 0 LUN 只有在条目全部属于数据/状态类时才放行；空表或读表失败拒绝
 - GPT 写入前校验候选主/备 GPT 的 CRC、disk GUID、条目逐项与活表一致、头/条目落点与远端边界；任一不符拒绝
 - 整包刷写跳过 never-write 分区；容量表为空时引导/系统分区拒绝，仅纯用户数据分区在日志写明范围后放行

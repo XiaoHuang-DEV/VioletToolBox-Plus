@@ -91,7 +91,7 @@
 | `twrp_read_table` | TWRP Recovery 模式读取分区表：su 后枚举 /dev/block/by-name 与 bootdevice/by-name，返回分区名列表 | 幂等/只读 |
 | `twrp_backup_partition` | TWRP 模式回读分区：partition 为分区名；destDir 为本地保存目录（输出 <partition>.img） | 幂等/只读 |
 | `twrp_write_partition` | TWRP 模式写入分区：partition 为分区名；file 为本地镜像文件路径；⚠️ 关键分区（super/system/vendor/GPT/引导/基带等）拒绝写入 | 破坏性、含确认词 |
-| `twrp_erase_partition` | TWRP 模式整分区擦除：partition 为分区名；整分区清零，不可恢复；⚠️ 关键/引导分区（boot/system/super/GPT 等）一律拒绝 | 破坏性、含确认词 |
+| `twrp_erase_partition` | TWRP 模式整分区擦除：partition 为分区名；整分区清零，不可恢复；⚠️ 关键分区及引导、校准、安全分区（boot/system/super/GPT/persist/sns/secdata 等）一律拒绝擦除 | 破坏性、含确认词 |
 | `vf_load_rom_folder` | 加载 ROM 解包目录（dir）：自动定位 images 目录并列出 rawprogram XML，返回 { romPath, imagesPath, isThirdParty, xmlFiles } | 幂等/只读 |
 | `vf_load_rom_file` | 加载加密 ROM 文件并自动解密（file 为 .ofp 或 .ops），随后合并 super 分区、列出 XML，返回同 vf_load_rom_folder | 普通 |
 | `vf_parse_script` | 解析小米 flash_all*.bat 线刷脚本（只读）：抽取 fastboot flash/erase/set_active 步骤，逐条标注分区名合法性、镜像存在性与受控闸门拒绝原因 | 幂等/只读 |
@@ -1050,7 +1050,7 @@ TWRP 模式写入分区：partition 为分区名；file 为本地镜像文件路
 
 - 标记：破坏性、含确认词
 
-TWRP 模式整分区擦除：partition 为分区名；整分区清零，不可恢复；⚠️ 关键/引导分区（boot/system/super/GPT 等）一律拒绝；userdata/metadata/frp/cache/misc/persist/ddr 等可擦分区 confirm 必须传分区名本身；长任务：进度/日志走事件
+TWRP 模式整分区擦除：partition 为分区名；整分区清零，不可恢复；⚠️ 关键分区及引导、校准、安全分区（boot/system/super/GPT/persist/sns/secdata 等）一律拒绝擦除；userdata/metadata/frp/cache/misc 等数据/状态分区可擦，confirm 必须传分区名本身；长任务：进度/日志走事件
 
 | 参数 | 类型 | 必填 | 约束与说明 |
 | --- | --- | --- | --- |
