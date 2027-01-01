@@ -83,7 +83,9 @@ bash scripts/macos/package-macos.sh --sign-identity "$MACOS_SIGN_IDENTITY" --not
 - `--sign-identity` 走硬化运行时签名，附 `scripts/macos/entitlements.plist`（允许加载随包的 libusb 并声明 USB 访问），签名后用 `codesign --verify --deep --strict` 复核
 - `--notarize` 先打成 zip 提交 `notarytool`，等待结果后给 `.app` 与 DMG 分别 stapler
 - 身份不在钥匙串时脚本直接失败并给出身份名，不静默降级成 ad-hoc
-- 凭据只从环境变量读取，不写入仓库、不写入 bundle；CI 用同名 Secrets：`MACOS_CERTIFICATE_P12`（base64 的 .p12）、`MACOS_CERTIFICATE_PASSWORD`、`MACOS_SIGN_IDENTITY`、`MACOS_TEAM_ID`、`MACOS_NOTARY_APPLE_ID`、`MACOS_NOTARY_PASSWORD`
+- 凭据只从环境变量读取，不写入仓库、不写入 bundle；签名与公证只在本机持有证书时执行，不配置 CI Secrets
+
+GitHub Actions 的 `macos` 任务在 `macos-15-intel` 运行器上构建 ad-hoc 签名 DMG，并上传为构建产物 `VioletToolBox-macos-arm64`（内含 `.dmg` 与 `SHA256SUMS-macos.txt`），不发布到 GitHub Release
 
 当前状态：项目没有 Developer ID 证书，签名与公证链路只完成参数、entitlements 与文档，实际签名产物未生成，签发前需要在持有证书的机器上跑一次上述命令确认
 
