@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using VioletToolBox.Bridge;
 using WpfApp1;
 using Xunit;
 
@@ -20,16 +21,16 @@ public sealed class OugaProductBindingTests
     public void BootloaderPackage_MismatchedProduct_Rejected()
     {
         Assert.Throws<InvalidOperationException>(() =>
-            WebUIWindow.VerifyOugaProductBinding(BootloaderPackage, "Casablanca", true, "product: other-device"));
+            WebUIBridge.VerifyOugaProductBinding(BootloaderPackage, "Casablanca", true, "product: other-device"));
     }
 
     [Fact]
     public void BootloaderPackage_EmptyExpectedProduct_Rejected()
     {
         Assert.Throws<InvalidOperationException>(() =>
-            WebUIWindow.VerifyOugaProductBinding(BootloaderPackage, "", true, "product: Casablanca"));
+            WebUIBridge.VerifyOugaProductBinding(BootloaderPackage, "", true, "product: Casablanca"));
         Assert.Throws<InvalidOperationException>(() =>
-            WebUIWindow.ValidateOugaExpectedProduct(BootloaderPackage, null));
+            WebUIBridge.ValidateOugaExpectedProduct(BootloaderPackage, null));
     }
 
     [Theory]
@@ -39,38 +40,38 @@ public sealed class OugaProductBindingTests
     public void BootloaderPackage_InvalidExpectedProduct_Rejected(string invalid)
     {
         Assert.Throws<InvalidOperationException>(() =>
-            WebUIWindow.ValidateOugaExpectedProduct(BootloaderPackage, invalid));
+            WebUIBridge.ValidateOugaExpectedProduct(BootloaderPackage, invalid));
         Assert.Throws<InvalidOperationException>(() =>
-            WebUIWindow.VerifyOugaProductBinding(BootloaderPackage, invalid, true, "product: Casablanca"));
+            WebUIBridge.VerifyOugaProductBinding(BootloaderPackage, invalid, true, "product: Casablanca"));
     }
 
     [Fact]
     public void GetvarCommandFailed_Rejected()
     {
         Assert.Throws<InvalidOperationException>(() =>
-            WebUIWindow.VerifyOugaProductBinding(BootloaderPackage, "Casablanca", false, ""));
+            WebUIBridge.VerifyOugaProductBinding(BootloaderPackage, "Casablanca", false, ""));
     }
 
     [Fact]
     public void UnknownDeviceProduct_Rejected()
     {
         Assert.Throws<InvalidOperationException>(() =>
-            WebUIWindow.VerifyOugaProductBinding(BootloaderPackage, "Casablanca", true, "(product: )"));
+            WebUIBridge.VerifyOugaProductBinding(BootloaderPackage, "Casablanca", true, "(product: )"));
         Assert.Throws<InvalidOperationException>(() =>
-            WebUIWindow.VerifyOugaProductBinding(BootloaderPackage, "Casablanca", true, "getvar:product not found"));
+            WebUIBridge.VerifyOugaProductBinding(BootloaderPackage, "Casablanca", true, "getvar:product not found"));
     }
 
     [Fact]
     public void MatchingProduct_Passes()
     {
-        WebUIWindow.VerifyOugaProductBinding(BootloaderPackage, "Casablanca", true, "product: Casablanca");
+        WebUIBridge.VerifyOugaProductBinding(BootloaderPackage, "Casablanca", true, "product: Casablanca");
     }
 
     [Fact]
     public void BootloaderPackage_MissingField_RejectedAtPreDeviceCheck()
     {
         Assert.Throws<InvalidOperationException>(() =>
-            WebUIWindow.ValidateOugaExpectedProduct(BootloaderPackage, ""));
+            WebUIBridge.ValidateOugaExpectedProduct(BootloaderPackage, ""));
     }
 
     [Theory]
@@ -80,7 +81,7 @@ public sealed class OugaProductBindingTests
     public void CaseInsensitiveVariant_Passes(string expected, string device)
     {
         var raw = $"product: {device}";
-        WebUIWindow.VerifyOugaProductBinding(BootloaderPackage, expected, true, raw);
+        WebUIBridge.VerifyOugaProductBinding(BootloaderPackage, expected, true, raw);
     }
 
     [Fact]
@@ -88,8 +89,8 @@ public sealed class OugaProductBindingTests
     {
         // No boot-chain partition: product binding is waived by design; an absent field must
         // not reject the data-only package.
-        WebUIWindow.ValidateOugaExpectedProduct(DataOnlyPackage, null);
-        WebUIWindow.VerifyOugaProductBinding(DataOnlyPackage, null, true, "product: whatever");
+        WebUIBridge.ValidateOugaExpectedProduct(DataOnlyPackage, null);
+        WebUIBridge.VerifyOugaProductBinding(DataOnlyPackage, null, true, "product: whatever");
     }
 
     [Theory]
@@ -106,27 +107,27 @@ public sealed class OugaProductBindingTests
     public void BootChainAndSystemImages_RequireProductBinding(string partition)
     {
         var package = new List<string> { partition };
-        Assert.True(WebUIWindow.OugaPackageRequiresProductBinding(package));
+        Assert.True(WebUIBridge.OugaPackageRequiresProductBinding(package));
         Assert.Throws<InvalidOperationException>(() =>
-            WebUIWindow.ValidateOugaExpectedProduct(package, null));
+            WebUIBridge.ValidateOugaExpectedProduct(package, null));
         Assert.Throws<InvalidOperationException>(() =>
-            WebUIWindow.VerifyOugaProductBinding(package, null, true, "product: whatever"));
+            WebUIBridge.VerifyOugaProductBinding(package, null, true, "product: whatever"));
     }
 
     [Fact]
     public void BootChainPackage_WithoutExpectedProduct_RejectedAtPreDeviceCheck()
     {
         Assert.Throws<InvalidOperationException>(() =>
-            WebUIWindow.ValidateOugaExpectedProduct(BootChainPackage, ""));
+            WebUIBridge.ValidateOugaExpectedProduct(BootChainPackage, ""));
     }
 
     [Fact]
     public void SlotSuffix_BootloaderPartition_StillRequiresBinding()
     {
         var slotSuffixed = new List<string> { "abl_a", "xbl_b" };
-        Assert.True(WebUIWindow.OugaPackageRequiresProductBinding(slotSuffixed));
+        Assert.True(WebUIBridge.OugaPackageRequiresProductBinding(slotSuffixed));
         Assert.Throws<InvalidOperationException>(() =>
-            WebUIWindow.ValidateOugaExpectedProduct(slotSuffixed, null));
+            WebUIBridge.ValidateOugaExpectedProduct(slotSuffixed, null));
     }
 
     private static readonly Dictionary<string, ulong> EmptyCapacities = new();
@@ -140,20 +141,20 @@ public sealed class OugaProductBindingTests
     public void EmptyCapacityTable_BootTarget_Rejected()
     {
         Assert.Throws<InvalidOperationException>(() =>
-            WebUIWindow.ValidateOugaCapacityTable(BootloaderPackage, EmptyCapacities));
+            WebUIBridge.ValidateOugaCapacityTable(BootloaderPackage, EmptyCapacities));
     }
 
     [Fact]
     public void EmptyCapacityTable_DataOnlyTarget_IsWaivedExplicitly()
     {
         // Data-only package: the gate must not reject; the caller logs the waived scope.
-        WebUIWindow.ValidateOugaCapacityTable(DataOnlyPackage, EmptyCapacities);
+        WebUIBridge.ValidateOugaCapacityTable(DataOnlyPackage, EmptyCapacities);
     }
 
     [Fact]
     public void PopulatedCapacityTable_DoesNotReject()
     {
-        WebUIWindow.ValidateOugaCapacityTable(BootloaderPackage, WithCapacities);
+        WebUIBridge.ValidateOugaCapacityTable(BootloaderPackage, WithCapacities);
     }
 
     [Fact]
@@ -173,14 +174,14 @@ public sealed class OugaProductBindingTests
             .Where(n => !evaluation.SkippedPartitions.Contains(n, StringComparer.OrdinalIgnoreCase))
             .ToList();
         Assert.DoesNotContain("persist", remaining, StringComparer.OrdinalIgnoreCase);
-        WebUIWindow.ValidateOugaCapacityTable(remaining, EmptyCapacities);
+        WebUIBridge.ValidateOugaCapacityTable(remaining, EmptyCapacities);
     }
 
     [Fact]
     public void EmptyCapacityTable_SuperTarget_IsRejected()
     {
         Assert.Throws<InvalidOperationException>(() =>
-            WebUIWindow.ValidateOugaCapacityTable(new List<string> { "super" }, EmptyCapacities));
+            WebUIBridge.ValidateOugaCapacityTable(new List<string> { "super" }, EmptyCapacities));
     }
 
     [Fact]
@@ -202,6 +203,6 @@ public sealed class OugaProductBindingTests
         // Defense-in-depth: if a protected partition somehow survives the skip filter,
         // the empty-table gate rejects it instead of flashing it.
         Assert.Throws<InvalidOperationException>(() =>
-            WebUIWindow.ValidateOugaCapacityTable(new List<string> { "persist" }, EmptyCapacities));
+            WebUIBridge.ValidateOugaCapacityTable(new List<string> { "persist" }, EmptyCapacities));
     }
 }

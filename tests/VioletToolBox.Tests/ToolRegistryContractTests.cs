@@ -5,6 +5,7 @@ using System.Text.Json;
 using WpfApp1.MCP;
 using Xunit;
 
+using VioletToolBox.Bridge;
 namespace VioletToolBox.Tests;
 
 public sealed class ToolRegistryContractTests
@@ -25,7 +26,7 @@ public sealed class ToolRegistryContractTests
     [Fact]
     public void RegistryExposesExpectedToolCount()
     {
-        Assert.Equal(145, ToolRegistry.Tools.Count);
+        Assert.Equal(148, ToolRegistry.Tools.Count);
     }
 
     private static readonly string[] UiOnlyBridgeRoutes =
@@ -42,7 +43,7 @@ public sealed class ToolRegistryContractTests
         while (dir != null && !File.Exists(Path.Combine(dir.FullName, "VioletToolBox.sln")))
             dir = dir.Parent;
         string root = dir?.FullName ?? throw new DirectoryNotFoundException("repository root not found");
-        string windowSource = File.ReadAllText(Path.Combine(root, "src", "WebUIWindow.xaml.cs"));
+        string windowSource = File.ReadAllText(Path.Combine(root, "src", "Bridge", "WebUIBridge.Device.cs"));
         var routes = System.Text.RegularExpressions.Regex
             .Matches(windowSource, "\"([A-Za-z][A-Za-z0-9]*\\.[A-Za-z0-9.]+)\"\\s*=>")
             .Select(m => m.Groups[1].Value)
@@ -64,6 +65,20 @@ public sealed class ToolRegistryContractTests
             using var doc = JsonDocument.Parse(tool.InputSchema);
             Assert.Equal("object", doc.RootElement.GetProperty("type").GetString());
         }
+    }
+
+    [Fact]
+    public void DeviceSelectSchemaAcceptsOptionalTransportPool()
+    {
+        var tool = ToolRegistry.Tools.Single(t => t.Name == "device_select");
+        using var doc = JsonDocument.Parse(tool.InputSchema);
+        var root = doc.RootElement;
+        var properties = root.GetProperty("properties");
+        Assert.Equal(AdbFastbootModes,
+            properties.GetProperty("transport").GetProperty("enum").EnumerateArray().Select(x => x.GetString()).ToArray());
+        var required = root.GetProperty("required").EnumerateArray().Select(x => x.GetString()).ToArray();
+        Assert.Equal("serial", Assert.Single(required));
+        Assert.False(root.GetProperty("additionalProperties").GetBoolean());
     }
 
     [Theory]
@@ -114,7 +129,7 @@ public sealed class ToolRegistryContractTests
     //
     // The map below records the TOP-LEVEL argument keys each registered tool's
     // bridge handler actually reads. Provenance:
-    //   dispatch : src/WebUIWindow.xaml.cs -> InvokeBridgeAsync switch
+    //   dispatch : src/WebUIBridge.xaml.cs -> InvokeBridgeAsync switch
     //   handlers : src/Bridge/WebUIBridge.*.cs (Str / Bool / Int / Long /
     //              BoolArgOrOptions / TryGetProperty array and scalar reads)
     //
@@ -138,13 +153,16 @@ public sealed class ToolRegistryContractTests
             ["device_status"] = Array.Empty<string>(),
             ["device_reboot"] = new[] { "mode" },
             ["device_list"] = Array.Empty<string>(),
-            ["device_select"] = new[] { "serial" },
+            ["device_select"] = new[] { "serial", "transport" },
             ["device_extra_reboot"] = new[] { "mode", "confirm" },
             ["device_switch_slot"] = new[] { "confirm" },
             ["device_wireless_connect"] = new[] { "endpoint" },
             ["notice_fetch"] = Array.Empty<string>(),
             ["downgrade_package_metadata"] = new[] { "url" },
             ["tool_paths"] = Array.Empty<string>(),
+            ["tool_statuses"] = Array.Empty<string>(),
+            ["tool_install"] = new[] { "name" },
+            ["tool_install_cancel"] = Array.Empty<string>(),
             ["open_external_url"] = new[] { "url" },
             ["exec_command"] = new[] { "cmd", "args", "cwd", "confirm" },
             ["rom_list_series"] = new[] { "packageType", "brand" },

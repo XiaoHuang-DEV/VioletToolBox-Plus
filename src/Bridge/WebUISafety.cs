@@ -6,8 +6,9 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using OplusEdlTool.Services;
 using VioletToolBox.Core;
+using VioletToolBox.Core.Platform;
 
-namespace WpfApp1
+namespace VioletToolBox.Bridge
 {
     /// <summary>
     /// Safety gates for destructive operations (preventing device damage):
@@ -21,7 +22,7 @@ namespace WpfApp1
     ///  - CONFIRM group (regular data partitions such as userdata / metadata / frp): both erase and write require confirm-field validation.
     ///  - Partitions not listed: treat as critical and reject — the tool must never touch an unrecognized partition.
     /// </summary>
-    public partial class WebUIWindow
+    public partial class WebUIBridge
     {
         // Any erase/write rejected (touching it bricks the device / requires professional recovery)
         private static readonly HashSet<string> CriticalPartitionsBlock = new(StringComparer.OrdinalIgnoreCase)
@@ -63,6 +64,100 @@ namespace WpfApp1
         {
             "adb.exe", "fastboot.exe", "taskkill.exe", "explorer.exe"
         };
+
+        // The same tools ship without the Windows suffix on macOS and Linux. Comparisons stay on
+        // base names there so the allow-list keeps its original members on every platform.
+        private static readonly HashSet<string> AllowedExecutableBaseNames = new(
+            AllowedExecutables.Select(entry => Path.GetFileNameWithoutExtension(entry)),
+            StringComparer.OrdinalIgnoreCase);
+
+        /// <summary>True when the file name (with or without the platform suffix) is allow-listed.</summary>
+        internal static bool IsAllowedExecutable(string fileName)
+        {
+            if (string.IsNullOrWhiteSpace(fileName))
+            {
+                return false;
+            }
+
+            if (AllowedExecutables.Contains(fileName))
+            {
+                return true;
+            }
+
+            return !PlatformInfo.IsWindows &&
+                   AllowedExecutableBaseNames.Contains(Path.GetFileNameWithoutExtension(fileName));
+        }
+
+        internal static string ResolveAllowedExecutable(
+            string file,
+            string? baseDirectory = null,
+            string? localToolsDirectory = null)
+        {
+            if (string.IsNullOrWhiteSpace(file))
+                throw new InvalidOperationException("缺少可执行文件名");
+
+            var name = Path.GetFileName(file);
+            if (!IsAllowedExecutable(name))
+                throw new InvalidOperationException($"不允许执行该程序: {name}");
+
+            if (PlatformInfo.IsWindows && name.Equals("explorer.exe", StringComparison.OrdinalIgnoreCase))
+            {
+                var explorer = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe");
+                if (File.Exists(explorer)) return explorer;
+            }
+
+            if (PlatformInfo.IsWindows && name.Equals("taskkill.exe", StringComparison.OrdinalIgnoreCase))
+            {
+                var taskkill = Path.Combine(Environment.SystemDirectory, "taskkill.exe");
+                if (File.Exists(taskkill)) return taskkill;
+            }
+
+            // Non-Windows hosts reveal a directory through the system opener; the argument
+            // guard accepts the same single existing directory as for explorer.exe.
+            if (!PlatformInfo.IsWindows && Path.GetFileNameWithoutExtension(name).Equals("explorer", StringComparison.OrdinalIgnoreCase))
+            {
+                var opener = PlatformInfo.IsMacOS ? "/usr/bin/open" : "/usr/bin/xdg-open";
+                if (File.Exists(opener)) return opener;
+                throw new InvalidOperationException("系统缺少 open / xdg-open，无法打开目录");
+            }
+
+            var full = Path.IsPathRooted(file)
+                ? Path.GetFullPath(file)
+                : Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, file));
+
+            // Fetched or self-built adb/fastboot live in the provisioner cache or the user
+            // drop-in folder, outside the application directory. Only the exact path the
+            // resolver reports for an allow-listed tool name is accepted from there.
+            if (!PlatformInfo.IsWindows && IsResolvedToolPath(full, baseDirectory, localToolsDirectory))
+                return full;
+
+            var baseDir = Path.GetFullPath(AppContext.BaseDirectory);
+            var baseWithSeparator = baseDir.EndsWith(Path.DirectorySeparatorChar)
+                ? baseDir
+                : baseDir + Path.DirectorySeparatorChar;
+
+            if (!full.StartsWith(baseWithSeparator, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException($"可执行文件必须位于程序目录内: {file}");
+            if (!File.Exists(full))
+                throw new InvalidOperationException($"可执行文件不存在: {file}");
+
+            return full;
+        }
+
+        private static bool IsResolvedToolPath(string fullPath, string? baseDirectory, string? localToolsDirectory)
+        {
+            var baseName = Path.GetFileNameWithoutExtension(fullPath);
+            if (!AllowedExecutableBaseNames.Contains(baseName))
+                return false;
+
+            var logicalName = baseName.ToLowerInvariant();
+            if (!ToolNames.All.Contains(logicalName, StringComparer.Ordinal))
+                return false;
+
+            var resolved = ToolResolver.Resolve(logicalName, baseDirectory, localToolsDirectory);
+            return resolved.Found &&
+                   string.Equals(Path.GetFullPath(resolved.FullPath!), fullPath, StringComparison.Ordinal);
+        }
 
         // Raw adb install/restore verbs are never allowed through cmd.exec: the dedicated
         // bridge entry owns the APK extension check, local file validation, and confirm word.
@@ -165,17 +260,25 @@ namespace WpfApp1
         }
 
         /// <summary>
-        /// Normalize a 9008 COM port before it is interpolated into a command line. Only COM1..COM999
-        /// is accepted; this prevents quote/space/metacharacter injection into fh_loader/QSaharaServer.
+        /// Normalize an EDL port identifier before it is interpolated into a command line.
+        /// Windows accepts COM1..COM999; non-Windows native transport accepts the USB alias
+        /// (or USB1..USB999) returned by the libusb scanner.
         /// </summary>
         internal static string NormalizeEdlPort(string? port)
         {
             var trimmed = (port ?? "").Trim();
             var match = Regex.Match(trimmed, @"^COM(?<n>[1-9]\d{0,2})$",
                 RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
-            if (!match.Success)
-                throw new InvalidOperationException("9008 端口格式非法：只允许 COM1 到 COM999");
-            return "COM" + match.Groups["n"].Value;
+            if (match.Success)
+                return "COM" + match.Groups["n"].Value;
+            if (!PlatformInfo.IsWindows)
+            {
+                var usb = Regex.Match(trimmed, @"^USB(?<n>[1-9]\d{0,2})?$",
+                    RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+                if (usb.Success)
+                    return usb.Groups["n"].Success ? "USB" + usb.Groups["n"].Value : "USB";
+            }
+            throw new InvalidOperationException("9008 端口格式非法：只允许 COM1 到 COM999");
         }
 
         /// <summary>Validate an Android package name before it is passed to a device shell.</summary>
@@ -325,7 +428,9 @@ namespace WpfApp1
                 return;
             }
 
-            if (name.Equals("explorer", StringComparison.OrdinalIgnoreCase))
+            if (name.Equals("explorer", StringComparison.OrdinalIgnoreCase) ||
+                (!PlatformInfo.IsWindows && (name.Equals("open", StringComparison.OrdinalIgnoreCase) ||
+                                            name.Equals("xdg-open", StringComparison.OrdinalIgnoreCase))))
             {
                 GuardExplorerArguments(arguments);
                 return;

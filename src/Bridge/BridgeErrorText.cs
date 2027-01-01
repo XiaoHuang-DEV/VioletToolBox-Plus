@@ -2,13 +2,13 @@ using System;
 using System.Linq;
 using System.Text.RegularExpressions;
 
-namespace WpfApp1
+namespace VioletToolBox.Bridge
 {
     /// <summary>
     /// Redacts absolute machine paths, executable names, and stack trace details before
     /// an error message leaves the bridge. The full exception text stays in the local log only.
     /// </summary>
-    internal static class BridgeErrorText
+    public static class BridgeErrorText
     {
         private static readonly Regex StackFrame = new(@"\s*at\s+[^\r\n]*", RegexOptions.Compiled);
         private static readonly Regex StackTraceHeader = new(@"StackTrace[:\s]*", RegexOptions.Compiled);

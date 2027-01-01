@@ -53,7 +53,39 @@ dotnet publish src/VioletToolBox.csproj -c Release -r win-x64 --self-contained t
 WINEPREFIX=<wine-prefix> wine64 'C:\\InnoSetup6\\ISCC.exe' '<repo>\\installer\\VioletToolBox.iss'
 ```
 
-清理与断言以 `installer/build-installer.ps1` 为准，两侧必须保持同一套规则；不提供额外的发布脚本，避免规则出现第二份实现。
+清理与断言以 `installer/build-installer.ps1` 为准，Windows 侧不提供第二份实现。MacOS 的 `.app` 组装是独立目标，规则见下节。
+
+## MacOS
+
+```bash
+bash scripts/macos/package-macos.sh --publish-dir dist/publish-osx-arm64
+```
+
+- 输入是 `dotnet publish -r osx-arm64` 的输出，脚本只重排目录，不构建、不下载二进制
+- 产出 `dist/macos/VioletToolBox.app` 与 `VioletToolBox-<版本>-arm64.dmg`，并执行 ad-hoc 签名
+- 非 MacOS 主机跳过 `codesign`、`hdiutil` 与 `plutil` 校验；`--dry-run` 只组装到临时目录并打印产物树
+- 发布目录含 `src`、`frontend`、`tests`、`docs`、`installer`、`node_modules`、`vendor` 等条目时脚本直接报错；只有 `VioletToolBox.exe` 的 Windows 产物同样被拒绝
+- 图标取自 `assets/logo2.icns`，与 Windows 图标同源
+- 未签名应用首版靠右键打开运行，具体步骤见 `scripts/macos/README.md`
+
+### 签名与公证
+
+默认是 ad-hoc 签名，只保证本机可执行。对外分发需要 Developer ID：
+
+```bash
+export MACOS_SIGN_IDENTITY="Developer ID Application: 名称 (TEAMID)"
+export MACOS_TEAM_ID="TEAMID"
+export MACOS_NOTARY_APPLE_ID="apple-id@example.com"
+export MACOS_NOTARY_PASSWORD="应用专用密码"
+bash scripts/macos/package-macos.sh --sign-identity "$MACOS_SIGN_IDENTITY" --notarize
+```
+
+- `--sign-identity` 走硬化运行时签名，附 `scripts/macos/entitlements.plist`（允许加载随包的 libusb 并声明 USB 访问），签名后用 `codesign --verify --deep --strict` 复核
+- `--notarize` 先打成 zip 提交 `notarytool`，等待结果后给 `.app` 与 DMG 分别 stapler
+- 身份不在钥匙串时脚本直接失败并给出身份名，不静默降级成 ad-hoc
+- 凭据只从环境变量读取，不写入仓库、不写入 bundle；CI 用同名 Secrets：`MACOS_CERTIFICATE_P12`（base64 的 .p12）、`MACOS_CERTIFICATE_PASSWORD`、`MACOS_SIGN_IDENTITY`、`MACOS_TEAM_ID`、`MACOS_NOTARY_APPLE_ID`、`MACOS_NOTARY_PASSWORD`
+
+当前状态：项目没有 Developer ID 证书，签名与公证链路只完成参数、entitlements 与文档，实际签名产物未生成，签发前需要在持有证书的机器上跑一次上述命令确认
 
 ## 发布验收
 

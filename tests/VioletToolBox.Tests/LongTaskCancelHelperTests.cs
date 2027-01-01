@@ -1,4 +1,5 @@
 using System.Threading;
+using VioletToolBox.Bridge;
 using WpfApp1;
 using Xunit;
 

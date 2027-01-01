@@ -39,6 +39,8 @@ const LONG_OPS = new Set([
   "edl.flashPreflight",
   "edl.cloudLoaders",
   "edl.cloudDownload",
+  // Downloads, verifies and extracts a runtime tool archive.
+  "tool.install",
   "edl.readTable",
   "edl.backupPartitions",
   "edl.flashSelected",
@@ -123,16 +125,87 @@ type WebviewHost = {
   addEventListener: (t: string, h: (e: { data: unknown }) => void) => void;
 };
 
-function webview(): WebviewHost | undefined {
+type BridgeWindow = Window & {
+  chrome?: { webview?: WebviewHost };
+  invokeCSharpAction?: (payload: string) => void;
+  __violetBridgeInstalled?: boolean;
+  __violetDispatch?: (envelope: unknown) => void;
+};
+
+function hostWindow(): BridgeWindow | undefined {
   if (typeof window === "undefined") return undefined;
-  return (window as unknown as { chrome?: { webview?: WebviewHost } }).chrome?.webview;
+  return window as BridgeWindow;
+}
+
+function webview(): WebviewHost | undefined {
+  const w = hostWindow();
+  const host = w?.chrome?.webview;
+  if (!w || !host || typeof host.postMessage !== "function") return undefined;
+  return host;
 }
 
 function postToHost(msg: unknown) {
   const wv = webview();
-  if (wv) wv.postMessage(msg);
-  else console.warn("[bridge] WebView2 host not available", msg);
+  if (!wv) {
+    console.warn("[bridge] WebView host not available", msg);
+    return;
+  }
+  wv.postMessage(msg);
 }
+
+function handleHostMessage(data: unknown): void {
+  const msg = data as BridgeEnvelope | null | undefined;
+  if (!msg) return;
+  if (typeof msg.id === "number" && pending.has(msg.id)) {
+    const p = pending.get(msg.id)!;
+    pending.delete(msg.id);
+    if (msg.ok) p.resolve(msg.data);
+    else p.reject(new Error(msg.error || "host error"));
+    return;
+  }
+  if (msg.type === "event") {
+    eventListeners.forEach((h) => h(msg));
+  }
+}
+
+/**
+ * Installs the host bridge as soon as the bundle loads. WebView2 already exposes
+ * window.chrome.webview at document start; WKWebView only injects the global
+ * invokeCSharpAction function at document start and its post-navigation shim
+ * would arrive after top-level module code has already registered requests.
+ * Registering here covers both hosts and keeps the native WebView2 contract.
+ */
+function installHostBridge(): void {
+  const w = hostWindow();
+  if (!w || w.__violetBridgeInstalled) return;
+
+  const native = w.chrome?.webview;
+  if (native && typeof native.postMessage === "function") {
+    // WebView2 exposes the complete chrome.webview contract natively.
+    w.__violetBridgeInstalled = true;
+    return;
+  }
+  if (typeof w.invokeCSharpAction !== "function") return;
+
+  const listeners = new Set<(event: { data: unknown }) => void>();
+  const host: WebviewHost = {
+    postMessage: (message: unknown) => {
+      w.invokeCSharpAction!(JSON.stringify(message));
+    },
+    addEventListener: (type: string, handler: (event: { data: unknown }) => void) => {
+      if (type === "message") listeners.add(handler);
+    },
+  };
+
+  w.chrome = w.chrome ?? {};
+  w.chrome.webview = host;
+  w.__violetDispatch = (envelope: unknown) => {
+    listeners.forEach((listener) => listener({ data: envelope }));
+  };
+  w.__violetBridgeInstalled = true;
+}
+
+installHostBridge();
 
 export function invoke<T = unknown>(method: string, args?: unknown): Promise<T> {
   return new Promise<T>((resolve, reject) => {
@@ -171,17 +244,6 @@ export function isBridgeAvailable(): boolean {
 const host = webview();
 if (host) {
   host.addEventListener("message", (e: { data: unknown }) => {
-    const msg = e.data as BridgeEnvelope;
-    if (!msg) return;
-    if (typeof msg.id === "number" && pending.has(msg.id)) {
-      const p = pending.get(msg.id)!;
-      pending.delete(msg.id);
-      if (msg.ok) p.resolve(msg.data);
-      else p.reject(new Error(msg.error || "host error"));
-      return;
-    }
-    if (msg.type === "event") {
-      eventListeners.forEach((h) => h(msg));
-    }
+    handleHostMessage(e.data);
   });
 }

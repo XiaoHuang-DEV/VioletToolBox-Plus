@@ -1,6 +1,6 @@
 using System.Text;
 
-namespace WpfApp1
+namespace VioletToolBox.Bridge
 {
     /// <summary>
     /// Minimal RFC 6350 vCard 3.0 formatter with proper value escaping for

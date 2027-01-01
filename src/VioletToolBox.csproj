@@ -39,11 +39,7 @@
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
       <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
     </Content>
-    <!-- Embedded so the Agent page export still works after the installer prunes standalone .md files. -->
-    <EmbeddedResource Include="..\skills\violet-toolbox-flash\SKILL.md" LogicalName="VioletToolBox.Skill.SKILL.md" />
-    <EmbeddedResource Include="..\skills\violet-toolbox-flash\references\tools.md" LogicalName="VioletToolBox.Skill.references_tools.md" />
-    <EmbeddedResource Include="..\skills\violet-toolbox-flash\references\workflows.md" LogicalName="VioletToolBox.Skill.references_workflows.md" />
-    <EmbeddedResource Include="..\skills\violet-toolbox-flash\references\confirm-words.md" LogicalName="VioletToolBox.Skill.references_confirm-words.md" />
+    <!-- The skill files are embedded by VioletToolBox.Core, which owns the export route. -->
     <!-- Optional proprietary OTA package; not redistributed with the repository. -->
     <Content Include="..\vendor\runtime\OTA_113.apk" Link="OTA_113.apk" Condition="Exists('..\vendor\runtime\OTA_113.apk')">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
@@ -90,10 +86,6 @@
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
       <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
     </Content>
-    <Content Include="..\vendor\runtime\GKIPatch.bat" Link="GKIPatch.bat">
-      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
-      <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
-    </Content>
     <!-- Optional 7-Zip drop-in; the runtime probes bin\7z.exe before falling back to SharpCompress. -->
     <Content Include="..\vendor\7z\7z.exe" Link="bin\7z.exe" Condition="Exists('..\vendor\7z\7z.exe')">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
@@ -115,46 +107,32 @@
 
   <ItemGroup>
     <ProjectReference Include="PayloadDumper\PayloadDumper.csproj" />
+    <ProjectReference Include="VioletToolBox.Core\VioletToolBox.Core.csproj" />
   </ItemGroup>
 
   <!-- React frontend build: sources live in ..\frontend, artifacts go to ..\dist\webui. -->
+
+  <!-- Frontend build and WebUIDist copy are shared with the Avalonia host. -->
+  <Import Project="HostWebUI.targets" />
+
+
+  <!-- The cross-platform business layer (business logic, bridge, MCP host) lives in
+       VioletToolBox.Core and is consumed as a project reference; compiling it here as well
+       would duplicate every type. -->
   <ItemGroup>
-    <WebUISource Include="..\frontend\src\**\*" />
-    <WebUISource Include="..\frontend\package.json" />
-    <WebUISource Include="..\frontend\package-lock.json" />
-    <WebUISource Include="..\frontend\vite.config.*" />
-    <WebUISource Include="..\frontend\tsconfig*.json" />
-    <WebUISource Include="..\frontend\index.html" />
-    <WebUISource Include="..\skills\violet-toolbox-flash\**\*.md" />
-  </ItemGroup>
-
-  <Target Name="BuildWebUI" BeforeTargets="Build"
-          Condition="'$(DesignTimeBuild)' != 'true'"
-          Inputs="@(WebUISource)"
-          Outputs="$(MSBuildProjectDirectory)\..\dist\webui\index.html">
-    <Exec Command="npm ci" WorkingDirectory="$(MSBuildProjectDirectory)\..\frontend"
-          Condition="!Exists('$(MSBuildProjectDirectory)\..\frontend\node_modules')" />
-    <Exec Command="npm run build" WorkingDirectory="$(MSBuildProjectDirectory)\..\frontend" />
-  </Target>
-
-  <!-- Copy the frontend build into WebUIDist\ for both build and publish output. -->
-  <Target Name="CopyWebUI" AfterTargets="Build">
-    <ItemGroup>
-      <_WebUiFiles Include="$(MSBuildProjectDirectory)\..\dist\webui\**\*" />
-    </ItemGroup>
-    <RemoveDir Directories="$(OutDir)WebUIDist" />
-    <Copy SourceFiles="@(_WebUiFiles)" DestinationFiles="@(_WebUiFiles->'$(OutDir)WebUIDist\%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" />
-  </Target>
-
-  <Target Name="CopyWebUIToPublish" AfterTargets="Publish">
-    <ItemGroup>
-      <_WebUiPublishFiles Include="$(MSBuildProjectDirectory)\..\dist\webui\**\*" />
-    </ItemGroup>
-    <RemoveDir Directories="$(PublishDir)WebUIDist" />
-    <Copy SourceFiles="@(_WebUiPublishFiles)" DestinationFiles="@(_WebUiPublishFiles->'$(PublishDir)WebUIDist\%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" />
-  </Target>
-
-  <ItemGroup>
+    <Compile Remove="VioletToolBox.Core\**\*.cs" />
+    <Compile Remove="VioletToolBox.Desktop\**\*.cs" />
+    <Compile Remove="Bridge\**\*.cs" />
+    <Compile Remove="Core\**\*.cs" />
+    <Compile Remove="EdlCore\**\*.cs" />
+    <Compile Remove="EdlVersionInfo\**\*.cs" />
+    <Compile Remove="MCP\**\*.cs" />
+    <Compile Remove="Ouga\**\*.cs" />
+    <Compile Remove="Patch\**\*.cs" />
+    <Compile Remove="Rom\**\*.cs" />
+    <Compile Remove="Services\**\*.cs" />
+    <Compile Remove="SuperRepair\**\*.cs" />
+    <Compile Remove="Avb\**\*.cs" />
     <Compile Remove="PayloadDumper\**\*.cs" />
     <Page Remove="PayloadDumper\**\*.xaml" />
     <ApplicationDefinition Remove="PayloadDumper\**\*.xaml" />

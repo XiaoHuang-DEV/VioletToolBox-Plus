@@ -2,11 +2,21 @@
 
 # VioletToolBox-Plus
 
+[![Release](https://img.shields.io/github/v/release/XiaoHuang-DEV/VioletToolBox-Plus?label=Release)](https://github.com/XiaoHuang-DEV/VioletToolBox-Plus/releases)
+[![License: GPL-3.0](https://img.shields.io/badge/License-GPL--3.0-blue.svg)](LICENSE)
+![Platform](https://img.shields.io/badge/Platform-Windows%2010%2F11%20%7C%20MacOS%2012%2B-2ea44f)
+[![Stars](https://img.shields.io/github/stars/XiaoHuang-DEV/VioletToolBox-Plus?label=Stars)](https://github.com/XiaoHuang-DEV/VioletToolBox-Plus/stargazers)
+
+> [!WARNING]
+> **当前项目仍处于不稳定阶段，可能出现导致设备故障的风险，在使用之前请自行了解风险后再使用**
+>
+> 刷写、分区表修改、GPT / Super 写入、AVB 重签与 EDL 操作可能导致设备无法开机、数据丢失或硬件损坏；使用前请阅读[安全边界](#安全边界)与[设备写入安全](docs/DEVICE-SAFETY.md)，确认机型、固件版本与槽位匹配，并提前备份重要数据
+
 ## 项目简介
 
-Windows 10/11 x64 平台的 Android 设备刷写与维修工具，集成 Fastboot、ADB、TWRP、高通 EDL 9008、OFP/OPS/Payload 解包、Super 修复、模块安装、投屏与 MCP 接入；界面支持简体中文、English、日本語切换，语言选择保存于本地配置
+Windows 10/11 x64 与 MacOS 12 及以上（Apple 芯片）平台的 Android 设备刷写与维修工具，集成 Fastboot、ADB、TWRP、高通 EDL 9008、OFP/OPS/Payload 解包、Super 修复、模块安装、投屏与 MCP 接入；界面支持简体中文、English、日本語切换，语言选择保存于本地配置
 
-当前版本：4.1.0
+当前版本：4.2.0
 
 ## 项目来源
 
@@ -15,7 +25,7 @@ VioletToolBox-Plus 为 [Smart-Paocai/VioletToolBox](https://github.com/Smart-Pao
 ## 相对原项目的主要改进
 
 - 集成 MCP stdio 服务，将设备操作封装为受控工具，支持接入兼容 MCP 的 Agent 客户端
-- 采用 WPF 宿主与 WebView2/React 界面，页面通过 Bridge 统一调用，提供一致的交互与状态反馈
+- Windows 采用 WPF 宿主与 WebView2，MacOS 采用 Avalonia 宿主与 WKWebView，两平台共用 React 界面与同一套 Bridge，提供一致的交互与状态反馈
 - 发布形式由便携包调整为 Windows 安装应用，提供安装向导、开始菜单与桌面快捷方式及卸载入口
 - 刷写链路增加独立安全门禁：关键分区与未知分区默认拒绝，破坏性操作采用界面与程序双重确认，写入前重读分区表并核对序列号
 
@@ -39,7 +49,7 @@ VioletToolBox-Plus 为 [Smart-Paocai/VioletToolBox](https://github.com/Smart-Pao
 
 ## 下载与安装
 
-从 [GitHub Releases](https://github.com/XiaoHuang-DEV/VioletToolBox-Plus/releases) 下载最新安装包，文件名格式为 `VioletToolBox-<版本>-x64-Setup.exe`；发行页同时提供 `SHA256SUMS.txt`，覆盖安装包与随包文件，可通过 `certutil -hashfile` 或 `sha256sum` 校验
+从 [GitHub Releases](https://github.com/XiaoHuang-DEV/VioletToolBox-Plus/releases) 下载 Windows 安装包，文件名格式为 `VioletToolBox-<版本>-x64-Setup.exe`；MacOS 版本在 Apple 芯片的 MacOS 主机执行 `scripts/macos/package-macos.sh` 构建，产物为 `VioletToolBox.app` 与 `VioletToolBox-<版本>-arm64.dmg`；发行页提供对应包的 `SHA256SUMS.txt` 时，可通过 `certutil -hashfile` 或 `sha256sum` 校验
 
 ### 运行环境
 
@@ -47,12 +57,14 @@ VioletToolBox-Plus 为 [Smart-Paocai/VioletToolBox](https://github.com/Smart-Pao
 - Microsoft Edge WebView2 Runtime
 - 高通 9008 驱动按机型自备
 - 高通专有工具：`fh_loader.exe`、`QSaharaServer.exe` 放入安装目录 `Tools\`，用于 EDL 功能；`Neko.exe`、`NDM.exe` 放入 `exe\`，用于下载专区；安装包不随附上述工具，缺失时界面提示安装可能不完整
+- MacOS 12 及以上，Apple 芯片；应用包内置 .NET 运行时与 libusb，adb、fastboot、scrcpy、ksud 可在界面中按需下载，kptools 与 magiskboot 需使用 `scripts/macos/build-roottools.sh` 自建后放入用户工具目录
 - 安装包内置 .NET 运行时；从源码运行需要 .NET 10 SDK 与 Node.js 22
 
 ### 发布包范围
 
 - 发布包仅包含程序运行所需文件，不包含源码、文档、测试、构建缓存或仓库元数据
 - 固件与 ROM 不在仓库或安装包内提供
+- MacOS 包不包含 Windows 可执行文件、批处理脚本与仅限 Windows 的专有工具
 
 ## 安全边界
 
@@ -62,7 +74,7 @@ VioletToolBox-Plus 为 [Smart-Paocai/VioletToolBox](https://github.com/Smart-Pao
 - 拒绝擦除 `persist`、`sns`、`secdata`，拒绝格式化 LUN0
 - 破坏性操作需输入确认词，程序提交前再次校验
 - 欧加 EDL 进入 Firehose 必须同时提供编程器、摘要与签名文件
-- EDL 的 `patch*.xml` 由 `fh_loader` 直接执行，未逐条做语义校验；仅使用原厂包
+- Windows 版 EDL 的 `patch*.xml` 由 `fh_loader` 直接执行，未逐条做语义校验；仅使用原厂包
 
 刷机存在风险，操作前请备份数据，并确认固件、机型与设备状态匹配
 
@@ -92,9 +104,9 @@ npm run build
 pwsh -ExecutionPolicy Bypass -File installer\build-installer.ps1
 ```
 
-输出 `dist\installer\VioletToolBox-4.1.0-x64-Setup.exe`；打包脚本仅读取 `dist\publish` 发布目录，不从仓库根目录取文件；发布前清理 PDB、XML、源码、项目文件、多架构运行时、非中文语言资源与未使用的 vendor 脚本，并校验发布目录中不存在仓库目录或构建缓存
+输出 `dist\installer\VioletToolBox-4.2.0-x64-Setup.exe`；打包脚本仅读取 `dist\publish` 发布目录，不从仓库根目录取文件；发布前清理 PDB、XML、源码、项目文件、多架构运行时、非中文语言资源与未使用的 vendor 脚本，并校验发布目录中不存在仓库目录或构建缓存
 
-发布包规则与验收步骤见 [docs/PACKAGING.md](docs/PACKAGING.md)
+MacOS 打包执行 `bash scripts/macos/package-macos.sh`，产物位于 `dist/macos/`；发布包规则与验收步骤见 [docs/PACKAGING.md](docs/PACKAGING.md)
 
 ## 文档
 

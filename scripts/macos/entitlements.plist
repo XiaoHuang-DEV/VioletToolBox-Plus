@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Entitlements for the Developer ID build. Only what the bundle actually needs:
+
+  - disable-library-validation: the bundle ships its own libusb (LGPL-2.1) in
+    Contents/Frameworks and loads it at runtime. The hardened runtime refuses a
+    dylib that is not signed by the same team unless this is granted.
+  - device.usb: the EDL transport talks to the 9008 USB device through libusb.
+    The entitlement is a no-op outside the App Sandbox but documents the intent
+    and keeps a future sandboxed build working.
+-->
+<plist version="1.0">
+<dict>
+    <key>com.apple.security.cs.disable-library-validation</key>
+    <true/>
+    <key>com.apple.security.device.usb</key>
+    <true/>
+</dict>
+</plist>

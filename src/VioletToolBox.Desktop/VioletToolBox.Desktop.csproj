@@ -1,0 +1,55 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <AssemblyName>VioletToolBox</AssemblyName>
+    <Product>VioletToolBox</Product>
+    <RootNamespace>VioletToolBox.Desktop</RootNamespace>
+    <Nullable>annotations</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <!--
+    Web backends are selected at runtime by the Avalonia WebView control:
+    Windows -> WebView2, macOS -> WKWebView. The host project itself stays
+    platform-neutral; no Windows desktop SDK reference is required to compile.
+  -->
+  <ItemGroup>
+    <PackageReference Include="Avalonia.Desktop" Version="12.1.6" />
+    <PackageReference Include="Avalonia.Themes.Fluent" Version="12.1.6" />
+    <PackageReference Include="Avalonia.Controls.WebView" Version="12.1.2" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\VioletToolBox.Core\VioletToolBox.Core.csproj" />
+  </ItemGroup>
+
+  <!-- Frontend build and WebUIDist copy are shared with the WPF host. -->
+  <Import Project="..\HostWebUI.targets" />
+
+  <!-- Static runtime data that the host reads from its own directory. -->
+  <ItemGroup>
+    <Content Include="..\..\assets\Version.json" Link="Version.json">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+    </Content>
+    <Content Include="..\..\assets\fonts\NotoSansSC-Sub.otf" Link="fonts\NotoSansSC-Sub.otf">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+    </Content>
+    <Content Include="..\..\skills\violet-toolbox-flash\**\*" Link="skills\violet-toolbox-flash\%(RecursiveDir)%(Filename)%(Extension)">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+    </Content>
+  </ItemGroup>
+
+  <!--
+    The bundled Windows tool trees (vendor\tools, platform-tools, KernelPatch, LKM_Patch,
+    exe helpers) are PE binaries and stay out of the macOS bundle on purpose. Non-Windows
+    builds fetch platform-tools, scrcpy and ksud through the runtime downloader (tool.install)
+    and read self-built kptools / magiskboot from the per-user toolchain/local folder.
+  -->
+
+</Project>

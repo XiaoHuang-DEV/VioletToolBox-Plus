@@ -1,6 +1,7 @@
 using System;
 using System.Buffers.Binary;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Text;
@@ -436,6 +437,11 @@ namespace OplusEdlTool.Services
                 error = "主备 GPT 的 disk GUID 不一致";
                 return false;
             }
+            if (!HasReciprocalHeaderLbas(primary, backup))
+            {
+                error = "主备 GPT 头记录的 MyLBA/AlternateLBA 互指不一致";
+                return false;
+            }
             if (!EntrySetsEqual(primary.Entries, backup.Entries))
             {
                 error = "主备 GPT 条目不一致";
@@ -443,6 +449,10 @@ namespace OplusEdlTool.Services
             }
             return true;
         }
+
+        private static bool HasReciprocalHeaderLbas(GptCandidateTable primary, GptCandidateTable backup) =>
+            primary.MyLba != 0 && backup.MyLba != 0 &&
+            primary.AlternateLba == backup.MyLba && backup.AlternateLba == primary.MyLba;
 
         /// <summary>
         /// Validates a primary/backup candidate pair against the live device table for one LUN.
@@ -468,6 +478,11 @@ namespace OplusEdlTool.Services
                 !primary.DiskGuid.Value.Equals(backup.DiskGuid.Value))
             {
                 error = "主备 GPT 的 disk GUID 不一致";
+                return false;
+            }
+            if (!HasReciprocalHeaderLbas(primary, backup))
+            {
+                error = "主备 GPT 头记录的 MyLBA/AlternateLBA 互指不一致";
                 return false;
             }
             if (deviceDiskGuid.HasValue && primary.DiskGuid.HasValue &&
@@ -549,7 +564,7 @@ namespace OplusEdlTool.Services
                 return false;
             }
 
-            var targetLba = isPrimary ? table.MyLba : table.AlternateLba;
+            var targetLba = table.MyLba;
             if (targetLba != 0 && (startSector > targetLba || lastSector < targetLba))
             {
                 error = $"GPT 程序范围 [{startSector}, {lastSector}] 未覆盖候选 {(isPrimary ?"主" : "备")} GPT 头 LBA {targetLba}";
@@ -582,9 +597,9 @@ namespace OplusEdlTool.Services
                     return false;
                 }
             }
-            else if (table.AlternateLba > 0 && lastSector > table.AlternateLba)
+            else if (table.MyLba > 0 && lastSector > table.MyLba)
             {
-                error = $"备 GPT 程序范围末端 LBA {lastSector} 超过备份头 LBA {table.AlternateLba}";
+                error = $"备 GPT 程序范围末端 LBA {lastSector} 超过备份头 LBA {table.MyLba}";
                 return false;
             }
             if (!isPrimary && startSector == 0)
@@ -596,7 +611,87 @@ namespace OplusEdlTool.Services
         }
 
         /// <summary>One rawprogram GPT program descriptor, carrying the XML fields used by the gate.</summary>
-        public sealed record GptProgramDescriptor(int Lun, bool IsPrimary, string FileName, ulong StartSector, ulong NumSectors);
+        public sealed record GptProgramDescriptor(
+            int Lun,
+            bool IsPrimary,
+            string FileName,
+            ulong StartSector,
+            ulong NumSectors,
+            string? StartSectorExpression = null);
+
+        /// <summary>
+        /// Resolves a rawprogram <c>start_sector</c> expression against the disk sector count
+        /// recorded in the candidate GPT. Only the qfil-compatible <c>NUM_DISK_SECTORS</c>
+        /// form with an optional <c>+N</c> or <c>-N</c> offset (and optional trailing dot) is
+        /// accepted; anything else fails closed instead of being treated as sector zero.
+        /// </summary>
+        public static bool TryResolveProgramStart(
+            GptProgramDescriptor program,
+            ulong diskSectors,
+            out ulong startSector,
+            out string error)
+        {
+            error = string.Empty;
+            startSector = program.StartSector;
+            if (string.IsNullOrWhiteSpace(program.StartSectorExpression))
+                return true;
+            if (diskSectors == 0)
+            {
+                error = "设备总扇区数为 0，无法解析 start_sector 表达式";
+                return false;
+            }
+
+            string expression = program.StartSectorExpression!.Trim();
+            if (expression.EndsWith('.'))
+                expression = expression[..^1].TrimEnd();
+            const string token = "NUM_DISK_SECTORS";
+            if (!expression.StartsWith(token, StringComparison.Ordinal))
+            {
+                error = $"不支持的 start_sector 表达式：{program.StartSectorExpression}";
+                return false;
+            }
+            string rest = expression[token.Length..].Trim();
+            if (rest.Length == 0)
+            {
+                startSector = diskSectors;
+                return true;
+            }
+            char op = rest[0];
+            if (op != '+' && op != '-')
+            {
+                error = $"不支持的 start_sector 表达式：{program.StartSectorExpression}";
+                return false;
+            }
+            if (!ulong.TryParse(rest[1..].Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out ulong operand))
+            {
+                error = $"不支持的 start_sector 表达式：{program.StartSectorExpression}";
+                return false;
+            }
+            if (op == '+')
+            {
+                if (diskSectors > ulong.MaxValue - operand)
+                {
+                    error = $"start_sector 表达式溢出：{program.StartSectorExpression}";
+                    return false;
+                }
+                startSector = diskSectors + operand;
+            }
+            else
+            {
+                if (operand > diskSectors)
+                {
+                    error = $"start_sector 表达式结果为负：{program.StartSectorExpression}";
+                    return false;
+                }
+                startSector = diskSectors - operand;
+            }
+            if (startSector == 0)
+            {
+                error = $"start_sector 表达式结果为 0，拒绝覆盖保护 MBR：{program.StartSectorExpression}";
+                return false;
+            }
+            return true;
+        }
 
         /// <summary>
         /// Ensures every LUN in the write set has exactly one PrimaryGPT and one BackupGPT.

@@ -27,7 +27,9 @@ using Org.BouncyCastle.Crypto.Digests;
 using Org.BouncyCastle.Asn1.X509;
 using Org.BouncyCastle.Asn1.X9;
 using Org.BouncyCastle.Asn1.Sec;
+using VioletToolBox.Bridge;
 using VioletToolBox.Core;
+using VioletToolBox.Core.Platform;
 using WpfApp1;
 
 namespace SmartTool
@@ -368,7 +370,7 @@ rwIDAQAB
 
         private string GetAdbPath()
         {
-            string adbPath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "platform-tools", "adb.exe");
+            var adbPath = ToolResolver.Resolve(ToolNames.Adb).FullPath ?? ToolResolver.ExpectedPath(ToolNames.Adb);
             return File.Exists(adbPath) ? adbPath : "adb";
         }
 

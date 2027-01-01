@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Minus, Square, X, Sun, Moon, Terminal, MonitorSmartphone, Languages } from "lucide-react";
 import { Button } from "@heroui/react";
 import { api } from "../lib/api";
+import { useHostPlatform } from "../lib/hostPlatform";
 import { useI18n, type Lang } from "../i18n";
 import { ensureLang } from "../i18n/translate.ts";
 
@@ -58,6 +59,9 @@ function LanguageToggle() {
 
 export default function TitleBar() {
   const { t } = useI18n();
+  // The console launcher, Device Manager and custom window controls are Windows
+  // shell entry points; macOS uses the native title bar and menu bar instead.
+  const platform = useHostPlatform();
 
   // Window controls are non-critical UI actions; a failed bridge call must not
   // become an unhandled promise rejection. The failure is logged for debugging.
@@ -74,58 +78,66 @@ export default function TitleBar() {
       </div>
 
       <div className="win-no-drag flex items-center gap-0.5">
-        <Button
-          isIconOnly
-          variant="ghost"
-          size="sm"
-          className="h-8 w-8 min-w-0 rounded-lg text-foreground/60 hover:bg-foreground/10 hover:text-foreground"
-          onPress={() => runShellAction(api.shellOpenCmd)}
-          aria-label={t("titlebar.shellCmd")}
-        >
-          <Terminal size={14} />
-        </Button>
-        <Button
-          isIconOnly
-          variant="ghost"
-          size="sm"
-          className="h-8 w-8 min-w-0 rounded-lg text-foreground/60 hover:bg-foreground/10 hover:text-foreground"
-          onPress={() => runShellAction(api.shellOpenDeviceManager)}
-          aria-label={t("titlebar.deviceManager")}
-        >
-          <MonitorSmartphone size={14} />
-        </Button>
+        {platform === "windows" && (
+          <>
+            <Button
+              isIconOnly
+              variant="ghost"
+              size="sm"
+              className="h-8 w-8 min-w-0 rounded-lg text-foreground/60 hover:bg-foreground/10 hover:text-foreground"
+              onPress={() => runShellAction(api.shellOpenCmd)}
+              aria-label={t("titlebar.shellCmd")}
+            >
+              <Terminal size={14} />
+            </Button>
+            <Button
+              isIconOnly
+              variant="ghost"
+              size="sm"
+              className="h-8 w-8 min-w-0 rounded-lg text-foreground/60 hover:bg-foreground/10 hover:text-foreground"
+              onPress={() => runShellAction(api.shellOpenDeviceManager)}
+              aria-label={t("titlebar.deviceManager")}
+            >
+              <MonitorSmartphone size={14} />
+            </Button>
+          </>
+        )}
         <LanguageToggle />
         <ThemeToggle />
-        <Button
-          isIconOnly
-          variant="ghost"
-          size="sm"
-          className="h-8 w-10 min-w-0 rounded-lg text-foreground/60 hover:bg-foreground/10 hover:text-foreground"
-          onPress={() => runShellAction(api.shellWindow.minimize)}
-          aria-label={t("titlebar.minimize")}
-        >
-          <Minus size={15} />
-        </Button>
-        <Button
-          isIconOnly
-          variant="ghost"
-          size="sm"
-          className="h-8 w-10 min-w-0 rounded-lg text-foreground/60 hover:bg-foreground/10 hover:text-foreground"
-          onPress={() => runShellAction(api.shellWindow.maximize)}
-          aria-label={t("titlebar.maximize")}
-        >
-          <Square size={12} />
-        </Button>
-        <Button
-          isIconOnly
-          variant="ghost"
-          size="sm"
-          className="h-8 w-10 min-w-0 rounded-lg text-foreground/60 hover:bg-danger hover:text-white"
-          onPress={() => runShellAction(api.shellWindow.close)}
-          aria-label={t("titlebar.close")}
-        >
-          <X size={15} />
-        </Button>
+        {platform === "windows" && (
+          <>
+            <Button
+              isIconOnly
+              variant="ghost"
+              size="sm"
+              className="h-8 w-10 min-w-0 rounded-lg text-foreground/60 hover:bg-foreground/10 hover:text-foreground"
+              onPress={() => runShellAction(api.shellWindow.minimize)}
+              aria-label={t("titlebar.minimize")}
+            >
+              <Minus size={15} />
+            </Button>
+            <Button
+              isIconOnly
+              variant="ghost"
+              size="sm"
+              className="h-8 w-10 min-w-0 rounded-lg text-foreground/60 hover:bg-foreground/10 hover:text-foreground"
+              onPress={() => runShellAction(api.shellWindow.maximize)}
+              aria-label={t("titlebar.maximize")}
+            >
+              <Square size={12} />
+            </Button>
+            <Button
+              isIconOnly
+              variant="ghost"
+              size="sm"
+              className="h-8 w-10 min-w-0 rounded-lg text-foreground/60 hover:bg-danger hover:text-white"
+              onPress={() => runShellAction(api.shellWindow.close)}
+              aria-label={t("titlebar.close")}
+            >
+              <X size={15} />
+            </Button>
+          </>
+        )}
       </div>
     </div>
   );

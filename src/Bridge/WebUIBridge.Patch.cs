@@ -8,9 +8,10 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
+using VioletToolBox.Core.Platform;
 using VioletToolBox.Patch;
 
-namespace WpfApp1
+namespace VioletToolBox.Bridge
 {
     /// <summary>
     /// Offline patch / auto-root / Root-manager bridge (PATCH-04 / PATCH-05 / PATCH-13 /
@@ -23,12 +24,9 @@ namespace WpfApp1
     /// entry that re-checks the FLASH-BOOT confirm word and GuardPartitionWrite; only
     /// boot / init_boot are admitted by that gate.
     /// </summary>
-    public partial class WebUIWindow
+    public partial class WebUIBridge
     {
         private CancellationTokenSource? _patchCts;
-
-        private static readonly char[] NewLineSeparators = { '\r', '\n' };
-        private static readonly char[] WhitespaceSeparators = { ' ', '\t' };
 
         // ── Read-only: scheme catalog ──────────────────────────────────────────
         /// <summary>
@@ -229,16 +227,11 @@ namespace WpfApp1
             {
                 ct.ThrowIfCancellationRequested();
                 var (_, out_, _) = await RunProcessAsync(FastbootExe, "devices", timeoutSeconds: 8, cancellationToken: ct);
-                var devices = out_
-                    .Split(NewLineSeparators, StringSplitOptions.RemoveEmptyEntries)
-                    .Select(l => l.Trim())
-                    .Where(l => l.EndsWith("fastboot", StringComparison.OrdinalIgnoreCase))
-                    .Select(l => l.Split(WhitespaceSeparators, StringSplitOptions.RemoveEmptyEntries)[0])
-                    .Distinct(StringComparer.OrdinalIgnoreCase)
-                    .ToList();
-                if (devices.Count == 1) return devices[0];
+                var devices = AdbInvocation.ParseFastbootSerials(out_);
+                var picked = AdbInvocation.Pick(_selectedFastbootSerial, devices);
+                if (picked is not null) return picked;
                 if (devices.Count > 1)
-                    throw new InvalidOperationException("检测到多台Fastboot设备，请仅保留一台设备连接");
+                    throw new InvalidOperationException("检测到多台 Fastboot 设备，请在设备列表中选择要操作的一台");
                 await Task.Delay(TimeSpan.FromSeconds(1), ct);
             }
             throw new TimeoutException("等待Fastboot设备连接超时，请检查数据线或驱动");
@@ -277,7 +270,7 @@ namespace WpfApp1
                     await DeviceOperationGate.WaitAsync(ct);
                     gateAcquired = true;
                     if (!File.Exists(FastbootExe))
-                        throw new InvalidOperationException("未找到 platform-tools\\fastboot.exe");
+                        throw new InvalidOperationException($"未找到 platform-tools\\{PlatformInfo.ToolFileName(ToolNames.Fastboot)}");
 
                     LogEvent("patch", "info", $"等待 Fastboot 单设备（上限60秒）");
                     var fastbootSerial = await WaitForSingleFastbootDeviceAsync(TimeSpan.FromSeconds(60), ct);
@@ -401,7 +394,7 @@ namespace WpfApp1
                     }
                     else
                     {
-                        throw new InvalidOperationException("Alpha 脱机修补需要 magiskboot.exe，当前发布包未随附（见资源清单），未执行");
+                        throw new InvalidOperationException($"Alpha 脱机修补需要 {PlatformInfo.ToolFileName(ToolNames.Magiskboot)}，当前发布包未随附（见资源清单），未执行");
                     }
 
                     // Report success only when the patched image was actually produced and
@@ -576,7 +569,7 @@ namespace WpfApp1
                    value.Equals("true", StringComparison.OrdinalIgnoreCase) || value == "1";
         }
 
-        // ── GKI repack: GKIPatch.bat + magiskboot.exe (upstream GkiStartBuildButton_Click) ──
+        // ── GKI repack: magiskboot direct orchestration (upstream GkiStartBuildButton_Click) ──
         private async Task<object> PatchGkiBuildImpl(JsonElement args)
         {
             var bootImage = Str(args, "bootImage").Trim();
@@ -599,46 +592,35 @@ namespace WpfApp1
             var patchDtb = Bool(args, "patchDtb", true);
             var wantInitramfs = Bool(args, "wantInitramfs", false);
 
-            var baseDir = AppDomain.CurrentDomain.BaseDirectory;
-            var gkiBat = Path.Combine(baseDir, "GKIPatch.bat");
-            if (!File.Exists(gkiBat))
-                throw new InvalidOperationException("缺少 GKIPatch.bat，无法制作 GKI 镜像");
-            var magiskboot = Path.Combine(baseDir, "magiskboot.exe");
-            if (!File.Exists(magiskboot))
-                throw new InvalidOperationException("缺少 magiskboot.exe，无法制作 GKI 镜像；请将 magiskboot.exe 放到程序目录后重试");
+            var magiskbootName = PlatformInfo.ToolFileName(ToolNames.Magiskboot);
+            var magiskbootResolution = ToolResolver.Resolve(ToolNames.Magiskboot);
+            if (!magiskbootResolution.Found || string.IsNullOrWhiteSpace(magiskbootResolution.FullPath))
+                throw new InvalidOperationException(
+                    $"缺少 {magiskbootName}，无法制作 GKI 镜像；{ToolchainCatalog.MissingToolHint(ToolNames.Magiskboot)}");
+            var magiskboot = magiskbootResolution.FullPath;
 
             Directory.CreateDirectory(outputDir);
             var workDir = Path.Combine(outputDir, "gki-build-" + Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(workDir);
             try
             {
-                File.Copy(bootImage, Path.Combine(workDir, "boot.img"), true);
-                var batchArgs = new List<string> { "boot.img" };
+                File.Copy(bootImage, Path.Combine(workDir, GkiBuildPlan.BootImageName), true);
                 if (!string.IsNullOrWhiteSpace(kernel))
                 {
-                    // Fixed work-copy name keeps cmd /c quoting simple regardless of the source name.
-                    File.Copy(kernel, Path.Combine(workDir, "kernel_image"), true);
-                    batchArgs.Add("kernel_image");
+                    // Fixed scratch name keeps the magiskboot argument list independent of the source name.
+                    File.Copy(kernel, Path.Combine(workDir, GkiBuildPlan.KernelName), true);
                 }
-                if (!patchDtb) batchArgs.Add("--no-patch-dtb");
-                if (wantInitramfs) batchArgs.Add("--want-initramfs");
-                File.Copy(gkiBat, Path.Combine(workDir, "GKIPatch.bat"), true);
-                File.Copy(magiskboot, Path.Combine(workDir, "magiskboot.exe"), true);
 
                 LogEvent("patch", "info", "开始 GKI 打包");
-                var (code, stdout, stderr) = await RunBatchClosedStdinAsync("GKIPatch.bat", batchArgs, workDir, 300);
-                foreach (var line in (stdout + "\n" + stderr).Split(NewLineSeparators, StringSplitOptions.RemoveEmptyEntries))
-                {
-                    var trimmed = line.Trim();
-                    if (trimmed.Length == 0) continue;
-                    LogEvent("patch", "info", $"[GKIPatch] {BridgeErrorText.Sanitize(trimmed)}");
-                }
-                if (code != 0)
-                    throw new InvalidOperationException($"GKIPatch 打包失败，退出码: {code}");
-                var newBoot = Path.Combine(workDir, "boot-new.img");
+                await GkiBuildRunner.RunAsync(
+                    magiskboot, workDir, patchDtb, wantInitramfs,
+                    (file, arguments, cwd) => RunProcessWithArgsAsync(file, arguments, cwd, 300),
+                    line => LogEvent("patch", "info", BridgeErrorText.Sanitize(line)));
+
+                var newBoot = Path.Combine(workDir, GkiBuildPlan.OutputImageName);
                 if (!File.Exists(newBoot) || new FileInfo(newBoot).Length == 0)
                     throw new InvalidOperationException("未生成新的 GKI 镜像");
-                var finalBoot = Path.Combine(outputDir, "boot-new.img");
+                var finalBoot = Path.Combine(outputDir, GkiBuildPlan.OutputImageName);
                 File.Copy(newBoot, finalBoot, true);
                 LogEvent("patch", "success", $"GKI 镜像已生成: {finalBoot}");
                 return new { ok = true, outputPath = finalBoot };
@@ -647,49 +629,6 @@ namespace WpfApp1
             {
                 try { if (Directory.Exists(workDir)) Directory.Delete(workDir, true); } catch { }
             }
-        }
-
-        /// <summary>Runs a batch file with stdin closed so an error-path PAUSE cannot block a headless launch.</summary>
-        private static async Task<(int Code, string Out, string Err)> RunBatchClosedStdinAsync(
-            string batchName, IReadOnlyList<string> arguments, string workingDirectory, int timeoutSeconds)
-        {
-            var psi = new ProcessStartInfo
-            {
-                FileName = "cmd.exe",
-                UseShellExecute = false,
-                RedirectStandardOutput = true,
-                RedirectStandardError = true,
-                RedirectStandardInput = true,
-                CreateNoWindow = true,
-                WorkingDirectory = workingDirectory,
-                StandardOutputEncoding = Encoding.UTF8,
-                StandardErrorEncoding = Encoding.UTF8
-            };
-            psi.ArgumentList.Add("/d");
-            psi.ArgumentList.Add("/c");
-            psi.ArgumentList.Add(batchName);
-            foreach (var argument in arguments)
-                psi.ArgumentList.Add(argument);
-
-            using var process = Process.Start(psi) ?? throw new InvalidOperationException("无法启动 GKIPatch");
-            try { process.StandardInput.Close(); } catch { }
-            var outTask = VioletToolBox.Core.BoundedProcessOutput.ReadAsync(process.StandardOutput);
-            var errTask = VioletToolBox.Core.BoundedProcessOutput.ReadAsync(process.StandardError);
-            using var timeoutCts = new CancellationTokenSource(TimeSpan.FromSeconds(timeoutSeconds));
-            try
-            {
-                await process.WaitForExitAsync(timeoutCts.Token).ConfigureAwait(false);
-            }
-            catch (OperationCanceledException)
-            {
-                try { process.Kill(entireProcessTree: true); } catch { }
-                try { process.WaitForExit(3000); } catch { }
-                var partialOut = await outTask.ConfigureAwait(false);
-                return (-1, partialOut, "GKIPatch 执行超时");
-            }
-            var stdout = await outTask.ConfigureAwait(false);
-            var stderr = await errTask.ConfigureAwait(false);
-            return (process.ExitCode, stdout, stderr);
         }
     }
 }

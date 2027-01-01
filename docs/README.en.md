@@ -2,11 +2,21 @@
 
 # VioletToolBox-Plus
 
+[![Release](https://img.shields.io/github/v/release/XiaoHuang-DEV/VioletToolBox-Plus?label=Release)](https://github.com/XiaoHuang-DEV/VioletToolBox-Plus/releases)
+[![License: GPL-3.0](https://img.shields.io/badge/License-GPL--3.0-blue.svg)](../LICENSE)
+![Platform](https://img.shields.io/badge/Platform-Windows%2010%2F11%20%7C%20MacOS%2012%2B-2ea44f)
+[![Stars](https://img.shields.io/github/stars/XiaoHuang-DEV/VioletToolBox-Plus?label=Stars)](https://github.com/XiaoHuang-DEV/VioletToolBox-Plus/stargazers)
+
+> [!WARNING]
+> **This project is still in an unstable stage and may cause device failure; please understand the risks before using it**
+>
+> Flashing, partition table modification, GPT / Super writes, AVB re-signing and EDL operations can prevent the device from booting, cause data loss or damage hardware; before use, read [Safety boundaries](#safety-boundaries) and [device write safety](DEVICE-SAFETY.md), confirm the model, firmware version and slot match, and back up important data
+
 ## Overview
 
-Android device flashing and repair tool for Windows 10/11 x64, integrating Fastboot, ADB, TWRP, Qualcomm EDL 9008, OFP/OPS/Payload unpacking, Super repair, module installation, screen mirroring, and MCP access; interface languages are Simplified Chinese, English, and Japanese, with the selection stored in local configuration
+Android device flashing and repair tool for Windows 10/11 x64 and MacOS 12 or later on Apple chips, integrating Fastboot, ADB, TWRP, Qualcomm EDL 9008, OFP/OPS/Payload unpacking, Super repair, module installation, screen mirroring, and MCP access; interface languages are Simplified Chinese, English, and Japanese, with the selection stored in local configuration
 
-Current version: 4.1.0
+Current version: 4.2.0
 
 ## Project origin
 
@@ -15,7 +25,7 @@ VioletToolBox-Plus is a derivative project of [Smart-Paocai/VioletToolBox](https
 ## Main improvements over upstream
 
 - Integrated MCP stdio service exposing device operations as controlled tools for MCP-compatible Agent clients
-- WPF host with a WebView2/React interface; pages call device capabilities through a unified Bridge for consistent interaction and status feedback
+- Windows uses a WPF host with WebView2 while MacOS uses an Avalonia host with WKWebView; both platforms share the React interface and the same Bridge for consistent interaction and status feedback
 - Distribution changed from a portable package to a regular Windows installer application with setup wizard, Start menu and desktop shortcuts, and an uninstall entry
 - Dedicated safety gates in the flashing path: critical and unknown partitions rejected by default, destructive operations confirmed at both interface and program levels, and the partition table re-read and serial number verified before writing
 
@@ -39,7 +49,7 @@ The repository includes the [Agent flashing Skill](../skills/violet-toolbox-flas
 
 ## Download and installation
 
-Download the latest installer from [GitHub Releases](https://github.com/XiaoHuang-DEV/VioletToolBox-Plus/releases); filenames follow `VioletToolBox-<version>-x64-Setup.exe`; the release page also provides `SHA256SUMS.txt` covering the installer and bundled files, verifiable with `certutil -hashfile` or `sha256sum`
+Download the Windows installer from [GitHub Releases](https://github.com/XiaoHuang-DEV/VioletToolBox-Plus/releases); filenames follow `VioletToolBox-<version>-x64-Setup.exe`; on an Apple-chip MacOS host, build the MacOS package with `scripts/macos/package-macos.sh` to produce `VioletToolBox.app` and `VioletToolBox-<version>-arm64.dmg`; when the release page provides `SHA256SUMS.txt` for the corresponding package and bundled files, verify it with `certutil -hashfile` or `sha256sum`
 
 ### Runtime requirements
 
@@ -47,12 +57,14 @@ Download the latest installer from [GitHub Releases](https://github.com/XiaoHuan
 - Microsoft Edge WebView2 Runtime
 - Qualcomm 9008 drivers supplied per device model
 - Qualcomm proprietary tools: place `fh_loader.exe` and `QSaharaServer.exe` in `Tools\` under the install directory for EDL functions, and `Neko.exe` and `NDM.exe` in `exe\` for the download zone; the installer does not bundle them and the UI reports a possibly incomplete installation when files are missing
+- MacOS 12 or later on Apple chips; the application bundle includes the .NET runtime and libusb; adb, fastboot, scrcpy, and ksud can be downloaded in the UI on demand; kptools and magiskboot must be built with `scripts/macos/build-roottools.sh` and placed in the user tool directory
 - The installer bundles the .NET runtime; running from source requires the .NET 10 SDK and Node.js 22
 
 ### Release package scope
 
 - The release package contains only files required to run the program, excluding source code, documentation, tests, build cache, and repository metadata
 - Firmware and ROMs are not provided in the repository or installer
+- The MacOS package does not include Windows executables, batch scripts, or Windows-only proprietary tools
 
 ## Safety boundaries
 
@@ -92,7 +104,7 @@ npm run build
 pwsh -ExecutionPolicy Bypass -File installer\build-installer.ps1
 ```
 
-Output: `dist\installer\VioletToolBox-4.1.0-x64-Setup.exe`; the packaging script reads only the `dist\publish` output directory and does not take files from the repository root; before packaging it strips PDBs, XML docs, source, project files, multi-architecture runtimes, non-Chinese language assets, and unused vendor scripts, and verifies that no repository directory or build cache remains in the publish directory
+Output: `dist\installer\VioletToolBox-4.2.0-x64-Setup.exe`; the packaging script reads only the `dist\publish` output directory and does not take files from the repository root; before packaging it strips PDBs, XML docs, source, project files, multi-architecture runtimes, non-Chinese language assets, and unused vendor scripts, and verifies that no repository directory or build cache remains in the publish directory
 
 Release package rules and acceptance steps are in [docs/PACKAGING.md](PACKAGING.md)
 

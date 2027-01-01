@@ -1,8 +1,8 @@
-using System.Configuration;
-using System.Data;
 using System.IO;
 using System.Threading;
 using System.Windows;
+using VioletToolBox.Bridge;
+using VioletToolBox.Core.Host;
 using System.Text;
 
 namespace WpfApp1
@@ -12,6 +12,8 @@ namespace WpfApp1
     /// </summary>
     public partial class App : System.Windows.Application
     {
+        // Held for the lifetime of the process: owning the named mutex is what keeps a
+        // second instance from starting, so the field is never read on purpose.
         private static Mutex? _singleInstanceMutex;
         protected override void OnStartup(StartupEventArgs e)
         {
@@ -83,7 +85,7 @@ namespace WpfApp1
                 try
                 {
                     window = new WebUIWindow();
-                    WpfApp1.MCP.McpHost.RunStdioAsync(window).GetAwaiter().GetResult();
+                    WpfApp1.MCP.McpHost.RunStdioAsync(window.Bridge).GetAwaiter().GetResult();
                 }
                 catch (Exception ex)
                 {
@@ -93,7 +95,7 @@ namespace WpfApp1
                 {
                     // The window never shows in stdio mode, so its Closing event does not
                     // fire; run the same runtime cleanup explicitly before exiting.
-                    window?.ShutdownRuntime();
+                    window?.Bridge.ShutdownRuntime();
                 }
                 Shutdown();
             }

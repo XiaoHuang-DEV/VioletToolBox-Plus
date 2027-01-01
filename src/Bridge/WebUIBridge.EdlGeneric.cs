@@ -9,14 +9,15 @@ using System.Threading;
 using System.Threading.Tasks;
 using System.Xml.Linq;
 using OplusEdlTool.Services;
+using VioletToolBox.Core.Firehose;
 
-namespace WpfApp1
+namespace VioletToolBox.Bridge
 {
     /// <summary>
     /// Generic EDL operations that mirror the legacy desktop EDL page:
     /// GPT repair, A/B slot management, and build.prop version inspection.
     /// </summary>
-    public partial class WebUIWindow
+    public partial class WebUIBridge
     {
         private async Task<object> EdlWriteGpt(JsonElement args)
         {
@@ -46,6 +47,7 @@ namespace WpfApp1
                 // Fail-closed gate: every candidate pair is parsed and matched against the live
                 // device table before any write reaches the firehose loader. A mismatch aborts
                 // here; the confirm word cannot replace these checks.
+                var resolvedStarts = new Dictionary<string, ulong>(StringComparer.Ordinal);
                 foreach (var group in candidates.GroupBy(c => c.Lun))
                 {
                     var lun = group.Key;
@@ -68,9 +70,17 @@ namespace WpfApp1
                     if (!GptTableValidator.ValidatePair(lun, primary!, backup!, deviceTable, deviceGuid, out var pairError))
                         throw new InvalidOperationException($"LUN{lun} 候选 GPT 与设备分区表不一致：{pairError}");
 
-                    if (!GptTableValidator.ValidateProgramRange(primary!, true, lun, primaryProgram.StartSector, primaryProgram.NumSectors, out var primaryRangeError))
+                    ulong diskSectors = checked(primary!.AlternateLba + 1);
+                    if (!GptTableValidator.TryResolveProgramStart(primaryProgram, diskSectors, out var primaryStart, out var primaryStartError))
+                        throw new InvalidOperationException($"LUN{lun} 主 GPT start_sector 解析失败：{primaryStartError}");
+                    if (!GptTableValidator.TryResolveProgramStart(backupProgram, diskSectors, out var backupStart, out var backupStartError))
+                        throw new InvalidOperationException($"LUN{lun} 备 GPT start_sector 解析失败：{backupStartError}");
+                    resolvedStarts[GptPackageXml.GptProgramKey(lun, primaryProgram.FileName, primaryProgram.IsPrimary)] = primaryStart;
+                    resolvedStarts[GptPackageXml.GptProgramKey(lun, backupProgram.FileName, backupProgram.IsPrimary)] = backupStart;
+
+                    if (!GptTableValidator.ValidateProgramRange(primary!, true, lun, primaryStart, primaryProgram.NumSectors, out var primaryRangeError))
                         throw new InvalidOperationException($"LUN{lun} 主 GPT 程序范围校验失败：{primaryRangeError}");
-                    if (!GptTableValidator.ValidateProgramRange(backup!, false, lun, backupProgram.StartSector, backupProgram.NumSectors, out var backupRangeError))
+                    if (!GptTableValidator.ValidateProgramRange(backup!, false, lun, backupStart, backupProgram.NumSectors, out var backupRangeError))
                         throw new InvalidOperationException($"LUN{lun} 备 GPT 程序范围校验失败：{backupRangeError}");
                 }
 
@@ -82,7 +92,7 @@ namespace WpfApp1
                     foreach (var xml in xmls)
                     {
                         ctCheck();
-                        var output = BuildGptOnlyXml(xml, tempDir);
+                        var output = GptPackageXml.BuildGptOnlyXml(xml, tempDir, resolvedStarts);
                         if (output != null)
                             filtered.Add(output);
                     }
@@ -108,8 +118,24 @@ namespace WpfApp1
             return new { ok = true, operationId };
         }
 
-        internal static bool HasPackageGpt(List<string> xmlPaths) =>
-            CollectGptPrograms(xmlPaths).Count > 0;
+        private static int CountDiskPatches(IEnumerable<string> patchPaths)
+        {
+            var count = 0;
+            foreach (var patchPath in patchPaths)
+            {
+                if (!File.Exists(patchPath)) continue;
+                try
+                {
+                    var entries = FirehosePatchCommand.Parse(File.ReadAllText(patchPath));
+                    count += entries.Count(entry => entry.IsDiskPatch);
+                }
+                catch (Exception ex) when (ex is EdlTransportException or System.Xml.XmlException or IOException)
+                {
+                    throw new InvalidDataException($"patch XML 解析失败：{Path.GetFileName(patchPath)}：{BridgeErrorText.Sanitize(ex.Message)}");
+                }
+            }
+            return count;
+        }
 
         private static List<GptTableValidator.GptProgramDescriptor> CollectGptPrograms(List<string> xmlPaths)
         {
@@ -141,11 +167,12 @@ namespace WpfApp1
                                 $"GPT 条目 {label} 的 physical_partition_number 非法：{ppnText}");
                         lun = 0;
                     }
-                    if (string.IsNullOrWhiteSpace(startText) || !ulong.TryParse(startText, out var startSector))
+                    ulong startSector = 0;
+                    string? startExpression = null;
+                    if (!string.IsNullOrWhiteSpace(startText) && !ulong.TryParse(startText.Trim(), out startSector))
                     {
-                        if (!string.IsNullOrWhiteSpace(startText))
-                            throw new InvalidOperationException($"GPT 条目 {label} 的 start_sector 非法：{startText}");
                         startSector = 0;
+                        startExpression = startText.Trim();
                     }
                     if (string.IsNullOrWhiteSpace(countText) || !ulong.TryParse(countText, out var numSectors) || numSectors == 0)
                         throw new InvalidOperationException(
@@ -155,7 +182,7 @@ namespace WpfApp1
                                     fileName.StartsWith("gpt_main", StringComparison.OrdinalIgnoreCase) ||
                                     fileName.StartsWith("gptmain", StringComparison.OrdinalIgnoreCase);
 
-                    programs.Add(new GptTableValidator.GptProgramDescriptor(lun, isPrimary, fileName, startSector, numSectors));
+                    programs.Add(new GptTableValidator.GptProgramDescriptor(lun, isPrimary, fileName, startSector, numSectors, startExpression));
                 }
             }
             return programs;
@@ -220,6 +247,7 @@ namespace WpfApp1
                 throw new InvalidOperationException("固件包含 GPT 条目，但缺少有效的镜像目录，已拒绝写入 GPT");
 
             var candidateTables = new List<(int Lun, GptCandidateTable Table)>();
+            var resolvedStarts = new Dictionary<string, ulong>(StringComparer.Ordinal);
             foreach (var group in candidates.GroupBy(c => c.Lun))
             {
                 ct.ThrowIfCancellationRequested();
@@ -239,9 +267,16 @@ namespace WpfApp1
                     throw new InvalidOperationException($"LUN{lun} 备 GPT 校验失败：{backupError}");
                 if (!GptTableValidator.ValidateCandidatePair(lun, primary!, backup!, out var pairError))
                     throw new InvalidOperationException($"LUN{lun} 候选 GPT 主备不一致：{pairError}");
-                if (!GptTableValidator.ValidateProgramRange(primary!, true, lun, primaryProgram.StartSector, primaryProgram.NumSectors, out var primaryRangeError))
+                ulong diskSectors = checked(primary!.AlternateLba + 1);
+                if (!GptTableValidator.TryResolveProgramStart(primaryProgram, diskSectors, out var primaryStart, out var primaryStartError))
+                    throw new InvalidOperationException($"LUN{lun} 主 GPT start_sector 解析失败：{primaryStartError}");
+                if (!GptTableValidator.TryResolveProgramStart(backupProgram, diskSectors, out var backupStart, out var backupStartError))
+                    throw new InvalidOperationException($"LUN{lun} 备 GPT start_sector 解析失败：{backupStartError}");
+                resolvedStarts[GptPackageXml.GptProgramKey(lun, primaryProgram.FileName, primaryProgram.IsPrimary)] = primaryStart;
+                resolvedStarts[GptPackageXml.GptProgramKey(lun, backupProgram.FileName, backupProgram.IsPrimary)] = backupStart;
+                if (!GptTableValidator.ValidateProgramRange(primary!, true, lun, primaryStart, primaryProgram.NumSectors, out var primaryRangeError))
                     throw new InvalidOperationException($"LUN{lun} 主 GPT 程序范围校验失败：{primaryRangeError}");
-                if (!GptTableValidator.ValidateProgramRange(backup!, false, lun, backupProgram.StartSector, backupProgram.NumSectors, out var backupRangeError))
+                if (!GptTableValidator.ValidateProgramRange(backup!, false, lun, backupStart, backupProgram.NumSectors, out var backupRangeError))
                     throw new InvalidOperationException($"LUN{lun} 备 GPT 程序范围校验失败：{backupRangeError}");
                 candidateTables.Add((lun, primary!));
             }
@@ -259,7 +294,7 @@ namespace WpfApp1
                 foreach (var xml in xmlPaths)
                 {
                     ct.ThrowIfCancellationRequested();
-                    var output = BuildGptOnlyXml(xml, tempDir);
+                    var output = GptPackageXml.BuildGptOnlyXml(xml, tempDir, resolvedStarts);
                     if (output == null) continue;
                     var ok = await svc.WritePatchXmlAsync(port, output, rwmode, imagesPath, ct);
                     if (!ok)
@@ -407,36 +442,6 @@ namespace WpfApp1
                 result.Add(path);
             }
             return result;
-        }
-
-        private static string? BuildGptOnlyXml(string sourcePath, string outputDirectory)
-        {
-            var document = XDocument.Load(sourcePath);
-            var programs = document
-                .Descendants("program")
-                .Where(program =>
-                {
-                    var label = (string?)program.Attribute("label") ?? "";
-                    var fileName = (string?)program.Attribute("filename") ?? "";
-                    return label.Contains("GPT", StringComparison.OrdinalIgnoreCase) ||
-                           Regex.IsMatch(
-                               fileName,
-                               @"gpt_(main|backup)|^gptmain",
-                               RegexOptions.IgnoreCase);
-                })
-                .Select(program => new XElement(program))
-                .ToList();
-
-            if (programs.Count == 0)
-                return null;
-
-            var output = new XDocument(
-                new XDeclaration("1.0", "utf-8", null),
-                new XElement("data", programs));
-            var name = Path.GetFileNameWithoutExtension(sourcePath) + "_gpt.xml";
-            var path = Path.Combine(outputDirectory, name);
-            output.Save(path);
-            return path;
         }
     }
 }

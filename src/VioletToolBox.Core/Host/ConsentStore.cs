@@ -3,17 +3,17 @@ using System.IO;
 using System.Text;
 using System.Text.Json;
 
-namespace WpfApp1
+namespace VioletToolBox.Core.Host
 {
     /// <summary>
     /// Versioned, per-user record of the liability disclaimer. The GUI writes it
     /// after acceptance; headless MCP stdio starts only when it is present.
     /// </summary>
-    internal static class ConsentStore
+    public static class ConsentStore
     {
         // Bump this when the disclaimer text changes so old consent cannot
         // silently authorize a materially different agreement.
-        internal const string TermsVersion = "2026-11-21.1";
+        public const string TermsVersion = "2026-11-21.1";
 
         private static string StateDirectory => Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
@@ -21,7 +21,7 @@ namespace WpfApp1
 
         private static string StatePath => Path.Combine(StateDirectory, "consent.json");
 
-        internal static bool IsAccepted()
+        public static bool IsAccepted()
         {
             try
             {
@@ -41,7 +41,7 @@ namespace WpfApp1
             }
         }
 
-        internal static bool TryAccept()
+        public static bool TryAccept()
         {
             try
             {

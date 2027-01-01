@@ -25,6 +25,7 @@ import {
   Workflow,
 } from "lucide-react";
 import { api, isBridgeAvailable } from "../lib/api";
+import { useHostPlatform } from "../lib/hostPlatform";
 import { userMessage } from "../lib/userMessage";
 import type { McpToolInfo } from "../lib/api";
 import { useI18n, type I18nKey } from "../i18n";
@@ -41,14 +42,20 @@ import skillConfirm from "../../../skills/violet-toolbox-flash/references/confir
 // marker below is replaced by the user on their own machine.
 const INSTALL_PLACEHOLDER = "<安装目录>"; // i18n-ignore: install path placeholder rendered verbatim inside the example config JSON.
 
-const STDIO_CONFIG = `{
+function buildStdioConfig(platform: string | null): string {
+  const command =
+    platform === "macos"
+      ? `${INSTALL_PLACEHOLDER}/VioletToolBox.app/Contents/MacOS/VioletToolBox`
+      : `${INSTALL_PLACEHOLDER}\\VioletToolBox.exe`;
+  return `{
   "mcpServers": {
     "violet-toolbox": {
-      "command": "${INSTALL_PLACEHOLDER}\\\\VioletToolBox.exe",
+      "command": ${JSON.stringify(command)},
       "args": ["--mcp-stdio"]
     }
   }
 }`;
+}
 
 interface SkillFile {
   id: string;
@@ -121,6 +128,8 @@ function CopyBtn({ text, label }: { text: string; label?: string }) {
 
 export default function MCPAgent() {
   const { t } = useI18n();
+  const platform = useHostPlatform();
+  const stdioConfig = useMemo(() => buildStdioConfig(platform), [platform]);
   const [tools, setTools] = useState<McpToolInfo[] | null>(null);
   const [destructiveCount, setDestructiveCount] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -252,7 +261,7 @@ export default function MCPAgent() {
             {t("mcpAgent.card.configDesc1")}
           </p>
           <div className="flex gap-2">
-            <CopyBtn text={STDIO_CONFIG} label={t("mcpAgent.button.copyConfig")} />
+            <CopyBtn text={stdioConfig} label={t("mcpAgent.button.copyConfig")} />
           </div>
           {error && (
             <Alert status="danger">

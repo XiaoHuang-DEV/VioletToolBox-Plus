@@ -5,6 +5,7 @@ using System.Text.Json;
 using OplusEdlTool.Services;
 using Xunit;
 
+using VioletToolBox.Bridge;
 namespace VioletToolBox.Tests;
 
 public sealed class WebUISafetyTests
@@ -12,15 +13,15 @@ public sealed class WebUISafetyTests
     [Fact]
     public void BuiltinMiscWriteAcceptsOnlyFixedBuiltinImagesOnMisc()
     {
-        WpfApp1.WebUIWindow.GuardBuiltinMiscWrite("misc", MiscImageBuilder.BuildRecovery());
-        WpfApp1.WebUIWindow.GuardBuiltinMiscWrite("misc", MiscImageBuilder.BuildFastbootd());
+        WebUIBridge.GuardBuiltinMiscWrite("misc", MiscImageBuilder.BuildRecovery());
+        WebUIBridge.GuardBuiltinMiscWrite("misc", MiscImageBuilder.BuildFastbootd());
     }
 
     [Fact]
     public void BuiltinMiscWriteRejectsOtherPartitions()
     {
         Assert.Throws<InvalidOperationException>(() =>
-            WpfApp1.WebUIWindow.GuardBuiltinMiscWrite("system", MiscImageBuilder.BuildRecovery()));
+            WebUIBridge.GuardBuiltinMiscWrite("system", MiscImageBuilder.BuildRecovery()));
     }
 
     [Fact]
@@ -29,10 +30,10 @@ public sealed class WebUISafetyTests
         var tampered = MiscImageBuilder.BuildRecovery();
         tampered[100] = 0x55;
         Assert.Throws<InvalidOperationException>(() =>
-            WpfApp1.WebUIWindow.GuardBuiltinMiscWrite("misc", tampered));
+            WebUIBridge.GuardBuiltinMiscWrite("misc", tampered));
 
         Assert.Throws<InvalidOperationException>(() =>
-            WpfApp1.WebUIWindow.GuardBuiltinMiscWrite("misc", new byte[MiscImageBuilder.TotalSize]));
+            WebUIBridge.GuardBuiltinMiscWrite("misc", new byte[MiscImageBuilder.TotalSize]));
     }
 
     [Fact]
@@ -41,7 +42,7 @@ public sealed class WebUISafetyTests
         // The controlled exception does not open the generic write gate: edl.flashSelected /
         // TWRP user images writing misc stay rejected through GuardPartitionWrite.
         Assert.Throws<InvalidOperationException>(() =>
-            WpfApp1.WebUIWindow.GuardPartitionWrite("misc"));
+            WebUIBridge.GuardPartitionWrite("misc"));
     }
 
     [Fact]
@@ -125,7 +126,7 @@ public sealed class WebUISafetyTests
     public void FastbootFlashTargetParserHandlesSlotOptions()
     {
         using var image = TempImageFile.Create(4096);
-        var targets = WpfApp1.WebUIWindow.GetFastbootFlashTargets(
+        var targets = WebUIBridge.GetFastbootFlashTargets(
             ["-s", "SERIAL123", "flash", "--slot=all", "boot", image.Path]);
         var target = Assert.Single(targets);
         Assert.Equal("boot", target.Partition);
@@ -183,7 +184,7 @@ public sealed class WebUISafetyTests
         // TwrpErasePartition calls GuardPartitionErase before the detached long task that
         // reaches the service layer; the guard throws here, so ErasePartitionAsync is not dispatched.
         Assert.Throws<InvalidOperationException>(() =>
-            WpfApp1.WebUIWindow.GuardPartitionErase("persist"));
+            WebUIBridge.GuardPartitionErase("persist"));
     }
 
     [Fact]
@@ -191,7 +192,7 @@ public sealed class WebUISafetyTests
     {
         // EdlErasePartitions calls GuardPartitionErase before EdlLongTaskAsync reaches the service layer.
         Assert.Throws<InvalidOperationException>(() =>
-            WpfApp1.WebUIWindow.GuardPartitionErase("persist"));
+            WebUIBridge.GuardPartitionErase("persist"));
     }
 
     [Fact]
@@ -200,7 +201,7 @@ public sealed class WebUISafetyTests
         // EDL-15: the factory-reset channel erases exactly userdata/metadata/frp; each target
         // must pass GuardPartitionErase, while misc.img patching stays blocked (not implemented).
         foreach (var target in new[] { "userdata", "metadata", "frp" })
-            WpfApp1.WebUIWindow.GuardPartitionErase(target);
+            WebUIBridge.GuardPartitionErase(target);
     }
 
     [Theory]
@@ -209,7 +210,7 @@ public sealed class WebUISafetyTests
     public void EraseEntryRejectsSnsSecdataBeforeServiceDispatch(string partition)
     {
         Assert.Throws<InvalidOperationException>(() =>
-            WpfApp1.WebUIWindow.GuardPartitionErase(partition));
+            WebUIBridge.GuardPartitionErase(partition));
     }
 
     [Fact]
@@ -269,7 +270,7 @@ public sealed class WebUISafetyTests
     [Fact]
     public void FhLoaderIsNotInGenericExecutableAllowList()
     {
-        var allowed = WpfApp1.WebUIWindow.AllowedExecutables;
+        var allowed = WebUIBridge.AllowedExecutables;
         Assert.DoesNotContain("fh_loader.exe", allowed, StringComparer.OrdinalIgnoreCase);
     }
 
@@ -362,18 +363,18 @@ public sealed class WebUISafetyTests
     [Fact]
     public void DeviceMutationCommandsAreSerialized()
     {
-        Assert.True(WpfApp1.WebUIWindow.ShouldSerializeDeviceCommand("fastboot", new[] { "flash", "boot", "boot.img" }));
-        Assert.True(WpfApp1.WebUIWindow.ShouldSerializeDeviceCommand("adb", new[] { "push", "local", "/sdcard/x" }));
-        Assert.True(WpfApp1.WebUIWindow.ShouldSerializeDeviceCommand("adb", new[] { "shell", "rm", "-rf", "/data" }));
-        Assert.True(WpfApp1.WebUIWindow.ShouldSerializeDeviceCommand("fh_loader", new[] { "--help" }));
+        Assert.True(WebUIBridge.ShouldSerializeDeviceCommand("fastboot", new[] { "flash", "boot", "boot.img" }));
+        Assert.True(WebUIBridge.ShouldSerializeDeviceCommand("adb", new[] { "push", "local", "/sdcard/x" }));
+        Assert.True(WebUIBridge.ShouldSerializeDeviceCommand("adb", new[] { "shell", "rm", "-rf", "/data" }));
+        Assert.True(WebUIBridge.ShouldSerializeDeviceCommand("fh_loader", new[] { "--help" }));
     }
 
     [Fact]
     public void ReadOnlyCommandsAreNotSerialized()
     {
-        Assert.False(WpfApp1.WebUIWindow.ShouldSerializeDeviceCommand("fastboot", new[] { "getvar", "current-slot" }));
-        Assert.False(WpfApp1.WebUIWindow.ShouldSerializeDeviceCommand("adb", new[] { "devices" }));
-        Assert.False(WpfApp1.WebUIWindow.ShouldSerializeDeviceCommand("adb", new[] { "shell", "getprop", "ro.product.model" }));
+        Assert.False(WebUIBridge.ShouldSerializeDeviceCommand("fastboot", new[] { "getvar", "current-slot" }));
+        Assert.False(WebUIBridge.ShouldSerializeDeviceCommand("adb", new[] { "devices" }));
+        Assert.False(WebUIBridge.ShouldSerializeDeviceCommand("adb", new[] { "shell", "getprop", "ro.product.model" }));
     }
 
     [Fact]
@@ -440,7 +441,7 @@ public sealed class WebUISafetyTests
     [Fact]
     public void GenericExecutableAllowListIsMinimal()
     {
-        var allowed = WpfApp1.WebUIWindow.AllowedExecutables;
+        var allowed = WebUIBridge.AllowedExecutables;
         Assert.Equal(
             new[] { "adb.exe", "explorer.exe", "fastboot.exe", "taskkill.exe" },
             allowed.OrderBy(x => x, StringComparer.OrdinalIgnoreCase).ToArray(),
@@ -456,13 +457,25 @@ public sealed class WebUISafetyTests
     }
 
     [Fact]
-    public void EdlPortNormalizationAcceptsOnlyCom1ToCom999()
+    public void EdlPortNormalizationAcceptsComAndNativeUsbAliases()
     {
-        Assert.Equal("COM3", WpfApp1.WebUIWindow.NormalizeEdlPort("com3"));
-        Assert.Equal("COM12", WpfApp1.WebUIWindow.NormalizeEdlPort("COM12"));
-        Assert.Throws<InvalidOperationException>(() => WpfApp1.WebUIWindow.NormalizeEdlPort("COM0"));
-        Assert.Throws<InvalidOperationException>(() => WpfApp1.WebUIWindow.NormalizeEdlPort("COM3; rm -rf /"));
-        Assert.Throws<InvalidOperationException>(() => WpfApp1.WebUIWindow.NormalizeEdlPort(@"\\.\COM3"));
+        Assert.Equal("COM3", WebUIBridge.NormalizeEdlPort("com3"));
+        Assert.Equal("COM12", WebUIBridge.NormalizeEdlPort("COM12"));
+        Assert.Throws<InvalidOperationException>(() => WebUIBridge.NormalizeEdlPort("COM0"));
+        Assert.Throws<InvalidOperationException>(() => WebUIBridge.NormalizeEdlPort("COM3; rm -rf /"));
+        Assert.Throws<InvalidOperationException>(() => WebUIBridge.NormalizeEdlPort(@"\\.\COM3"));
+
+        if (!OperatingSystem.IsWindows())
+        {
+            Assert.Equal("USB", WebUIBridge.NormalizeEdlPort("usb"));
+            Assert.Equal("USB12", WebUIBridge.NormalizeEdlPort("usb12"));
+            Assert.Throws<InvalidOperationException>(() => WebUIBridge.NormalizeEdlPort("USB0"));
+            Assert.Throws<InvalidOperationException>(() => WebUIBridge.NormalizeEdlPort("USB1; reboot"));
+        }
+        else
+        {
+            Assert.Throws<InvalidOperationException>(() => WebUIBridge.NormalizeEdlPort("USB"));
+        }
     }
 
     [Fact]
@@ -484,7 +497,7 @@ public sealed class WebUISafetyTests
             LastLBA = 20,
             SizeBytes = 11 * 4096
         };
-        WpfApp1.WebUIWindow.ValidatePartitionsAgainstDevice(new[] { requested }, new[] { actual });
+        WebUIBridge.ValidatePartitionsAgainstDevice(new[] { requested }, new[] { actual });
 
         var forged = new OplusEdlTool.Services.PartitionEntry
         {
@@ -495,23 +508,23 @@ public sealed class WebUISafetyTests
             SizeBytes = 16 * 4096
         };
         var exception = Assert.Throws<InvalidOperationException>(() =>
-            WpfApp1.WebUIWindow.ValidatePartitionsAgainstDevice(new[] { forged }, new[] { actual }));
+            WebUIBridge.ValidatePartitionsAgainstDevice(new[] { forged }, new[] { actual }));
         Assert.Contains("GPT 不一致", exception.Message, StringComparison.Ordinal);
     }
 
     [Fact]
     public void PackageNameValidationRejectsShellMetacharacters()
     {
-        Assert.Equal("com.example.app", WpfApp1.WebUIWindow.ValidateAndroidPackageName("com.example.app"));
+        Assert.Equal("com.example.app", WebUIBridge.ValidateAndroidPackageName("com.example.app"));
         Assert.Throws<InvalidOperationException>(() =>
-            WpfApp1.WebUIWindow.ValidateAndroidPackageName("com.example; rm -rf /"));
+            WebUIBridge.ValidateAndroidPackageName("com.example; rm -rf /"));
     }
 
     [Fact]
     public void WorkingDirectoryAllowsProgramDirectoryItself()
     {
         var baseDir = System.AppContext.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar);
-        Assert.Equal(baseDir, WpfApp1.WebUIWindow.NormalizeWorkingDirectory(baseDir));
+        Assert.Equal(baseDir, WebUIBridge.NormalizeWorkingDirectory(baseDir));
     }
 
     [Theory]
@@ -679,6 +692,67 @@ public sealed class WebUISafetyTests
         return doc.RootElement.GetProperty("properties").Clone();
     }
 
+    [Fact]
+    public void NonWindowsExplorerOpensThroughSystemOpener()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        var opener = WebUIBridge.ResolveAllowedExecutable("explorer.exe");
+        Assert.Equal(OperatingSystem.IsMacOS() ? "/usr/bin/open" : "/usr/bin/xdg-open", opener);
+    }
+
+    [Fact]
+    public void NonWindowsExplorerOpenerKeepsSingleExistingDirectoryRule()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        InvokeGuard("open", [Path.GetTempPath()], new { });
+        Assert.Throws<InvalidOperationException>(() => InvokeGuard("open", [Path.GetTempPath(), "--background"], new { }));
+        Assert.Throws<InvalidOperationException>(() =>
+            InvokeGuard("xdg-open", [Path.Combine(Path.GetTempPath(), "vtb-missing-" + Guid.NewGuid().ToString("N"))], new { }));
+        Assert.False(WebUIBridge.IsAllowedExecutable("open"));
+        Assert.False(WebUIBridge.IsAllowedExecutable("xdg-open"));
+    }
+
+    [Fact]
+    public void NonWindowsAllowedToolOutsideAppDirectoryAndUserFolderIsRejected()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        var root = Path.Combine(Path.GetTempPath(), "vtb-allowed-" + Guid.NewGuid().ToString("N"));
+        var appDir = Path.Combine(root, "app");
+        var localDir = Path.Combine(root, "local");
+        var strayDir = Path.Combine(root, "stray");
+        Directory.CreateDirectory(appDir);
+        Directory.CreateDirectory(localDir);
+        Directory.CreateDirectory(strayDir);
+        try
+        {
+            var stray = Path.Combine(strayDir, "adb");
+            File.WriteAllBytes(stray, Array.Empty<byte>());
+            Assert.Throws<InvalidOperationException>(() =>
+                WebUIBridge.ResolveAllowedExecutable(stray, appDir, localDir));
+
+            // The user drop-in folder is a documented location for allowed tools.
+            var local = Path.Combine(localDir, "adb");
+            File.WriteAllBytes(local, Array.Empty<byte>());
+            Assert.Equal(Path.GetFullPath(local), WebUIBridge.ResolveAllowedExecutable(local, appDir, localDir));
+        }
+        finally
+        {
+            try { Directory.Delete(root, true); } catch { }
+        }
+    }
+
     private sealed class TempImageFile : IDisposable
     {
         public string Path { get; }
@@ -708,11 +782,11 @@ public sealed class WebUISafetyTests
     private static void InvokeGuard(string executable, string[] arguments, object request)
     {
         using var document = JsonDocument.Parse(JsonSerializer.Serialize(request));
-        WpfApp1.WebUIWindow.GuardExecCommand(executable, arguments, document.RootElement);
+        WebUIBridge.GuardExecCommand(executable, arguments, document.RootElement);
     }
 
     private static HashSet<string> InvokeOugaScheme(string scheme, string[] partitions)
     {
-        return WpfApp1.WebUIWindow.ResolveOugaExtractSet(scheme, partitions);
+        return WebUIBridge.ResolveOugaExtractSet(scheme, partitions);
     }
 }

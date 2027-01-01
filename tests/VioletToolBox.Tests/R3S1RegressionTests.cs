@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using System.Text.Json;
+using VioletToolBox.Bridge;
 using WpfApp1;
 using Xunit;
 
@@ -170,6 +171,6 @@ public sealed class R3S1RegressionTests
     private static void InvokeGuard(string executable, string[] arguments, object request)
     {
         using var document = JsonDocument.Parse(JsonSerializer.Serialize(request));
-        WpfApp1.WebUIWindow.GuardExecCommand(executable, arguments, document.RootElement);
+        WebUIBridge.GuardExecCommand(executable, arguments, document.RootElement);
     }
 }

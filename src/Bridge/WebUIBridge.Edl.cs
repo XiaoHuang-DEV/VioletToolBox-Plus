@@ -12,13 +12,13 @@ using OplusEdlTool.Services;
 using VioletToolBox.Core;
 using VioletToolBox.Edl;
 
-namespace WpfApp1
+namespace VioletToolBox.Bridge
 {
     /// <summary>
     /// EDL maintenance operations exposed to the WebUI: factory reset, GPT backup,
     /// modem fingerprint backup, OEM unlock, and diagnostic port activation.
     /// </summary>
-    public partial class WebUIWindow
+    public partial class WebUIBridge
     {
         // ═══════════ 1. edl.factoryReset: factory reset ═══════════
         private async Task<object> EdlFactoryReset(JsonElement args)

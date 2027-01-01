@@ -5,6 +5,7 @@ using System.Linq;
 using System.Text;
 using OplusEdlTool.Services;
 using Payload_Dumper_C_.Core;
+using VioletToolBox.Bridge;
 using WpfApp1;
 using Xunit;
 

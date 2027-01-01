@@ -1,4 +1,5 @@
 using System;
+using System.Buffers.Binary;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -7,6 +8,8 @@ using System.Threading;
 using System.Threading.Tasks;
 using Payload_Dumper_C_.Core;
 using VioletToolBox.Core;
+using VioletToolBox.Core.Firehose;
+using VioletToolBox.Core.Platform;
 using VioletToolBox.Edl;
 
 namespace OplusEdlTool.Services
@@ -18,10 +21,69 @@ namespace OplusEdlTool.Services
         public string StorageType { get; set; } = "ufs";
         private string? ToolsDirCache;
         private string? WorkDirCache;
+
+        // The bridge creates a fresh EdlService per request, while a native Firehose session
+        // must survive across those requests until an explicit reset, failure, or app exit.
+        private static readonly object NativeTransportGate = new();
+        private static EdlTransport? _sharedNativeTransport;
+        private static Action<string>? _sharedNativeLog;
+
         public EdlService(System.Action<string>? onLine = null, System.Action<int>? onPercent = null)
         {
             this.onLine = onLine;
             this.onPercent = onPercent;
+        }
+
+        /// <summary>
+        /// Non-Windows hosts cannot run the proprietary fh_loader.exe / QSaharaServer.exe
+        /// PE tools, so they use the built-in libusb Sahara/Firehose transport. Windows keeps
+        /// the legacy tool path unchanged.
+        /// </summary>
+        private static bool UseNativeTransport => PlatformInfo.UseNativeEdlTransport;
+
+        /// <summary>Test hook replacing the libusb transport factory for native-session tests.</summary>
+        internal static Func<EdlTransport>? NativeTransportFactory { get; set; }
+
+        private EdlTransport NativeTransport()
+        {
+            lock (NativeTransportGate)
+            {
+                _sharedNativeLog = onLine;
+                if (_sharedNativeTransport != null)
+                    return _sharedNativeTransport;
+                var factory = NativeTransportFactory;
+                _sharedNativeTransport = factory != null
+                    ? factory()
+                    : EdlTransport.CreateDefault(line => _sharedNativeLog?.Invoke(line));
+                return _sharedNativeTransport;
+            }
+        }
+
+        /// <summary>Closes the shared native Firehose transport and clears its session state.</summary>
+        public static void ResetNativeTransport()
+        {
+            EdlTransport? old;
+            lock (NativeTransportGate)
+            {
+                old = _sharedNativeTransport;
+                _sharedNativeTransport = null;
+            }
+            if (old is null) return;
+            try { old.Dispose(); } catch { }
+        }
+
+        private async Task<bool> RunNativeAsync(Func<Task> action)
+        {
+            try
+            {
+                await action();
+                return true;
+            }
+            catch (EdlTransportException ex)
+            {
+                onLine?.Invoke(ex.Message);
+                return false;
+            }
         }
 
         public void ReportProgress(int percent)
@@ -80,6 +142,11 @@ namespace OplusEdlTool.Services
 
         private async Task<bool> SendProgrammerSingleAsync(string port, string devprgPath, CancellationToken cancellationToken = default)
         {
+            if (UseNativeTransport)
+            {
+                ResetNativeTransport();
+                return await RunNativeAsync(() => NativeTransport().EnterFirehoseAsync(devprgPath, cancellationToken));
+            }
             var tools = FindToolsDir();
             var workDir = GetWorkDir();
             var device = BuildDevicePath(port);
@@ -95,6 +162,14 @@ namespace OplusEdlTool.Services
         /// </summary>
         public async Task<bool> SendProgrammerManifestAsync(string port, IReadOnlyList<SaharaProgrammerImage> images, CancellationToken cancellationToken = default)
         {
+            if (UseNativeTransport)
+            {
+                var nativeImages = images
+                    .Select(image => new ProgrammerImage((uint)image.ImageId, image.FilePath))
+                    .ToList();
+                ResetNativeTransport();
+                return await RunNativeAsync(() => NativeTransport().EnterFirehoseAsync(nativeImages, cancellationToken));
+            }
             var tools = FindToolsDir();
             var workDir = GetWorkDir();
             var device = BuildDevicePath(port);
@@ -118,8 +193,34 @@ namespace OplusEdlTool.Services
             return await SendSignedDigestTableAsync(port, signaturePath, cancellationToken);
         }
 
+        /// <summary>
+        /// Offline inspection of the digest table and signature blob. Device-dependent stages
+        /// are reported separately; this call never contacts the device.
+        /// </summary>
+        public SignatureChainReport InspectSignatureChain(string? digestTablePath, string? signaturePath) =>
+            OplusSignatureChain.Inspect(digestTablePath, signaturePath);
+
         private async Task<bool> SendSignedDigestTableAsync(string port, string tablePath, CancellationToken cancellationToken)
         {
+            if (UseNativeTransport)
+            {
+                if (!File.Exists(tablePath))
+                {
+                    onLine?.Invoke($"摘要或签名文件不存在：{Path.GetFileName(tablePath)}");
+                    return false;
+                }
+
+                var blob = await File.ReadAllBytesAsync(tablePath, cancellationToken);
+                if (blob.Length == 0)
+                {
+                    onLine?.Invoke($"摘要或签名文件为空：{Path.GetFileName(tablePath)}");
+                    return false;
+                }
+
+                var sigXml = FirehoseProtocol.BuildSigCommand("sig", blob.Length, verbose: true);
+                return await RunNativeAsync(() =>
+                    NativeTransport().SendSignedBlobAsync(sigXml, blob, cancellationToken));
+            }
             var tools = FindToolsDir();
             var workDir = GetWorkDir();
             var device = BuildDevicePath(port);
@@ -130,6 +231,11 @@ namespace OplusEdlTool.Services
         }
         public async Task<bool> SendVerifyAsync(string port, CancellationToken cancellationToken = default)
         {
+            if (UseNativeTransport)
+            {
+                return await RunNativeAsync(() =>
+                    NativeTransport().SendXmlAsync(FirehoseProtocol.BuildVerifyPing(), cancellationToken));
+            }
             var tools = FindToolsDir();
             var workDir = GetWorkDir();
             var xml = Path.Combine(workDir, "cmd.xml");
@@ -142,6 +248,11 @@ namespace OplusEdlTool.Services
         }
         public async Task<bool> SendSha256InitAsync(string port, CancellationToken cancellationToken = default)
         {
+            if (UseNativeTransport)
+            {
+                return await RunNativeAsync(() =>
+                    NativeTransport().SendXmlAsync(FirehoseProtocol.BuildSha256Init(), cancellationToken));
+            }
             var tools = FindToolsDir();
             var workDir = GetWorkDir();
             var xml = Path.Combine(workDir, "cmd.xml");
@@ -154,6 +265,10 @@ namespace OplusEdlTool.Services
         }
         public async Task<bool> ConfigureAsync(string port, CancellationToken cancellationToken = default)
         {
+            if (UseNativeTransport)
+            {
+                return await RunNativeAsync(() => NativeTransport().ConfigureAsync(StorageType, cancellationToken));
+            }
             var tools = FindToolsDir();
             var workDir = GetWorkDir();
             var xml = Path.Combine(workDir, "cmd.xml");
@@ -167,6 +282,12 @@ namespace OplusEdlTool.Services
         }
         public async Task<(string rwmode, string gptmainMode)> TestRwModeAsync(string port, CancellationToken cancellationToken = default)
         {
+            if (UseNativeTransport)
+            {
+                // The native transport has no legacy special_rw_mode probe; the mode string is
+                // only consumed by the Windows tool path.
+                return ("", "");
+            }
             var tools = FindToolsDir();
             var workDir = GetWorkDir();
             var xml = Path.Combine(workDir, "cmd.xml");
@@ -199,6 +320,34 @@ namespace OplusEdlTool.Services
         {
             if (numSectors == 0)
                 throw new InvalidOperationException("Read sector count must be greater than zero");
+
+            if (UseNativeTransport)
+            {
+                var nativeRoot = string.IsNullOrWhiteSpace(outputDirectory) ? GetWorkDir() : Path.GetFullPath(outputDirectory);
+                Directory.CreateDirectory(nativeRoot);
+                var nativeOut = Path.Combine(nativeRoot, fileName);
+                var partPath = nativeOut + ".part";
+                try
+                {
+                    await using (var stream = new FileStream(partPath, FileMode.Create, FileAccess.Write, FileShare.None, 65536, useAsync: true))
+                    {
+                        await NativeTransport().ReadSectorsToStreamAsync(lun, startSector, numSectors, sectorSize, stream, cancellationToken);
+                    }
+                    File.Move(partPath, nativeOut, overwrite: true);
+                    return nativeOut;
+                }
+                catch (EdlTransportException ex)
+                {
+                    onLine?.Invoke(ex.Message);
+                    try { File.Delete(partPath); } catch { }
+                    return null;
+                }
+                catch
+                {
+                    try { File.Delete(partPath); } catch { }
+                    throw;
+                }
+            }
 
             var tools = FindToolsDir();
             var workDir = GetWorkDir();
@@ -492,33 +641,6 @@ namespace OplusEdlTool.Services
             public ulong EndSector => startSector + numPartitionSectors;
         }
 
-        private List<(string label, string filename)> ParsePartitionInfoFromXml(string xmlPath)
-        {
-            var partitions = new List<(string label, string filename)>();
-            var skipLabels = new HashSet<string>(StringComparer.OrdinalIgnoreCase) 
-            { 
-                "PrimaryGPT", "BackupGPT"
-            };
-            
-            try
-            {
-                if (!File.Exists(xmlPath)) return partitions;
-                var doc = System.Xml.Linq.XDocument.Load(xmlPath);
-                var programs = doc.Descendants("program");
-                foreach (var program in programs)
-                {
-                    var label = program.Attribute("label")?.Value;
-                    var filename = program.Attribute("filename")?.Value;
-                    if (!string.IsNullOrEmpty(label) && !string.IsNullOrEmpty(filename) && !skipLabels.Contains(label))
-                    {
-                        partitions.Add((label, filename));
-                    }
-                }
-            }
-            catch { }
-            return partitions;
-        }
-        
         public async Task<bool> WritePatchXmlAsync(
             string port,
             string patchXmlPath,
@@ -526,15 +648,139 @@ namespace OplusEdlTool.Services
             string? searchPath = null,
             CancellationToken cancellationToken = default)
         {
-            var tools = FindToolsDir();
-            var workDir = GetWorkDir();
-            var device = BuildDevicePath(port);
-            
             if (!File.Exists(patchXmlPath))
             {
                 onLine?.Invoke($"Patch file not found: {patchXmlPath}");
                 return false;
             }
+
+            if (UseNativeTransport)
+            {
+                var xml = await File.ReadAllTextAsync(patchXmlPath, cancellationToken);
+                var programEntries = FirehoseProtocol.ParseProgramCommands(xml);
+                var patchEntries = FirehosePatchCommand.Parse(xml);
+
+                if (programEntries.Count == 0 && patchEntries.Count == 0)
+                {
+                    onLine?.Invoke("未在 XML 中找到可写入的 program 或 patch 条目");
+                    return false;
+                }
+
+                var imageRoot = string.IsNullOrWhiteSpace(searchPath)
+                    ? Path.GetDirectoryName(patchXmlPath) ?? GetWorkDir()
+                    : Path.GetFullPath(searchPath);
+
+                // rawprogram / raw_write documents carry <program> entries: validate every
+                // entry before sending any write command so a bad late entry cannot leave
+                // earlier partitions already modified on the device.
+                var preparedPrograms = new List<(FirehoseProtocol.ProgramEntry Entry, string ImagePath, long Length)>(programEntries.Count);
+                for (var index = 0; index < programEntries.Count; index++)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    var entry = programEntries[index];
+                    if (string.IsNullOrWhiteSpace(entry.FileName))
+                    {
+                        onLine?.Invoke($"写入条目 {index + 1} 缺少文件名，无法写入");
+                        return false;
+                    }
+                    if (entry.NumSectors == 0)
+                    {
+                        onLine?.Invoke($"写入条目 {entry.FileName} 的扇区数为零，拒绝写入");
+                        return false;
+                    }
+                    if (!string.IsNullOrWhiteSpace(entry.StartSectorExpression))
+                    {
+                        onLine?.Invoke($"写入条目 {entry.FileName} 的 start_sector 表达式未解析，拒绝写入：{entry.StartSectorExpression}");
+                        return false;
+                    }
+                    if (!entry.HasStartSector)
+                    {
+                        onLine?.Invoke($"写入条目 {entry.FileName} 缺少 start_sector，拒绝写入");
+                        return false;
+                    }
+                    if (!entry.HasValidSectorSize || entry.SectorSize <= 0)
+                    {
+                        onLine?.Invoke($"写入条目 {entry.FileName} 的扇区大小非法：{entry.SectorSize}");
+                        return false;
+                    }
+                    if (entry.Sparse)
+                    {
+                        onLine?.Invoke($"写入条目 {entry.FileName} 标记为 sparse=\"true\"，当前不支持 sparse program 写入，拒绝写入");
+                        return false;
+                    }
+                    if (entry.FileSectorOffset != 0)
+                    {
+                        onLine?.Invoke($"写入条目 {entry.FileName} 的 file_sector_offset 非零或非法，当前不支持，拒绝写入");
+                        return false;
+                    }
+                    var imagePath = Path.Combine(imageRoot, entry.FileName);
+                    if (!File.Exists(imagePath))
+                    {
+                        onLine?.Invoke($"镜像文件不存在：{entry.FileName}");
+                        return false;
+                    }
+                    var imageInfo = new FileInfo(imagePath);
+                    if (imageInfo.Length <= 0)
+                    {
+                        onLine?.Invoke($"镜像文件为空：{entry.FileName}");
+                        return false;
+                    }
+                    if (imageInfo.Length % entry.SectorSize != 0)
+                    {
+                        onLine?.Invoke($"镜像未按 {entry.SectorSize} 字节扇区对齐：{entry.FileName}");
+                        return false;
+                    }
+                    if (!EdlBounds.TrySectorBytes(entry.NumSectors, entry.SectorSize, out var rangeBytes))
+                    {
+                        onLine?.Invoke($"写入条目 {entry.FileName} 的扇区范围容量溢出，拒绝写入");
+                        return false;
+                    }
+                    if ((ulong)imageInfo.Length > rangeBytes)
+                    {
+                        onLine?.Invoke($"镜像文件超过 program 声明的扇区范围：{entry.FileName}（{imageInfo.Length} > {rangeBytes}）");
+                        return false;
+                    }
+                    preparedPrograms.Add((entry, imagePath, imageInfo.Length));
+                }
+                foreach (var prepared in preparedPrograms)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    await using var stream = new FileStream(prepared.ImagePath, FileMode.Open, FileAccess.Read, FileShare.Read, 65536, useAsync: true);
+                    var ok = await RunNativeAsync(() => NativeTransport().WriteSectorsFromStreamAsync(
+                        prepared.Entry.Lun, prepared.Entry.StartSector, stream, prepared.Length, prepared.Entry.SectorSize, cancellationToken));
+                    if (!ok) return false;
+                }
+
+                // Real oplus patchN.xml documents carry <patch> entries: only DISK patches are
+                // sent to the device as <data><patch .../></data> commands (qfil behavior);
+                // local file patches (gpt_main0.bin, gpt_backup0.bin, ...) are skipped.
+                if (patchEntries.Count > 0)
+                {
+                    var plan = FirehosePatchCommand.PlanDevicePatches(patchEntries);
+                    foreach (var skipped in plan.SkippedLocalPatches)
+                    {
+                        var skippedName = string.IsNullOrWhiteSpace(skipped.FileName) ? "未提供文件名" : skipped.FileName;
+                        var skippedWhat = string.IsNullOrWhiteSpace(skipped.What) ? "" : $"，说明：{skipped.What}";
+                        onLine?.Invoke($"跳过本地文件补丁（不下发设备）：{skippedName}{skippedWhat}");
+                    }
+                    for (var index = 0; index < plan.DiskCommands.Count; index++)
+                    {
+                        cancellationToken.ThrowIfCancellationRequested();
+                        var patch = plan.DiskPatches[index];
+                        var command = plan.DiskCommands[index];
+                        var ok = await RunNativeAsync(() => NativeTransport().SendXmlAsync(command, cancellationToken));
+                        if (!ok) return false;
+                        onLine?.Invoke($"已下发设备补丁：sector {patch.StartSector}，偏移 {patch.ByteOffset}，长度 {patch.SizeInBytes}");
+                    }
+                    onLine?.Invoke($"补丁处理完成：下发 {plan.DiskCommands.Count} 条 DISK 补丁，跳过 {plan.SkippedLocalPatches.Count} 条本地文件补丁");
+                }
+                return true;
+            }
+
+            var tools = FindToolsDir();
+            var workDir = GetWorkDir();
+            var device = BuildDevicePath(port);
+            
 
             var patchFileName = Path.GetFileName(patchXmlPath);
             onLine?.Invoke($"Writing patch: {patchFileName}...");
@@ -642,8 +888,8 @@ namespace OplusEdlTool.Services
                 if (!File.Exists(patchPath))
                 {
                     missingCount++;
-                    onLine?.Invoke($"Patch file not found, skipping: {patchFileName}");
-                    continue;
+                    onLine?.Invoke($"Patch file not found, aborting remaining patch files: {patchFileName}");
+                    break;
                 }
 
                 var ok = await WritePatchXmlAsync(port, patchPath, rwmode, cancellationToken: cancellationToken);
@@ -654,11 +900,12 @@ namespace OplusEdlTool.Services
                 else
                 {
                     failedCount++;
-                    onLine?.Invoke($"Warning: Failed to apply {patchFileName}, continuing with next patch...");
+                    onLine?.Invoke($"Failed to apply {patchFileName}, aborting remaining patch files");
+                    break;
                 }
             }
 
-            onLine?.Invoke($"Patch application completed: {successCount}/{patchNumbers.Count} successful, {failedCount} failed, {missingCount} missing");
+            onLine?.Invoke($"Patch application stopped: {successCount}/{patchNumbers.Count} successful, {failedCount} failed, {missingCount} missing");
             return new PatchXmlResult(patchNumbers.Count, successCount, failedCount, missingCount);
         }
 
@@ -719,10 +966,133 @@ namespace OplusEdlTool.Services
             }
         }
 
+        /// <summary>
+        /// Re-reads each LUN's primary and backup GPT after patches are applied and verifies
+        /// that both headers and entry arrays are structurally valid and still point at each
+        /// other. A mismatch throws so the caller can abort before rebooting the device.
+        /// </summary>
+        public async Task VerifyDeviceGptPairAsync(
+            string port, IEnumerable<int> luns, string rwmode, CancellationToken cancellationToken = default)
+        {
+            ArgumentNullException.ThrowIfNull(luns);
+            var sectorSize = StorageType == "emmc" ? 512 : 4096;
+            foreach (var lun in luns.Distinct().OrderBy(l => l).ToList())
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (lun < 0 || lun > 12)
+                    throw new InvalidOperationException($"LUN{lun} 序号超出允许范围，无法复核设备 GPT");
+
+                var primaryHeader = await ReadSectorRangeAsync(port, lun, 1UL, 1UL, rwmode, cancellationToken);
+                if (primaryHeader == null || primaryHeader.Length < sectorSize ||
+                    !HasGptHeaderSignature(primaryHeader))
+                {
+                    throw new InvalidOperationException($"LUN{lun} 主 GPT 头读取失败或签名无效，拒绝重启");
+                }
+                var primary = await ParseDeviceGptAsync(port, lun, primaryHeader, true, sectorSize, rwmode, cancellationToken);
+                if (primary.MyLba != 1UL)
+                    throw new InvalidOperationException($"LUN{lun} 主 GPT 头 MyLBA 异常：{primary.MyLba}");
+                var backupLba = primary.AlternateLba;
+                if (backupLba <= 1UL)
+                    throw new InvalidOperationException($"LUN{lun} 主 GPT 头 AlternateLBA 异常：{backupLba}");
+
+                var backupHeader = await ReadSectorRangeAsync(port, lun, backupLba, 1UL, rwmode, cancellationToken);
+                if (backupHeader == null || backupHeader.Length < sectorSize ||
+                    !HasGptHeaderSignature(backupHeader))
+                {
+                    throw new InvalidOperationException($"LUN{lun} 备 GPT 头读取失败或签名无效，拒绝重启");
+                }
+                var backup = await ParseDeviceGptAsync(port, lun, backupHeader, false, sectorSize, rwmode, cancellationToken);
+                if (!GptTableValidator.ValidateCandidatePair(lun, primary, backup, out var pairError))
+                    throw new InvalidOperationException($"LUN{lun} 设备主备 GPT 复核失败：{pairError}");
+            }
+        }
+
+        private static bool HasGptHeaderSignature(byte[] header) =>
+            header.Length >= 8 && System.Text.Encoding.ASCII.GetString(header, 0, 8) == "EFI PART";
+
+        private async Task<GptCandidateTable> ParseDeviceGptAsync(
+            string port, int lun, byte[] header, bool isPrimary, int sectorSize, string rwmode,
+            CancellationToken cancellationToken)
+        {
+            var copyName = isPrimary ? "主" : "备";
+            if (!HasGptHeaderSignature(header))
+                throw new InvalidOperationException($"LUN{lun} {copyName} GPT 头签名无效");
+            var headerSize = BinaryPrimitives.ReadUInt32LittleEndian(header.AsSpan(12, 4));
+            if (headerSize < 92 || headerSize > (uint)sectorSize)
+                throw new InvalidOperationException($"LUN{lun} {copyName} GPT 头长度异常：{headerSize}");
+            var storedHeaderCrc = BinaryPrimitives.ReadUInt32LittleEndian(header.AsSpan(16, 4));
+            var headerCopy = header.AsSpan(0, (int)headerSize).ToArray();
+            BinaryPrimitives.WriteUInt32LittleEndian(headerCopy.AsSpan(16, 4), 0);
+            if (Crc32.Compute(headerCopy) != storedHeaderCrc)
+                throw new InvalidOperationException($"LUN{lun} {copyName} GPT 头 CRC32 校验失败");
+
+            var myLba = BinaryPrimitives.ReadUInt64LittleEndian(header.AsSpan(24, 8));
+            var altLba = BinaryPrimitives.ReadUInt64LittleEndian(header.AsSpan(32, 8));
+            var entryLba = BinaryPrimitives.ReadUInt64LittleEndian(header.AsSpan(72, 8));
+            var entryCount = BinaryPrimitives.ReadUInt32LittleEndian(header.AsSpan(80, 4));
+            var entrySize = BinaryPrimitives.ReadUInt32LittleEndian(header.AsSpan(84, 4));
+            if (entryCount == 0 || entryCount > 4096 || entrySize < 128 || entrySize > 4096 || entrySize % 128 != 0)
+                throw new InvalidOperationException($"LUN{lun} {copyName} GPT 条目区元数据非法");
+
+            long entryBytes;
+            try { entryBytes = checked((long)entryCount * entrySize); }
+            catch (OverflowException)
+            {
+                throw new InvalidOperationException($"LUN{lun} {copyName} GPT 条目区尺寸溢出");
+            }
+            const long MaxEntryBytes = 64L * 1024 * 1024;
+            if (entryBytes > MaxEntryBytes - sectorSize)
+                throw new InvalidOperationException($"LUN{lun} {copyName} GPT 条目区尺寸异常：{entryBytes}");
+            var entrySectors = ((ulong)entryBytes + (ulong)sectorSize - 1) / (ulong)sectorSize;
+            if (entrySectors == 0 || entrySectors > (ulong)(MaxEntryBytes / sectorSize))
+                throw new InvalidOperationException($"LUN{lun} {copyName} GPT 条目区扇区数异常");
+
+            int entryOffset;
+            if (isPrimary)
+            {
+                if (entryLba <= myLba)
+                    throw new InvalidOperationException($"LUN{lun} 主 GPT 条目区 LBA 异常：{entryLba}");
+                var gap = entryLba - myLba;
+                if (gap > (ulong)(MaxEntryBytes / sectorSize))
+                    throw new InvalidOperationException($"LUN{lun} 主 GPT 条目区偏移异常：{gap}");
+                entryOffset = checked((int)(gap * (ulong)sectorSize));
+                if (entryOffset > MaxEntryBytes - entryBytes)
+                    throw new InvalidOperationException($"LUN{lun} 主 GPT 条目区尺寸异常");
+            }
+            else
+            {
+                if (entryLba >= myLba || myLba - entryLba < entrySectors)
+                    throw new InvalidOperationException($"LUN{lun} 备 GPT 条目区 LBA 异常：{entryLba}");
+                entryOffset = sectorSize;
+            }
+
+            var entries = await ReadSectorRangeAsync(port, lun, entryLba, entrySectors, rwmode, cancellationToken);
+            if (entries == null || entries.Length < entryBytes)
+                throw new InvalidOperationException($"LUN{lun} {copyName} GPT 条目区读取失败或不完整");
+
+            var totalLength = entryOffset + entryBytes;
+            if (totalLength > int.MaxValue)
+                throw new InvalidOperationException($"LUN{lun} {copyName} GPT 条目区尺寸异常");
+            var data = new byte[(int)Math.Max(totalLength, sectorSize)];
+            Buffer.BlockCopy(header, 0, data, 0, sectorSize);
+            Buffer.BlockCopy(entries, 0, data, entryOffset, (int)entryBytes);
+            if (!GptTableValidator.TryParseImage(data, sectorSize, out var table, out var parseError) || table == null)
+                throw new InvalidOperationException($"LUN{lun} {copyName} GPT 结构校验失败：{parseError}");
+            if (table.MyLba != myLba || table.AlternateLba != altLba || table.EntryLba != entryLba)
+                throw new InvalidOperationException($"LUN{lun} {copyName} GPT 头字段解析不一致");
+            return table;
+        }
+
         public async Task<bool> SendSetBootableStorageDriveAsync(string port, int value, CancellationToken cancellationToken = default)
         {
             if (value is < 0 or > 2)
                 throw new InvalidOperationException("setbootablestoragedrive value must be 0, 1 or 2.");
+            if (UseNativeTransport)
+            {
+                return await RunNativeAsync(() =>
+                    NativeTransport().SendXmlAsync(
+                        FirehoseProtocol.BuildSetBootableStorageDrive(value), cancellationToken));
+            }
 
             var tools = FindToolsDir();
             var workDir = GetWorkDir();
@@ -764,10 +1134,17 @@ namespace OplusEdlTool.Services
                     $"Invalid partition range for erase: {part.Name}. start={part.FirstLBA}, end={part.LastLBA}.");
 
             var numSectors = eraseSectorCount.Value;
+            var sectorSize = StorageType == "emmc" ? 512 : 4096;
+
+            if (UseNativeTransport)
+            {
+                var eraseLabel = string.IsNullOrWhiteSpace(part.Name) ? "partition" : part.Name;
+                return await RunNativeAsync(() => NativeTransport().EraseSectorsAsync(
+                    part.Lun, eraseLabel, part.FirstLBA, numSectors, sectorSize, cancellationToken));
+            }
 
             var tools = FindToolsDir();
             var workDir = GetWorkDir();
-            var sectorSize = StorageType == "emmc" ? 512 : 4096;
             var xml = Path.Combine(workDir, "cmd.xml");
             var label = System.Security.SecurityElement.Escape(
                 string.IsNullOrWhiteSpace(part.Name) ? "partition" : part.Name) ?? "partition";
@@ -789,6 +1166,13 @@ namespace OplusEdlTool.Services
 
         public async Task<bool> RebootToEdlAsync(string port, CancellationToken cancellationToken = default)
         {
+            if (UseNativeTransport)
+            {
+                var ok = await RunNativeAsync(() =>
+                    NativeTransport().SendXmlAsync(FirehoseProtocol.BuildPowerReset(), cancellationToken));
+                if (ok) ResetNativeTransport();
+                return ok;
+            }
             var tools = FindToolsDir();
             var workDir = GetWorkDir();
             var device = BuildDevicePath(port);
@@ -817,6 +1201,13 @@ namespace OplusEdlTool.Services
         /// <summary>Send the power reset command to reboot the EDL device (used for auto-reboot after flashing).</summary>
         public async Task<bool> ResetDeviceAsync(string port, CancellationToken cancellationToken = default)
         {
+            if (UseNativeTransport)
+            {
+                var ok = await RunNativeAsync(() =>
+                    NativeTransport().SendXmlAsync(FirehoseProtocol.BuildPowerReset(), cancellationToken));
+                if (ok) ResetNativeTransport();
+                return ok;
+            }
             var tools = FindToolsDir();
             var workDir = GetWorkDir();
             var device = BuildDevicePath(port);
@@ -845,6 +1236,12 @@ namespace OplusEdlTool.Services
             if (rejectionReason != null)
                 throw new InvalidOperationException(rejectionReason);
 
+            if (UseNativeTransport)
+            {
+                return await RunNativeAsync(() =>
+                    NativeTransport().SendXmlAsync(FirehoseProtocol.BuildFormat(lun), cancellationToken));
+            }
+
             var tools = FindToolsDir();
             var workDir = GetWorkDir();
             var device = BuildDevicePath(port);
@@ -861,6 +1258,60 @@ namespace OplusEdlTool.Services
 
         public async Task<(ulong startSector, ulong numSectors)?> ReadSuperPartitionInfoAsync(string port, string rwmode, CancellationToken cancellationToken = default)
         {
+            if (UseNativeTransport)
+            {
+                var nativeSectorSize = StorageType == "emmc" ? 512 : 4096;
+                var headerPath = await ReadSectorsAsync(port, 0, 1, 1UL, nativeSectorSize,
+                    "super_gpt_header.bin", rwmode, cancellationToken: cancellationToken);
+                if (headerPath == null)
+                {
+                    onLine?.Invoke("读取设备 GPT 头失败");
+                    return null;
+                }
+
+                var header = await File.ReadAllBytesAsync(headerPath, cancellationToken);
+                if (header.Length < 92 ||
+                    System.Text.Encoding.ASCII.GetString(header, 0, 8) != "EFI PART")
+                {
+                    onLine?.Invoke("设备 GPT 头签名无效");
+                    return null;
+                }
+
+                var peLba = BitConverter.ToUInt64(header, 72);
+                var peCount = BitConverter.ToUInt32(header, 80);
+                var peSize = BitConverter.ToUInt32(header, 84);
+                if (peCount == 0 || peCount > 4096 || peSize < 128 || peSize > 4096 || peSize % 8 != 0)
+                {
+                    onLine?.Invoke("设备 GPT 条目区参数无效");
+                    return null;
+                }
+
+                var entryBytes = (ulong)peCount * peSize;
+                var entrySectors = (entryBytes + (ulong)nativeSectorSize - 1) / (ulong)nativeSectorSize;
+                var entriesPath = await ReadSectorsAsync(port, 0, peLba, entrySectors, nativeSectorSize,
+                    "super_gpt_entries.bin", rwmode, cancellationToken: cancellationToken);
+                if (entriesPath == null)
+                {
+                    onLine?.Invoke("读取设备 GPT 条目区失败");
+                    return null;
+                }
+
+                var entries = await File.ReadAllBytesAsync(entriesPath, cancellationToken);
+                var blob = new byte[(ulong)nativeSectorSize * 2 + (ulong)entries.Length];
+                Buffer.BlockCopy(header, 0, blob, nativeSectorSize, header.Length);
+                Buffer.BlockCopy(entries, 0, blob, nativeSectorSize * 2, entries.Length);
+
+                var parsed = UfsGptXml.ParseGptBlob(blob, nativeSectorSize);
+                var super = UfsGptXml.FindSuper(parsed);
+                if (super == null)
+                {
+                    onLine?.Invoke("super partition not found in GPT");
+                    return null;
+                }
+
+                var superCount = EdlBounds.TrySectorCount(super.FirstLba, super.LastLba);
+                return superCount is null ? null : (super.FirstLba, superCount.Value);
+            }
             var tools = FindToolsDir();
             var workDir = GetWorkDir();
             var sectorSize = StorageType == "emmc" ? 512 : 4096;
@@ -967,17 +1418,6 @@ namespace OplusEdlTool.Services
                 return null;
             }
         }
-        private string CreateSuperPartitionXml(ulong startSector, ulong numSectors, int sectorSize, string outputFileName)
-        {
-            var workDir = GetWorkDir();
-            var xmlPath = Path.Combine(workDir, "super_read.xml");
-            var content = "<?xml version=\"1.0\" ?>\n" +
-                          "<data>\n" +
-                          $"  <program SECTOR_SIZE_IN_BYTES=\"{sectorSize}\" filename=\"{outputFileName}\" physical_partition_number=\"0\" label=\"super\" start_sector=\"{startSector}\" num_partition_sectors=\"{numSectors}\"/>\n" +
-                          "</data>";
-            File.WriteAllText(xmlPath, content);
-            return xmlPath;
-        }
 
         public static bool IsSuperPartition(PartitionEntry part)
         {
@@ -1008,10 +1448,6 @@ namespace OplusEdlTool.Services
                 return false;
             }
 
-            var tools = FindToolsDir();
-            var workDir = GetWorkDir();
-            var device = BuildDevicePath(port);
-            var fhLoader = Path.Combine(tools, "fh_loader.exe");
             var sectorSize = StorageType == "emmc" ? 512 : 4096;
             var fileSize = new FileInfo(filePath).Length;
             if (fileSize <= 0)
@@ -1028,6 +1464,17 @@ namespace OplusEdlTool.Services
                 throw new InvalidOperationException(
                     $"镜像扇区数超出分区边界：{partition.Name} 可用 {partitionSectors} sectors，镜像需要 {actualNumSectors} sectors；已阻止写入");
 
+            if (UseNativeTransport)
+            {
+                await using var stream = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.Read, 65536, useAsync: true);
+                return await RunNativeAsync(() => NativeTransport().WriteSectorsFromStreamAsync(
+                    partition.Lun, partition.FirstLBA, stream, fileSize, sectorSize, cancellationToken));
+            }
+
+            var tools = FindToolsDir();
+            var workDir = GetWorkDir();
+            var device = BuildDevicePath(port);
+            var fhLoader = Path.Combine(tools, "fh_loader.exe");
             var fileName = System.Security.SecurityElement.Escape(Path.GetFileName(filePath)) ?? "";
             var partitionName = System.Security.SecurityElement.Escape(partition.Name) ?? "";
             var xmlContent = $"<?xml version=\"1.0\" ?><data>" +

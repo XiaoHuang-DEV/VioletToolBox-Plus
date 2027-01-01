@@ -1,6 +1,6 @@
 using System.Threading;
 
-namespace WpfApp1;
+namespace VioletToolBox.Bridge;
 
 /// <summary>
 /// Pure decision for cancelling a long-task cancellation source. Kept free of

@@ -7,7 +7,7 @@ using System.Text.Json;
 using VioletToolBox.Core;
 using WpfApp1.Avb;
 
-namespace WpfApp1
+namespace VioletToolBox.Bridge
 {
     /// <summary>
     /// AVB bridge: read-only vbmeta analysis (also exposed as the MCP
@@ -18,7 +18,7 @@ namespace WpfApp1
     /// read-back verification. It rewrites local image copies only; it never
     /// flashes a partition to the device.
     /// </summary>
-    public partial class WebUIWindow
+    public partial class WebUIBridge
     {
         private CancellationTokenSource? _avbCts;
 

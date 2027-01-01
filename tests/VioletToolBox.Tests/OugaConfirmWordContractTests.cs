@@ -4,6 +4,7 @@ using System.Linq;
 using WpfApp1.Ouga;
 using Xunit;
 
+using VioletToolBox.Bridge;
 namespace VioletToolBox.Tests;
 
 /// <summary>

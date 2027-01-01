@@ -7,13 +7,13 @@ using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 
-namespace WpfApp1
+namespace VioletToolBox.Bridge
 {
     /// <summary>
     /// TWRP and EDL storage operations exposed to the WebUI: LUN formatting and
     /// partition read, write, and erase.
     /// </summary>
-    public partial class WebUIWindow
+    public partial class WebUIBridge
     {
         // TWRP root directory candidates (su environment)
         private const string TwrpByNameDirs = "/dev/block/by-name /dev/block/bootdevice/by-name";

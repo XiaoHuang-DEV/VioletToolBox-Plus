@@ -502,3 +502,21 @@ dotnet_diagnostic.CA1861.severity = none
 [tests/VioletToolBox.Tests/ToolRegistryContractTests.cs]
 # CA1707 : test names use the Method_Scenario_Expectation convention
 dotnet_diagnostic.CA1707.severity = none
+
+[src/Bridge/WebUIBridge.Device.cs]
+# Device and route-table half moved out of WebUIWindow.xaml.cs into VioletToolBox.Core.
+# The findings and the accepted reasons are the same as the sections for the old file.
+# CA1305 : locale-sensitive formatting for UI/log/local file names; wire numbers are explicit
+dotnet_diagnostic.CA1305.severity = none
+# CA1310 : culture-sensitive comparison on parsed vendor output
+dotnet_diagnostic.CA1310.severity = none
+# CA1822 : instance member so the bridge dispatch table resolves uniformly
+dotnet_diagnostic.CA1822.severity = none
+# CA1859 : interface parameter kept for readability on an internal helper
+dotnet_diagnostic.CA1859.severity = none
+# CA1861 : small constant array argument on a cold path
+dotnet_diagnostic.CA1861.severity = none
+# CA1866 : single-char StartsWith hint kept for readability
+dotnet_diagnostic.CA1866.severity = none
+# CA2016 : persistence/log write intentionally does not observe the caller token
+dotnet_diagnostic.CA2016.severity = none

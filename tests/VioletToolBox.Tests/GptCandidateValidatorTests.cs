@@ -1,10 +1,13 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Text;
 using System.Text.Json;
+using System.Xml.Linq;
 using OplusEdlTool.Services;
 using Payload_Dumper_C_.Core;
 using VioletToolBox.Edl;
+using VioletToolBox.Bridge;
 using WpfApp1;
 using Xunit;
 
@@ -12,6 +15,117 @@ namespace VioletToolBox.Tests;
 
 public sealed class GptCandidateValidatorTests
 {
+    [Fact]
+    public void BuildGptOnlyXmlRewritesResolvedStartSector()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "vtb_gpt_xml_" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        try
+        {
+            var source = Path.Combine(dir, "rawprogram0.xml");
+            File.WriteAllText(source, """
+                <?xml version="1.0" ?>
+                <data>
+                  <program SECTOR_SIZE_IN_BYTES="4096" filename="gpt_main0.bin" label="PrimaryGPT" num_partition_sectors="6" physical_partition_number="0" start_sector="0" />
+                  <program SECTOR_SIZE_IN_BYTES="4096" filename="gpt_backup0.bin" label="BackupGPT" num_partition_sectors="6" physical_partition_number="0" start_sector="NUM_DISK_SECTORS-6." />
+                  <program SECTOR_SIZE_IN_BYTES="4096" filename="boot.img" label="boot" num_partition_sectors="2" physical_partition_number="0" start_sector="100" />
+                </data>
+                """);
+            var resolved = new Dictionary<string, ulong>(StringComparer.Ordinal)
+            {
+                [GptPackageXml.GptProgramKey(0, "gpt_main0.bin", true)] = 0UL,
+                [GptPackageXml.GptProgramKey(0, "gpt_backup0.bin", false)] = 994UL,
+            };
+
+            var output = GptPackageXml.BuildGptOnlyXml(source, dir, resolved);
+
+            Assert.NotNull(output);
+            var doc = XDocument.Load(output!);
+            var programs = doc.Root!.Elements("program").ToList();
+            Assert.Equal(2, programs.Count);
+            Assert.Equal("0", (string?)programs[0].Attribute("start_sector"));
+            Assert.Equal("994", (string?)programs[1].Attribute("start_sector"));
+            Assert.DoesNotContain(programs, program => program.Attribute("label")?.Value == "boot");
+        }
+        finally
+        {
+            Directory.Delete(dir, true);
+        }
+    }
+
+    [Fact]
+    public void ResolvesNumDiskSectorsExpressionForBackupProgram()
+    {
+        var guid = Guid.NewGuid();
+        var primary = BuildGpt(guid: guid);
+        var backup = BuildGpt(backup: true, entriesFirst: true, guid: guid);
+
+        Assert.True(GptTableValidator.TryParseImage(primary, 512, out var p, out var pErr), pErr);
+        Assert.True(GptTableValidator.TryParseImage(backup, 512, out var b, out var bErr), bErr);
+        Assert.Equal(1UL, b!.AlternateLba);
+        Assert.Equal(128UL, b.MyLba);
+
+        var backupProgram = new GptTableValidator.GptProgramDescriptor(
+            0, false, "gpt_backup0.bin", 0, 2, "NUM_DISK_SECTORS-2.");
+        Assert.True(GptTableValidator.TryResolveProgramStart(backupProgram, p!.AlternateLba + 1, out var start, out var resolveErr), resolveErr);
+        Assert.Equal(127UL, start);
+        Assert.True(GptTableValidator.ValidateProgramRange(b, false, 0, start, 2, out var rangeErr), rangeErr);
+    }
+
+    [Theory]
+    [InlineData("NUM_DISK_SECTORS-6.")]
+    [InlineData("NUM_DISK_SECTORS+0")]
+    [InlineData("NUM_DISK_SECTORS")]
+    public void ResolvesSupportedNumDiskSectorsExpressions(string expression)
+    {
+        var program = new GptTableValidator.GptProgramDescriptor(
+            0, false, "gpt_backup0.bin", 0, 6, expression);
+        Assert.True(GptTableValidator.TryResolveProgramStart(program, 1000, out var start, out var err), err);
+        Assert.True(start > 0 && start <= 1000);
+    }
+
+    [Theory]
+    [InlineData("NUM_DISK_SECTORS*2")]
+    [InlineData("NUM_DISK_SECTORS-2000")]
+    [InlineData("0")]
+    [InlineData("abc")]
+    public void RejectsUnsupportedOrOutOfRangeSectorExpressions(string expression)
+    {
+        var program = new GptTableValidator.GptProgramDescriptor(
+            0, false, "gpt_backup0.bin", 0, 6, expression);
+        Assert.False(GptTableValidator.TryResolveProgramStart(program, 1000, out _, out _));
+    }
+
+    [Fact]
+    public void RejectsNonReciprocalPrimaryBackupLbas()
+    {
+        var guid = Guid.NewGuid();
+        var primaryBytes = BuildGpt(guid: guid);
+        var backupBytes = BuildGpt(backup: true, entriesFirst: true, guid: guid);
+        Assert.True(GptTableValidator.TryParseImage(primaryBytes, 512, out var primary, out var primaryError), primaryError);
+        Assert.True(GptTableValidator.TryParseImage(backupBytes, 512, out var backup, out var backupError), backupError);
+
+        var mismatched = new GptCandidateTable
+        {
+            DiskGuid = primary!.DiskGuid,
+            MyLba = primary.MyLba,
+            AlternateLba = primary.AlternateLba + 1,
+            EntryLba = primary.EntryLba,
+            LastUsableLba = primary.LastUsableLba,
+            HeaderOffset = primary.HeaderOffset,
+            EntryOffset = primary.EntryOffset,
+            ImageBytes = primary.ImageBytes,
+            SectorSize = primary.SectorSize,
+            Entries = primary.Entries,
+        };
+
+        Assert.False(GptTableValidator.ValidateCandidatePair(0, mismatched, backup!, out var pairError));
+        Assert.Contains("互指", pairError);
+        var device = DeviceEntries(34, 35, "boot_a", 512);
+        Assert.False(GptTableValidator.ValidatePair(0, mismatched, backup!, device, guid, out var liveError));
+        Assert.Contains("互指", liveError);
+    }
+
     [Fact]
     public void AcceptsCandidateIdenticalToDeviceWithMatchingGuid()
     {
@@ -153,7 +267,7 @@ public sealed class GptCandidateValidatorTests
     {
         var guid = Guid.NewGuid();
         var primary = BuildGpt(startLba: 34, endLba: 40, guid: guid);
-        var backup = BuildGpt(startLba: 34, endLba: 40, guid: guid);
+        var backup = BuildGpt(backup: true, entriesFirst: true, startLba: 34, endLba: 40, guid: guid);
         var device = DeviceEntries(34, 35, "boot_a", 512);
 
         Assert.True(GptTableValidator.TryParseImage(primary, 512, out var p, out var pErr), pErr);
@@ -168,7 +282,7 @@ public sealed class GptCandidateValidatorTests
     {
         var guid = Guid.NewGuid();
         var primary = BuildGpt(guid: guid);
-        var backup = BuildGpt(guid: guid);
+        var backup = BuildGpt(backup: true, entriesFirst: true, guid: guid);
         var device = new List<PartitionEntry>
         {
             DeviceEntry(34, 35, "boot_a", 512),
@@ -187,7 +301,7 @@ public sealed class GptCandidateValidatorTests
     {
         var guid = Guid.NewGuid();
         var primary = BuildGpt(guid: guid);
-        var backup = BuildGpt(guid: guid);
+        var backup = BuildGpt(backup: true, entriesFirst: true, guid: guid);
         var device = DeviceEntries(34, 35, "boot_a", 512);
 
         Assert.True(GptTableValidator.TryParseImage(primary, 512, out var p, out var pErr), pErr);
@@ -202,7 +316,7 @@ public sealed class GptCandidateValidatorTests
     {
         var guid = Guid.NewGuid();
         var primary = BuildGpt(guid: guid);
-        var backup = BuildGpt(guid: guid);
+        var backup = BuildGpt(backup: true, entriesFirst: true, guid: guid);
         var device = DeviceEntries(34, 35, "boot_a", 512);
 
         Assert.True(GptTableValidator.TryParseImage(primary, 512, out var p, out var pErr), pErr);
@@ -245,7 +359,7 @@ public sealed class GptCandidateValidatorTests
     {
         var guid = Guid.NewGuid();
         var primary = BuildGpt(startLba: 34, endLba: 35, guid: guid);
-        var backup = BuildGpt(startLba: 34, endLba: 40, guid: guid);
+        var backup = BuildGpt(backup: true, entriesFirst: true, startLba: 34, endLba: 40, guid: guid);
         var device = DeviceEntries(34, 35, "boot_a", 512);
 
         Assert.True(GptTableValidator.TryParseImage(primary, 512, out var p, out var pErr), pErr);
@@ -391,7 +505,7 @@ public sealed class GptCandidateValidatorTests
         const int entrySize = 128;
         int entryBytes = (int)entryCount * entrySize;
         ulong myLba = backup ? 128UL : 1UL;
-        ulong altLba = 128UL;
+        ulong altLba = backup ? 1UL : 128UL;
         ulong entryLba = backup ? myLba - 1 : 2UL;
 
         int headerOffset, entryOffset;
@@ -433,6 +547,6 @@ public sealed class GptCandidateValidatorTests
     private static void InvokeConfirm(object request, string expected)
     {
         using var doc = JsonDocument.Parse(JsonSerializer.Serialize(request));
-        WebUIWindow.RequireConfirm(doc.RootElement, expected);
+        WebUIBridge.RequireConfirm(doc.RootElement, expected);
     }
 }

@@ -10,21 +10,19 @@ using System.Threading.Tasks;
 using OplusEdlTool.Services;
 using SmartTool;
 using VioletToolBox.Core;
+using VioletToolBox.Core.Platform;
 using WpfApp1.Ouga;
 
-namespace WpfApp1
+namespace VioletToolBox.Bridge
 {
     /// <summary>
     /// Ouga standalone tools and device-side repair entries: FastbootD repair, ARB fuse
     /// check, automatic brick recovery orchestration, scattered Super merge, OFP/OPS
     /// extraction, segmented Super merge, and flash.bat generation.
     /// </summary>
-    public partial class WebUIWindow
+    public partial class WebUIBridge
     {
         private CancellationTokenSource? _ougaToolCts;
-
-        private static readonly char[] DeviceLineSeparators = ['\r', '\n'];
-        private static readonly char[] FastbootTokenSeparators = [' ', '\t'];
 
         // ── OUGA-05: independent FastbootD bootloader repair entry ──
 
@@ -85,7 +83,7 @@ namespace WpfApp1
                     ct.ThrowIfCancellationRequested();
                     await DeviceOperationGate.WaitAsync(ct);
                     gateAcquired = true;
-                    if (!File.Exists(FastbootExe)) throw new InvalidOperationException("未找到 platform-tools\\fastboot.exe");
+                    if (!File.Exists(FastbootExe)) throw new InvalidOperationException($"未找到 platform-tools\\{PlatformInfo.ToolFileName(ToolNames.Fastboot)}");
 
                     LogEvent("ouga", "info",
                         $"修复 FastbootD：平台判定 {resolution.Platform}，可用关键分区 {resolution.Resolved.Count} 个");
@@ -97,14 +95,11 @@ namespace WpfApp1
                             $"修复包缺少可选分区，按上游规则跳过: {string.Join(", ", missingOptional)}");
 
                     var (dcode, dout, _) = await RunProcessAsync(FastbootExe, "devices", timeoutSeconds: 20, cancellationToken: ct);
-                    var serials = dout.Split(DeviceLineSeparators, StringSplitOptions.RemoveEmptyEntries)
-                        .Select(l => l.Trim())
-                        .Where(l => l.EndsWith("fastboot", StringComparison.OrdinalIgnoreCase))
-                        .Select(l => l.Split(FastbootTokenSeparators, StringSplitOptions.RemoveEmptyEntries)[0])
-                        .ToList();
+                    var serials = AdbInvocation.ParseFastbootSerials(dout);
                     if (serials.Count == 0) throw new InvalidOperationException("未检测到 Fastboot（bootloader）设备，请先让设备进入 bootloader");
-                    if (serials.Count > 1) throw new InvalidOperationException("检测到多个 Fastboot 设备，请只连接一台");
-                    var serial = serials[0];
+                    var picked = AdbInvocation.Pick(_selectedFastbootSerial, serials);
+                    if (picked is null) throw new InvalidOperationException("检测到多台 Fastboot 设备，请在设备列表中选择要操作的一台");
+                    var serial = picked;
                     LogEvent("ouga", "success", $"已连接设备: {serial}");
 
                     // Fail-closed model binding: the repair writes boot-chain partitions, so
@@ -197,11 +192,7 @@ namespace WpfApp1
         private async Task EnsureFastbootTargetAsync(string serial, CancellationToken ct)
         {
             var (_, out_, _) = await RunProcessAsync(FastbootExe, "devices", timeoutSeconds: 20, cancellationToken: ct);
-            var serials = out_.Split(DeviceLineSeparators, StringSplitOptions.RemoveEmptyEntries)
-                .Select(l => l.Trim())
-                .Where(l => l.EndsWith("fastboot", StringComparison.OrdinalIgnoreCase))
-                .Select(l => l.Split(FastbootTokenSeparators, StringSplitOptions.RemoveEmptyEntries)[0])
-                .ToList();
+            var serials = AdbInvocation.ParseFastbootSerials(out_);
             if (serials.Count > 1)
                 throw new InvalidOperationException("检测到多台 Fastboot 设备，已停止写入");
             if (!serials.Contains(serial, StringComparer.OrdinalIgnoreCase))
@@ -257,7 +248,7 @@ namespace WpfApp1
         /// </summary>
         private async Task<int> ReadDeviceArbIndexAsync(JsonElement args, CancellationToken ct)
         {
-            if (!File.Exists(_adbExe)) throw new InvalidOperationException("未找到 platform-tools\\adb.exe");
+            if (!File.Exists(_adbExe)) throw new InvalidOperationException($"未找到 platform-tools\\{PlatformInfo.ToolFileName(ToolNames.Adb)}");
 
             var rootCheck = await RunProcessAsync(_adbExe, "shell \"su -c 'echo root_check'\"", timeoutSeconds: 15, cancellationToken: ct);
             if (!rootCheck.Out.Contains("root_check"))
@@ -361,17 +352,33 @@ namespace WpfApp1
                     if (links.Count == 0) throw new InvalidOperationException("云端未返回售后包下载链接");
                     var url = links[0];
 
-                    // 3) aria2 download (existing aria2 service) into a staged work directory.
+                    // 3) Download through the platform engine into a staged work directory.
                     workDir = Path.Combine(WorkspaceRoot, "OugaAutoBrick", $"{device}_{DateTimeOffset.Now:yyyyMMdd_HHmmss}");
                     Directory.CreateDirectory(workDir);
                     var packagePath = Path.Combine(workDir, Path.GetFileName(new Uri(url).LocalPath) ?? "aftersales.pkg");
                     LogEvent("ouga", "info", $"开始下载售后包: {Path.GetFileName(packagePath)}");
-                    var download = await Aria2DownloadService.DownloadAsync(
-                        url, packagePath, 16,
-                        progress => PushEventSafe("progress", new { percent = progress.Percentage, operationId }),
-                        ct, headers: headers.Values);
-                    if (!download.Succeeded)
-                        throw new InvalidOperationException($"售后包下载失败: {download.ErrorMessage}");
+                    bool downloadSucceeded;
+                    string downloadError;
+                    if (PlatformInfo.IsWindows)
+                    {
+                        var download = await Aria2DownloadService.DownloadAsync(
+                            url, packagePath, 16,
+                            progress => PushEventSafe("progress", new { percent = progress.Percentage, operationId }),
+                            ct, headers: headers.Values);
+                        downloadSucceeded = download.Succeeded;
+                        downloadError = download.ErrorMessage;
+                    }
+                    else
+                    {
+                        var download = await BuiltinDownloadService.DownloadAsync(
+                            url, packagePath, 16,
+                            progress => PushEventSafe("progress", new { percent = progress.Percentage, operationId }),
+                            ct, headers: headers.Values);
+                        downloadSucceeded = download.Succeeded;
+                        downloadError = download.ErrorMessage;
+                    }
+                    if (!downloadSucceeded)
+                        throw new InvalidOperationException($"售后包下载失败: {downloadError}");
                     LogEvent("ouga", "success", $"售后包下载完成: {packagePath}");
 
                     // 4) Extract (reuses OFP/OPS decryptors; plain archives fall through to the catalog).
@@ -481,11 +488,11 @@ namespace WpfApp1
                 () => svc.MergeSuperAsync(imagesDir, config, Path.GetDirectoryName(superDef)),
                 CancellationToken.None);
             if (!merged)
-                throw new InvalidOperationException("Super 合并失败（lpmake/工具链未成功），已拒绝返回产物");
+                throw new InvalidOperationException("Super 合并失败，已拒绝返回产物");
 
             var sourceOutput = Path.Combine(imagesDir, "super.img");
             if (!File.Exists(sourceOutput) || new FileInfo(sourceOutput).Length == 0)
-                throw new InvalidOperationException("lpmake 未产出 super.img，合并失败");
+                throw new InvalidOperationException("合并流程未产出 super.img，已拒绝返回结果");
 
             // The merger always writes into the images dir; a caller-supplied outputDir
             // different from imagesDir is honored by copying the verified artifact there

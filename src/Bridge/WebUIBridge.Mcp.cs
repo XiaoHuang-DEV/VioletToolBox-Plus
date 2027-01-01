@@ -1,13 +1,14 @@
 using System;
 using System.Threading.Tasks;
+using VioletToolBox.Core.Host;
 
-namespace WpfApp1
+namespace VioletToolBox.Bridge
 {
     /// <summary>
-    /// MCP extension of WebUIWindow (partial): MCP event sink + tool warmup.
+    /// MCP extension of WebUIBridge (partial): MCP event sink + tool warmup.
     /// Reuses the existing bridge implementation (InvokeBridgeAsync) so the same logic serves both WebView and MCP.
     /// </summary>
-    public partial class WebUIWindow
+    public partial class WebUIBridge
     {
         /// <summary>
         /// MCP event sink. Once set, all bridge-layer PushEvents (log / progress / done, etc.)
@@ -23,7 +24,7 @@ namespace WpfApp1
             {
                 if (task.Exception is null) return;
                 var error = task.Exception.GetBaseException();
-                LogCrash("mcp-warmup", error);
+                CrashLog.Write("mcp-warmup", error);
                 Console.Error.WriteLine($"[mcp] tool warmup failed: {error.Message}");
             }, TaskScheduler.Default);
         }

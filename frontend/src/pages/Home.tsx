@@ -257,27 +257,23 @@ export default function Home() {
 
   // ── Multi-device inventory ──
   const listEntries = [
-    ...deviceList.adb.map((s) => ({ id: `adb:${s}`, label: `ADB · ${s}`, serial: s })),
-    ...deviceList.fastboot.map((s) => ({ id: `fb:${s}`, label: `Fastboot · ${s}`, serial: s })),
+    ...deviceList.adb.map((s) => ({ id: `adb:${s}`, label: `ADB · ${s}`, serial: s, transport: "adb" as const })),
+    ...deviceList.fastboot.map((s) => ({ id: `fb:${s}`, label: `Fastboot · ${s}`, serial: s, transport: "fastboot" as const })),
   ];
 
   const onPickDevice = async (key: string) => {
     const entry = listEntries.find((e) => e.id === key);
     if (!entry) return;
     setSelectedDeviceId(key);
-    // Only an ADB serial can be routed; fastboot entries stay copy-only until
-    // the fastboot paths get the same treatment.
-    if (key.startsWith("adb:")) {
-      try {
-        const r = await api.deviceSelect(entry.serial);
-        if (!r.ok) {
-          setListMessage({ kind: "error", text: userMessage(r.error) || t("home.inventory.selectFailed") });
-          return;
-        }
-      } catch (e) {
-        setListMessage({ kind: "error", text: t("home.inventory.selectFailed", { error: userMessage((e as Error).message) }) });
+    try {
+      const r = await api.deviceSelect(entry.serial, entry.transport);
+      if (!r.ok) {
+        setListMessage({ kind: "error", text: userMessage(r.error) || t("home.inventory.selectFailed") });
         return;
       }
+    } catch (e) {
+      setListMessage({ kind: "error", text: t("home.inventory.selectFailed", { error: userMessage((e as Error).message) }) });
+      return;
     }
     try {
       await navigator.clipboard.writeText(entry.serial);

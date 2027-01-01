@@ -81,3 +81,108 @@ jobs:
         run: |
           dotnet list src/VioletToolBox.csproj package --vulnerable --include-transitive
           dotnet list src/PayloadDumper/PayloadDumper.csproj package --vulnerable --include-transitive
+
+  macos:
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4
+        with:
+          dotnet-version: 10.0.x
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install frontend dependencies
+        run: npm ci --prefix frontend
+
+      - name: Build Core (Release, default RID)
+        run: dotnet build src/VioletToolBox.Core/VioletToolBox.Core.csproj -c Release
+
+      - name: Build Core (Release, osx-arm64)
+        run: dotnet build src/VioletToolBox.Core/VioletToolBox.Core.csproj -c Release -r osx-arm64
+
+      - name: Test (Release)
+        run: dotnet test tests/VioletToolBox.Tests -c Release
+
+      # The WPF host is the Windows deliverable; compiling it here keeps a
+      # Core change from breaking it while only macOS runners are green.
+      - name: Cross-compile WPF host
+        run: dotnet build src/VioletToolBox.csproj -c Debug -p:EnableWindowsTargeting=true
+
+      - name: Publish Avalonia host (osx-arm64)
+        run: dotnet publish src/VioletToolBox.Desktop/VioletToolBox.Desktop.csproj -c Release -r osx-arm64 --self-contained true -o dist/publish-osx-arm64
+
+      - name: Assemble app bundle (dry run)
+        run: bash scripts/macos/package-macos.sh --dry-run
+
+  # Signed and notarized DMG. Requires a Developer ID Application certificate and
+  # an app-specific password, neither of which the project holds yet; the job only
+  # runs once the secrets and the tag are in place, so an unsigned build never
+  # produces a release artifact. Required secrets are listed in docs/PACKAGING.md.
+  release-macos:
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: macos-14
+    needs: macos
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4
+        with:
+          dotnet-version: 10.0.x
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install frontend dependencies
+        run: npm ci --prefix frontend
+
+      - name: Publish Avalonia host (osx-arm64)
+        run: dotnet publish src/VioletToolBox.Desktop/VioletToolBox.Desktop.csproj -c Release -r osx-arm64 --self-contained true -o dist/publish-osx-arm64
+
+      - name: Import Developer ID certificate
+        env:
+          CERTIFICATE_P12: ${{ secrets.MACOS_CERTIFICATE_P12 }}
+          CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+        run: |
+          set -euo pipefail
+          keychain="$RUNNER_TEMP/signing.keychain-db"
+          keychain_password="$(openssl rand -hex 16)"
+          printf '%s' "$CERTIFICATE_P12" | base64 --decode > "$RUNNER_TEMP/certificate.p12"
+          security create-keychain -p "$keychain_password" "$keychain"
+          security set-keychain-settings -lut 3600 "$keychain"
+          security unlock-keychain -p "$keychain_password" "$keychain"
+          security import "$RUNNER_TEMP/certificate.p12" -k "$keychain" \
+            -P "$CERTIFICATE_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple:,codesign: \
+            -s -k "$keychain_password" "$keychain"
+          security list-keychains -d user -s "$keychain" login.keychain-db
+          rm -f "$RUNNER_TEMP/certificate.p12"
+
+      - name: Assemble signed and notarized DMG
+        env:
+          MACOS_SIGN_IDENTITY: ${{ secrets.MACOS_SIGN_IDENTITY }}
+          MACOS_TEAM_ID: ${{ secrets.MACOS_TEAM_ID }}
+          MACOS_NOTARY_APPLE_ID: ${{ secrets.MACOS_NOTARY_APPLE_ID }}
+          MACOS_NOTARY_PASSWORD: ${{ secrets.MACOS_NOTARY_PASSWORD }}
+        run: |
+          bash scripts/macos/package-macos.sh \
+            --sign-identity "$MACOS_SIGN_IDENTITY" \
+            --notarize
+
+      - name: Upload DMG
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: VioletToolBox-macos-arm64
+          path: dist/macos/*.dmg
+
+      - name: Remove signing keychain
+        if: always()
+        run: security delete-keychain "$RUNNER_TEMP/signing.keychain-db" || true

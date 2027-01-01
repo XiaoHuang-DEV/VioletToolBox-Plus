@@ -1,7 +1,7 @@
 using System;
 using System.Diagnostics;
 
-namespace WpfApp1;
+namespace VioletToolBox.Bridge;
 
 /// <summary>
 /// Best-effort dispatch for bridge events. A listener that throws must never

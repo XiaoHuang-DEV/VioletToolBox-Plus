@@ -1,28 +1,11 @@
 using System;
 using System.Diagnostics;
-using System.Threading;
 using System.Threading.Tasks;
-using Microsoft.Web.WebView2.Core;
-using VioletToolBox.Core;
 
 namespace WpfApp1
 {
     public partial class WebUIWindow
     {
-        private static readonly SemaphoreSlim DeviceOperationGate = new(1, 1);
-
-        // Bounded acquisition for short device operations: a busy gate rejects explicitly
-        // instead of waiting indefinitely on another in-flight flash/transfer.
-        private static readonly TimeSpan DeviceOperationGateTimeout = TimeSpan.FromSeconds(15);
-
-        /// <summary>
-        /// Waits up to <see cref="DeviceOperationGateTimeout"/> for the device operation gate.
-        /// Returns false when the timeout elapses (another operation holds the gate) so the
-        /// caller can report "有其它设备操作在进行" instead of blocking silently.
-        /// </summary>
-        private static Task<bool> TryAcquireDeviceOperationGateAsync(CancellationToken ct = default)
-            => DeviceOperationGateAccess.TryAcquireAsync(DeviceOperationGate, DeviceOperationGateTimeout, ct);
-
         /// <summary>
         /// Installs the WebView2 trust boundary before any page is loaded.
         /// Only the local virtual host may navigate; all messages must come from that origin.
@@ -98,7 +81,7 @@ namespace WpfApp1
             if (!string.Equals(parsed.Scheme, "https", StringComparison.OrdinalIgnoreCase))
                 return false;
 
-            if (!string.Equals(parsed.Host, "app.violet", StringComparison.OrdinalIgnoreCase))
+            if (!string.Equals(parsed.Host, HostName, StringComparison.OrdinalIgnoreCase))
                 return false;
 
             return parsed.Port is -1 or 443;

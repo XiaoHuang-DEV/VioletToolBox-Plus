@@ -506,6 +506,10 @@
 // 工具：device_select
 {"serial": "12345678"}
 
+// 多台 Fastboot 设备时指定 fastboot 设备池中的一台
+// 工具：device_select
+{"serial": "12345678", "transport": "fastboot"}
+
 // 切换 Fastboot 活动槽位（需用户确认）
 // 工具：device_switch_slot
 {"confirm": "SWITCH-SLOT"}

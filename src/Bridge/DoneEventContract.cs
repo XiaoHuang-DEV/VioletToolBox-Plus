@@ -1,7 +1,7 @@
 using System;
 using System.Collections.Generic;
 
-namespace WpfApp1;
+namespace VioletToolBox.Bridge;
 
 /// <summary>
 /// Shared completion-event contract for long-running bridge operations. Every

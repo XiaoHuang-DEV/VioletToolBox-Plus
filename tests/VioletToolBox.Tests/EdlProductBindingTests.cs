@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using System.Linq;
+using VioletToolBox.Bridge;
 using WpfApp1;
 using Xunit;
 
@@ -25,7 +26,7 @@ public sealed class EdlProductBindingTests
         string? expectedProduct,
         out bool humanResponsible)
     {
-        WebUIWindow.VerifyEdlPackageProduct(partitions, packageIds, deviceReadOk, deviceProject, expectedProduct, out humanResponsible);
+        WebUIBridge.VerifyEdlPackageProduct(partitions, packageIds, deviceReadOk, deviceProject, expectedProduct, out humanResponsible);
     }
 
     [Fact]
@@ -139,19 +140,19 @@ public sealed class EdlProductBindingTests
     [Fact]
     public void BootChainDetectionCoversRequiredPartitions()
     {
-        var targets = WebUIWindow.EdlBootChainTargets(BootChain).ToList();
+        var targets = WebUIBridge.EdlBootChainTargets(BootChain).ToList();
 
         foreach (var partition in BootChain)
             Assert.Contains(partition, targets);
-        Assert.True(WebUIWindow.EdlPackageRequiresProductBinding(BootChain));
-        Assert.False(WebUIWindow.EdlPackageRequiresProductBinding(DataOnly));
+        Assert.True(WebUIBridge.EdlPackageRequiresProductBinding(BootChain));
+        Assert.False(WebUIBridge.EdlPackageRequiresProductBinding(DataOnly));
     }
 
     [Fact]
     public void SlotSuffixDoesNotBypassBootChainDetection()
     {
         var partitions = new List<string> { "xbl_a", "abl_b" };
-        Assert.True(WebUIWindow.EdlPackageRequiresProductBinding(partitions));
+        Assert.True(WebUIBridge.EdlPackageRequiresProductBinding(partitions));
     }
 
     [Theory]
@@ -163,7 +164,7 @@ public sealed class EdlProductBindingTests
     [InlineData("super")]
     public void SystemAndBootImagesRequireEdlProductBinding(string partition)
     {
-        Assert.True(WebUIWindow.EdlPackageRequiresProductBinding(new[] { partition }));
+        Assert.True(WebUIBridge.EdlPackageRequiresProductBinding(new[] { partition }));
         Assert.Throws<InvalidOperationException>(() =>
             Verify(new[] { partition }, System.Array.Empty<string>(), false, null, null, out _));
     }

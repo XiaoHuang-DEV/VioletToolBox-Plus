@@ -3,14 +3,14 @@ using System.IO;
 using System.IO.Compression;
 using VioletToolBox.Core;
 
-namespace WpfApp1
+namespace VioletToolBox.Bridge
 {
     /// <summary>
     /// Exposes the bundled Agent Skill files to the WebUI. The Markdown sources
     /// are embedded in the assembly so export works even after the installer
     /// strips standalone .md documents from the publish payload.
     /// </summary>
-    public partial class WebUIWindow
+    public partial class WebUIBridge
     {
         private static readonly (string EntryPath, string ResourceName)[] BundledSkillFiles =
         {
@@ -22,26 +22,22 @@ namespace WpfApp1
 
         private object SkillExport()
         {
-            var assembly = typeof(WebUIWindow).Assembly;
+            var assembly = typeof(WebUIBridge).Assembly;
             foreach (var (_, resourceName) in BundledSkillFiles)
             {
                 if (assembly.GetManifestResourceStream(resourceName) is null)
                     return new { ok = false, error = "Bundled skill files are missing. Reinstall or rebuild the app." };
             }
 
-            var dlg = new Microsoft.Win32.SaveFileDialog
-            {
-                Title = "Export Agent Skill",
-                Filter = "ZIP archive (*.zip)|*.zip|All files (*.*)|*.*",
-                FileName = "violet-toolbox-flash.zip",
-                DefaultExt = ".zip",
-                AddExtension = true
-            };
-            if (dlg.ShowDialog(this) != true) return new { ok = false, cancelled = true };
+            var fileName = Host.PickSaveFile(
+                "Export Agent Skill",
+                "ZIP archive (*.zip)|*.zip|All files (*.*)|*.*",
+                "violet-toolbox-flash.zip");
+            if (fileName is null) return new { ok = false, cancelled = true };
 
             try
             {
-                var path = SafePath.ValidateUserOutputFile(dlg.FileName, "savePath");
+                var path = SafePath.ValidateUserOutputFile(fileName, "savePath");
                 if (File.Exists(path)) File.Delete(path);
 
                 using var archive = ZipFile.Open(path, ZipArchiveMode.Create);

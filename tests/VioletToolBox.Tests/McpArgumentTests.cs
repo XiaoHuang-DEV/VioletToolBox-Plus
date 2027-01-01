@@ -379,7 +379,7 @@ public sealed class McpArgumentTests
     {
         var catalog = ToolCatalogView.Build();
         Assert.Equal(ToolRegistry.Tools.Count + McpMetaTools.All.Count, catalog.Count);
-        Assert.Equal(146, catalog.Count);
+        Assert.Equal(149, catalog.Count);
     }
 
     [Fact]

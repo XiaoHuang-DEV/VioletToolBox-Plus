@@ -39,7 +39,7 @@ public sealed class PatchResourceResolverTests
         var files = new System.Collections.Generic.HashSet<string>();
         var ex = Assert.Throws<FileNotFoundException>(
             () => KernelPatchResource.EnsureResources("APatch", root, p => FileSet(files, p)));
-        Assert.Contains("kptools.exe", ex.FileName);
+        Assert.Contains(KernelPatchResource.KptoolsFileName, ex.FileName);
     }
 
     [Fact]
@@ -66,7 +66,7 @@ public sealed class PatchResourceResolverTests
             Path.Combine(root, KernelPatchResource.AkpimgFileName),
         };
         var (kptools, kpimg) = KernelPatchResource.EnsureResources("APatch", root, p => FileSet(files, p));
-        Assert.EndsWith("kptools.exe", kptools);
+        Assert.EndsWith(KernelPatchResource.KptoolsFileName, kptools);
         Assert.EndsWith("akpimg", kpimg);
     }
 
@@ -101,7 +101,7 @@ public sealed class PatchResourceResolverTests
         var files = new System.Collections.Generic.HashSet<string>();
         var ex = Assert.Throws<FileNotFoundException>(
             () => LkmPatchResource.SelectModulePath("KernelSU LKM", "android14-6.1", root, p => FileSet(files, p)));
-        Assert.Contains("ksud.exe", ex.FileName);
+        Assert.Contains(LkmPatchResource.KsudFileName, ex.FileName);
     }
 
     [Theory]
@@ -150,5 +150,56 @@ public sealed class PatchResourceResolverTests
         };
         var selected = LkmPatchResource.SelectModulePath("SukiSU LKM", "android14-6.1", root, p => FileSet(files, p));
         Assert.Equal(Path.GetFullPath(ko), selected);
+    }
+
+    // ── Platform suffix and executable bit ───────────────────────────────────
+
+    [Fact]
+    public void FileNamesCarryPlatformSuffix()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            Assert.EndsWith(".exe", KernelPatchResource.KptoolsFileName);
+            Assert.EndsWith(".exe", LkmPatchResource.KsudFileName);
+        }
+        else
+        {
+            Assert.DoesNotContain(".exe", KernelPatchResource.KptoolsFileName);
+            Assert.DoesNotContain(".exe", LkmPatchResource.KsudFileName);
+        }
+    }
+
+    [Fact]
+    public void MissingResourceMessageFollowsPlatformName()
+    {
+        var root = Path.GetFullPath("/base/KernelPatch");
+        var files = new System.Collections.Generic.HashSet<string>();
+        var ex = Assert.Throws<FileNotFoundException>(
+            () => KernelPatchResource.EnsureResources("APatch", root, p => FileSet(files, p)));
+        Assert.Contains(KernelPatchResource.KptoolsFileName, ex.Message);
+    }
+
+    [Fact]
+    public void NonWindowsToolRestoresOwnerExecuteBit()
+    {
+        if (OperatingSystem.IsWindows()) return;
+
+        var dir = Path.Combine(Path.GetTempPath(), "vtoolbox-exec-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        try
+        {
+            var tool = Path.Combine(dir, KernelPatchResource.KptoolsFileName);
+            File.WriteAllText(tool, "#!/bin/sh\n");
+            File.SetUnixFileMode(tool, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+
+            ExecutableBitGuard.EnsureExecutable(tool);
+
+            var mode = File.GetUnixFileMode(tool);
+            Assert.True((mode & UnixFileMode.UserExecute) != 0);
+        }
+        finally
+        {
+            Directory.Delete(dir, true);
+        }
     }
 }

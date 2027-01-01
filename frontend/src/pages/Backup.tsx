@@ -32,11 +32,13 @@ import {
 } from "lucide-react";
 import { PageEmpty } from "../components/PageEmpty";
 import { api, DeviceInfo, EMPTY_DEVICE } from "../lib/api";
+import type { ToolStatus } from "../lib/api";
 import { useI18n } from "../i18n";
 import { parseContactQueryLine } from "../lib/contacts";
 import { sanitizeDeviceFileName } from "../lib/devicePath";
 import { redactDetail, userMessage } from "../lib/userMessage";
 import { useLogLines } from "../lib/useLogLines";
+import { ToolInstallNotice } from "../components/ToolInstallNotice";
 
 /* ===== Backup endpoint constants ===== */
 /** Photo source directory (PhonePhotoPath) */
@@ -179,6 +181,7 @@ export default function Backup() {
   const [dev, setDev] = useState<DeviceInfo>(EMPTY_DEVICE);
   const [adbPath, setAdbPath] = useState<string | null>(null);
   const [adbPending, setAdbPending] = useState(false);
+  const [adbStatus, setAdbStatus] = useState<ToolStatus | null>(null);
   const [mode, setMode] = useState<Mode>("photos");
   const kindLabel = (m: Mode = mode) => t(m === "photos" ? "backup.kind.photos" : "backup.kind.videos");
   const listSeqRef = useRef(0);
@@ -213,26 +216,45 @@ export default function Backup() {
       .catch(() => setDev(EMPTY_DEVICE));
   }, []);
 
-  /** Resolve the adb path (toolPaths wrapper) */
+  /** Resolve the adb path through the tool status catalog and record the status entry */
+  const loadAdbStatus = useCallback(
+    async (log: boolean): Promise<string | null> => {
+      setAdbPending(true);
+      try {
+        const status = await api.toolStatuses();
+        const adb = status.tools.find((x) => x.name === "adb") ?? null;
+        setAdbStatus(adb);
+        if (adb?.available && adb.resolvedPath) {
+          setAdbPath(adb.resolvedPath);
+          if (log) pushLog("success", t("backup.log.adbFound"));
+          return adb.resolvedPath;
+        }
+        setAdbPath(null);
+        if (log) pushLog("warn", adb?.missingReason || adb?.hint || t("backup.log.adbMissing"));
+        return null;
+      } catch (e) {
+        setAdbStatus(null);
+        if (log) pushLog("error", t("backup.log.adbResolveFailed", { error: userMessage((e as Error).message) }));
+        return null;
+      } finally {
+        setAdbPending(false);
+      }
+    },
+    [pushLog, t]
+  );
+
+  /** Probe adb once on mount so a missing tool shows its reason before any action */
+  useEffect(() => {
+    // loadAdbStatus is shared with the install notice and ensureAdb; setState updates
+    // adb state after the awaited bridge call resolves.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    void loadAdbStatus(false);
+  }, [loadAdbStatus]);
+
   const ensureAdb = useCallback(async (): Promise<string | null> => {
     if (adbPath) return adbPath;
-    setAdbPending(true);
-    try {
-      const r = await api.toolPaths();
-      if (r?.adb) {
-        setAdbPath(r.adb);
-        pushLog("success", t("backup.log.adbFound"));
-        return r.adb;
-      }
-      pushLog("warn", t("backup.log.adbMissing"));
-      return null;
-    } catch (e) {
-      pushLog("error", t("backup.log.adbResolveFailed", { error: userMessage((e as Error).message) }));
-      return null;
-    } finally {
-      setAdbPending(false);
-    }
-  }, [adbPath, pushLog, t]);
+    return loadAdbStatus(true);
+  }, [adbPath, loadAdbStatus]);
 
   /* ===== Photo/video file list (adb shell ls) ===== */
   const loadList = async () => {
@@ -479,6 +501,14 @@ export default function Backup() {
           </Chip>
         </div>
       </div>
+
+      <ToolInstallNotice
+        tool="adb"
+        status={adbStatus}
+        onInstalled={() => { void loadAdbStatus(true); }}
+        onLog={pushLog}
+        className="mb-4"
+      />
 
       <div className="flex min-h-0 flex-col gap-3">
         <div className="grid grid-cols-1 gap-3 min-[1120px]:grid-cols-[minmax(0,1fr)_320px]">

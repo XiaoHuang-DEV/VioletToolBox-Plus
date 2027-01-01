@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using VioletToolBox.Bridge;
 using WpfApp1;
 using Xunit;
 
@@ -22,7 +23,7 @@ public sealed class PartitionGuardSlotTests
     {
         // Boot/recovery are write-confirm group: the guard itself passes; the caller's
         // FLASH-BOOT confirmation is still required separately.
-        WebUIWindow.GuardPartitionWrite(partition);
+        WebUIBridge.GuardPartitionWrite(partition);
     }
 
     [Theory]
@@ -31,14 +32,14 @@ public sealed class PartitionGuardSlotTests
     [InlineData("xbl_a")]
     public void WriteSlotSuffixedCriticalPartition_Rejected(string partition)
     {
-        Assert.Throws<InvalidOperationException>(() => WebUIWindow.GuardPartitionWrite(partition));
+        Assert.Throws<InvalidOperationException>(() => WebUIBridge.GuardPartitionWrite(partition));
     }
 
     [Fact]
     public void WriteSlotSuffixedDataStatePartition_Rejected()
     {
         // userdata is a confirm-required data/state partition: mirror overwrite is blocked.
-        Assert.Throws<InvalidOperationException>(() => WebUIWindow.GuardPartitionWrite("userdata_a"));
+        Assert.Throws<InvalidOperationException>(() => WebUIBridge.GuardPartitionWrite("userdata_a"));
     }
 
     // ── 7-11 erase guard: slot suffix stripped before set lookup ───────────
@@ -48,19 +49,19 @@ public sealed class PartitionGuardSlotTests
     [InlineData("boot_a")]
     public void EraseSlotSuffixedProtectedPartition_Rejected(string partition)
     {
-        Assert.Throws<InvalidOperationException>(() => WebUIWindow.GuardPartitionErase(partition));
+        Assert.Throws<InvalidOperationException>(() => WebUIBridge.GuardPartitionErase(partition));
     }
 
     [Fact]
     public void EraseSlotSuffixedDataPartition_PassesGuard()
     {
-        WebUIWindow.GuardPartitionErase("userdata_b");
+        WebUIBridge.GuardPartitionErase("userdata_b");
     }
 
     [Fact]
     public void EraseSlotSuffixedCriticalPartition_Rejected()
     {
-        Assert.Throws<InvalidOperationException>(() => WebUIWindow.GuardPartitionErase("super_b"));
+        Assert.Throws<InvalidOperationException>(() => WebUIBridge.GuardPartitionErase("super_b"));
     }
 
     // ── 9-5 zero-length image rejection (independent of the validation switch) ──

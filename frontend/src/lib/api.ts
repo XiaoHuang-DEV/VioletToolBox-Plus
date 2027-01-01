@@ -35,6 +35,25 @@ export interface DeviceInfo {
   fastbootSlot: string;
 }
 
+export interface ToolStatus {
+  name: string;
+  available: boolean;
+  resolvedPath: string | null;
+  source: string | null;
+  missingReason: string | null;
+  hint: string;
+  provisionable: boolean;
+}
+
+export interface ToolInstallResult {
+  ok: boolean;
+  name: string;
+  operationId: number;
+  fromCache: boolean;
+  installDirectory: string;
+  resolvedPaths: Record<string, string>;
+}
+
 export const EMPTY_DEVICE: DeviceInfo = {
   connected: false,
   // No device attached: every view derives the "not connected" label from the
@@ -241,8 +260,8 @@ export const api = {
     invoke<{ ok: boolean; endpoint: string; detail: string; reason?: string; message?: string }>("device.wirelessConnect", { endpoint }),
   deviceList: () =>
     invoke<{ ok: boolean; adb: string[]; fastboot: string[] }>("device.list"),
-  deviceSelect: (serial: string) =>
-    invoke<{ ok: boolean; serial: string | null; error?: string }>("device.select", { serial }),
+  deviceSelect: (serial: string, transport: "adb" | "fastboot" = "adb") =>
+    invoke<{ ok: boolean; serial: string | null; error?: string }>("device.select", { serial, transport }),
   deviceSaveInfo: () =>
     invoke<{ ok: boolean; cancelled?: boolean; path?: string }>("device.saveInfo"),
   noticeFetch: () =>
@@ -284,6 +303,10 @@ export const api = {
       /** EDL tools folder; null until the user supplies fh_loader.exe and QSaharaServer.exe. */
       toolsDir: string | null;
     }>("tool.paths"),
+  toolStatuses: () => invoke<{ tools: ToolStatus[]; platform?: string }>("tool.statuses"),
+  toolInstall: (name: string) => invoke<ToolInstallResult>("tool.install", { name }),
+  toolInstallCancel: () =>
+    invoke<{ ok: boolean; cancelled: boolean }>("tool.installCancel"),
   shellOpenExternal: (url: string) =>
     invoke<{ ok: boolean }>("shell.openExternal", { url }),
   shellOpenCmd: () => invoke<{ ok: boolean }>("shell.openCmd"),

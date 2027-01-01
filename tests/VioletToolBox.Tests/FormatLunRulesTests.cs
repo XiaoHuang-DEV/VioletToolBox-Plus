@@ -1,6 +1,7 @@
 using System.Text.Json;
 using OplusEdlTool.Services;
 using VioletToolBox.Core;
+using VioletToolBox.Bridge;
 using WpfApp1;
 using Xunit;
 
@@ -34,7 +35,7 @@ public sealed class FormatLunRulesTests
         // The hard gate rejects LUN0 before the service FormatLunAsync call site is reached;
         // a correct FORMAT-LUN0 confirm word does not waive this precondition.
         var exception = Assert.Throws<InvalidOperationException>(() =>
-            WebUIWindow.GuardFormatLun(0, new[] { Entry("userdata", 0) }));
+            WebUIBridge.GuardFormatLun(0, new[] { Entry("userdata", 0) }));
         Assert.Contains("LUN0", exception.Message, StringComparison.Ordinal);
     }
 
@@ -46,7 +47,7 @@ public sealed class FormatLunRulesTests
     public void GuardRejectsLunCarryingGptOrBackupTableEntry(string gptEntry)
     {
         var exception = Assert.Throws<InvalidOperationException>(() =>
-            WebUIWindow.GuardFormatLun(1, new[] { Entry(gptEntry, 1) }));
+            WebUIBridge.GuardFormatLun(1, new[] { Entry(gptEntry, 1) }));
         Assert.Contains("GPT", exception.Message, StringComparison.OrdinalIgnoreCase);
     }
 
@@ -66,13 +67,13 @@ public sealed class FormatLunRulesTests
     public void GuardRejectsLunCarryingCriticalBootOrDynamicEntry(string criticalEntry)
     {
         Assert.Throws<InvalidOperationException>(() =>
-            WebUIWindow.GuardFormatLun(1, new[] { Entry(criticalEntry, 1) }));
+            WebUIBridge.GuardFormatLun(1, new[] { Entry(criticalEntry, 1) }));
     }
 
     [Fact]
     public void GuardAllowsPureDataStateLun()
     {
-        WebUIWindow.GuardFormatLun(5, new[]
+        WebUIBridge.GuardFormatLun(5, new[]
         {
             Entry("userdata", 5),
             Entry("metadata", 5),
@@ -84,14 +85,14 @@ public sealed class FormatLunRulesTests
     public void GuardRejectsLunWithNoRecognizedEntries()
     {
         Assert.Throws<InvalidOperationException>(() =>
-            WebUIWindow.GuardFormatLun(5, Array.Empty<PartitionEntry>()));
+            WebUIBridge.GuardFormatLun(5, Array.Empty<PartitionEntry>()));
     }
 
     [Fact]
     public void GuardRejectsUnknownPartitionClassFailClosed()
     {
         var exception = Assert.Throws<InvalidOperationException>(() =>
-            WebUIWindow.GuardFormatLun(5, new[] { Entry("vendor_cache_unknown", 5) }));
+            WebUIBridge.GuardFormatLun(5, new[] { Entry("vendor_cache_unknown", 5) }));
         Assert.Contains("fail-closed", exception.Message, StringComparison.OrdinalIgnoreCase);
     }
 
@@ -123,7 +124,7 @@ public sealed class FormatLunRulesTests
     public void GuardRejectsLunCarryingIrreplaceableStateEntry(string stateEntry)
     {
         Assert.Throws<InvalidOperationException>(() =>
-            WebUIWindow.GuardFormatLun(1, new[] { Entry(stateEntry, 1) }));
+            WebUIBridge.GuardFormatLun(1, new[] { Entry(stateEntry, 1) }));
     }
 
     [Fact]
@@ -150,6 +151,6 @@ public sealed class FormatLunRulesTests
     private static void InvokeConfirm(object request, string expected)
     {
         using var doc = JsonDocument.Parse(JsonSerializer.Serialize(request));
-        WebUIWindow.RequireConfirm(doc.RootElement, expected);
+        WebUIBridge.RequireConfirm(doc.RootElement, expected);
     }
 }

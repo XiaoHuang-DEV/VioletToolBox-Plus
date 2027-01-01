@@ -1,6 +1,6 @@
 using System.Text.Json;
 
-namespace WpfApp1
+namespace VioletToolBox.Bridge
 {
     /// <summary>
     /// Completion-event contract for the visual partition workspace. The bridge emits

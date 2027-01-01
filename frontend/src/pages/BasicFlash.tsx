@@ -40,6 +40,7 @@ import { PageEmpty } from "../components/PageEmpty";
 import { CheckboxOption, RadioOption } from "../components/Choice";
 import { SelectionCheckbox } from "../components/SelectionCheckbox";
 import { api, onHostEvent } from "../lib/api";
+import type { ToolStatus } from "../lib/api";
 import { clampPercent } from "../lib/percent";
 import { redactDetail } from "../lib/userMessage";
 import { userMessage } from "../lib/userMessage";
@@ -48,6 +49,7 @@ import { buildXiaomiFlashConfirmToken } from "../lib/xiaomiFlash";
 import ConfirmDialog, { ConfirmSpec } from "../components/ConfirmDialog";
 import { useI18n } from "../i18n";
 import { useLogLines, type LogLine } from "../lib/useLogLines";
+import { ToolInstallNotice } from "../components/ToolInstallNotice";
 
 interface PartitionRow {
   name: string;
@@ -83,6 +85,7 @@ export default function BasicFlash() {
   const { t } = useI18n();
   const [tools, setTools] = useState<ToolPaths | null>(null);
   const [toolsReady, setToolsReady] = useState(false);
+  const [fastbootStatus, setFastbootStatus] = useState<ToolStatus | null>(null);
   const [fbSerial, setFbSerial] = useState<string | null>(null);
   const [detecting, setDetecting] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -181,25 +184,35 @@ export default function BasicFlash() {
     });
   }, [pushLog, bumpWatchdog, t]);
 
-  // Resolve tool paths (the shared entry per spec section 4).
-  useEffect(() => {
-    (async () => {
-      try {
-        const paths = await api.toolPaths();
-        if (paths?.fastboot) {
-          setTools(paths);
-          setToolsReady(true);
-          pushLog("success", t("basicFlash.log.toolReady"));
-        } else {
-          setToolsReady(false);
-          pushLog("warn", t("basicFlash.warn.toolPathsEmpty"));
-        }
-      } catch (e) {
+  // Resolve tool paths through the shared status catalog so a missing fastboot
+  // binary surfaces its backend reason instead of a generic component warning.
+  const loadToolStatus = useCallback(async () => {
+    try {
+      const status = await api.toolStatuses();
+      const fastboot = status.tools.find((x) => x.name === "fastboot") ?? null;
+      const adb = status.tools.find((x) => x.name === "adb");
+      setFastbootStatus(fastboot);
+      if (fastboot?.available && fastboot.resolvedPath) {
+        setTools({ adb: adb?.resolvedPath ?? "", fastboot: fastboot.resolvedPath, toolsDir: null });
+        setToolsReady(true);
+        pushLog("success", t("basicFlash.log.toolReady"));
+      } else {
         setToolsReady(false);
-        pushLog("error", t("basicFlash.error.toolPathsFailed", { error: userMessage((e as Error).message) }));
+        pushLog("warn", fastboot?.missingReason || fastboot?.hint || t("basicFlash.warn.toolPathsEmpty"));
       }
-    })();
+    } catch (e) {
+      setToolsReady(false);
+      setFastbootStatus(null);
+      pushLog("error", t("basicFlash.error.toolPathsFailed", { error: userMessage((e as Error).message) }));
+    }
   }, [pushLog, t]);
+
+  useEffect(() => {
+    // loadToolStatus is shared with the install notice; setState updates tool state
+    // after the awaited bridge call resolves.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    void loadToolStatus();
+  }, [loadToolStatus]);
 
   const runFb = useCallback(
     async (args: string[], confirm?: string) => {
@@ -799,6 +812,14 @@ export default function BasicFlash() {
           </Button>
         </div>
       </div>
+
+      <ToolInstallNotice
+        tool="fastboot"
+        status={fastbootStatus}
+        onInstalled={loadToolStatus}
+        onLog={pushLog}
+        className="mb-4"
+      />
 
       <div className="grid grid-cols-1 items-start gap-3 min-[1120px]:grid-cols-[minmax(0,1fr)_320px]">
         {/* Main column: core flash + partition table */}

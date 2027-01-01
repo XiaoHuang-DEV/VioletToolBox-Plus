@@ -7,6 +7,8 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
+using VioletToolBox.Core.Firehose;
+using VioletToolBox.Core.Platform;
 
 namespace OplusEdlTool.Services
 {
@@ -150,7 +152,12 @@ namespace OplusEdlTool.Services
             _cts = new CancellationTokenSource();
 
             romBaseDir ??= Directory.GetParent(imagesDir)?.FullName ?? imagesDir;
-            
+
+            if (UseManagedMergeEngine(PlatformInfo.IsWindows))
+            {
+                return await MergeSuperManagedAsync(imagesDir, config, romBaseDir);
+            }
+
             var toolsDir = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Tools");
             var simg2imgPath = Path.Combine(toolsDir, "simg2img.exe");
             var lpmakePath = Path.Combine(toolsDir, "lpmake.exe");
@@ -308,6 +315,114 @@ namespace OplusEdlTool.Services
             }
         }
 
+        /// <summary>
+        /// Windows keeps the bundled simg2img.exe/lpmake.exe toolchain. Every other
+        /// platform (and any package without those executables) uses the managed engine.
+        /// </summary>
+        internal static bool UseManagedMergeEngine(bool isWindows) => !isWindows;
+
+        private async Task<bool> MergeSuperManagedAsync(string imagesDir, SuperConfig config, string romBaseDir)
+        {
+            var outputPath = Path.Combine(imagesDir, "super.img");
+            var token = _cts?.Token ?? CancellationToken.None;
+            try
+            {
+                if (!ValidateConfig(config, out var validationError))
+                {
+                    _onLog?.Invoke($"Invalid super config: {validationError}");
+                    TryDeleteMergeArtifacts(outputPath);
+                    return false;
+                }
+
+                var partitionsWithPath = config.Partitions.Where(p => !string.IsNullOrEmpty(p.Path)).ToList();
+                if (partitionsWithPath.Count == 0)
+                {
+                    _onLog?.Invoke("No partitions with image paths, aborting merge");
+                    TryDeleteMergeArtifacts(outputPath);
+                    return false;
+                }
+
+                var sources = new List<ManagedPartitionSource>();
+                foreach (var partition in partitionsWithPath)
+                {
+                    if (_isCancelled || token.IsCancellationRequested)
+                    {
+                        _onLog?.Invoke("Operation cancelled");
+                        TryDeleteMergeArtifacts(outputPath);
+                        return false;
+                    }
+
+                    if (!TryResolveUnderRoot(romBaseDir, partition.Path, out var imgPath))
+                    {
+                        _onLog?.Invoke($"Error: unsafe image path for partition {partition.Name}: {partition.Path}");
+                        TryDeleteMergeArtifacts(outputPath);
+                        return false;
+                    }
+
+                    if (!File.Exists(imgPath))
+                    {
+                        _onLog?.Invoke($"Error: {partition.Path} not found, aborting merge");
+                        TryDeleteMergeArtifacts(outputPath);
+                        return false;
+                    }
+
+                    long expandedSize = SparseImageMerger.Inspect(imgPath).ExpandedSize;
+                    sources.Add(new ManagedPartitionSource(partition.Name, imgPath, expandedSize));
+                }
+
+                _onLog?.Invoke($"使用内置合并引擎处理 {sources.Count} 个分区镜像");
+                TryDeleteMergeArtifacts(outputPath);
+                await Task.Run(
+                    () => ManagedSuperImageBuilder.WriteImage(config, sources, outputPath, _onLog, _onProgress, token),
+                    token);
+
+                var fileInfo = new FileInfo(outputPath);
+                if (!fileInfo.Exists || fileInfo.Length == 0)
+                {
+                    _onLog?.Invoke("内置合并未产出 super.img，已中止");
+                    TryDeleteMergeArtifacts(outputPath);
+                    return false;
+                }
+
+                var sizeGB = fileInfo.Length / (1024.0 * 1024.0 * 1024.0);
+                _onLog?.Invoke($"super.img 合并完成，大小 {sizeGB:F2} GB");
+                _onLog?.Invoke($"输出：{outputPath}");
+                return true;
+            }
+            catch (OperationCanceledException)
+            {
+                _onLog?.Invoke("Operation cancelled");
+                TryDeleteMergeArtifacts(outputPath);
+                return false;
+            }
+            catch (Exception ex)
+            {
+                _onLog?.Invoke($"内置合并失败：{ex.Message}");
+                TryDeleteMergeArtifacts(outputPath);
+                return false;
+            }
+            finally
+            {
+                _cts?.Dispose();
+                _cts = null;
+            }
+        }
+
+        private static void TryDeleteMergeArtifacts(string outputPath)
+        {
+            try
+            {
+                if (File.Exists(outputPath)) File.Delete(outputPath);
+            }
+            catch { }
+            try
+            {
+                var partialPath = outputPath + ".partial";
+                if (File.Exists(partialPath)) File.Delete(partialPath);
+            }
+            catch { }
+        }
+
         private static readonly Regex SafeNamePattern = new(
             "^[A-Za-z0-9_.-]{1,64}$", RegexOptions.Compiled);
 
@@ -409,7 +524,7 @@ namespace OplusEdlTool.Services
             return true;
         }
 
-        private List<string> BuildLpmakeArgs(
+        internal List<string> BuildLpmakeArgs(
             SuperConfig config,
             IReadOnlyDictionary<string, string> rawByName,
             string outputPath)

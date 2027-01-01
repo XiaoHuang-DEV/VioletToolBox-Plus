@@ -18,17 +18,19 @@ using SharpCompress.Readers;
 using SuperFix.Core;
 using SuperFix.Services;
 using VioletToolBox.Core;
+using VioletToolBox.Core.Firehose;
+using VioletToolBox.Core.Platform;
 using WpfApp1.Rom;
 using WpfApp1.Ouga;
 using VioletToolBox.Patch;
 using WpfApp1.SuperRepair;
 
-namespace WpfApp1
+namespace VioletToolBox.Bridge
 {
     /// <summary>
     /// Firmware, module, repair, transfer, and application workflows exposed to the WebUI.
     /// </summary>
-    public partial class WebUIWindow
+    public partial class WebUIBridge
     {
         // ── Long-task cancellation handles ──
         private CancellationTokenSource? _payloadCts;
@@ -43,7 +45,7 @@ namespace WpfApp1
         private int _repairConfirmSeq;
 
         private string FastbootExe =>
-            Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "platform-tools", "fastboot.exe");
+            ResolveCached(ToolNames.Fastboot).FullPath ?? ToolResolver.ExpectedPath(ToolNames.Fastboot);
 
         private string OugaImagesDir =>
             Path.Combine(WorkspaceRoot, "OugaImages");
@@ -189,19 +191,6 @@ namespace WpfApp1
                         "super 分段编号不连续或有重复，已拒绝合并：" + string.Join(", ", segmentIndexes));
                 }
 
-                // simg2img ships next to the executable; the Tools folder is only a
-                // legacy fallback. Neither location may depend on the EDL binaries
-                // the user supplies.
-                var simg2imgPath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "simg2img.exe");
-                if (!File.Exists(simg2imgPath))
-                {
-                    var toolsDir = FindToolsFolder();
-                    if (toolsDir != null)
-                        simg2imgPath = Path.Combine(toolsDir, "simg2img.exe");
-                }
-                if (!File.Exists(simg2imgPath))
-                    throw new InvalidOperationException("simg2img.exe 不存在，无法合并 super 分段镜像");
-
                 var workDir = imagesPath ?? extractPath;
                 LogEvent("edl", "info", $"找到 {superFiles.Count} 个 super 分段镜像");
                 var renamedFiles = new List<string>();
@@ -226,14 +215,47 @@ namespace WpfApp1
                     LogEvent("edl", "info", "已删除旧的 super.img，准备重新合并");
                 }
 
-                var args = string.Join(" ", renamedFiles.Select(f => $"\"{f}\"")) + $" \"{superOutputPath}\"";
-                LogEvent("edl", "info", "使用 simg2img 合并 super 镜像");
-                var (code, out_, err) = await RunProcessAsync(simg2imgPath, args, workDir);
-                if (code != 0 || !File.Exists(superOutputPath) || new FileInfo(superOutputPath).Length == 0)
+                if (PlatformInfo.IsWindows)
                 {
-                    try { if (File.Exists(superOutputPath)) File.Delete(superOutputPath); } catch { }
-                    throw new InvalidOperationException(
-                        $"super 合并失败（exit={code}）{TruncateBridge(err, 200)}");
+                    // simg2img ships next to the executable; the Tools folder is only a
+                    // legacy fallback. Neither location may depend on the EDL binaries
+                    // the user supplies.
+                    var simg2imgPath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "simg2img.exe");
+                    if (!File.Exists(simg2imgPath))
+                    {
+                        var toolsDir = FindToolsFolder();
+                        if (toolsDir != null)
+                            simg2imgPath = Path.Combine(toolsDir, "simg2img.exe");
+                    }
+                    if (!File.Exists(simg2imgPath))
+                        throw new InvalidOperationException("simg2img.exe 不存在，无法合并 super 分段镜像");
+
+                    var args = string.Join(" ", renamedFiles.Select(f => $"\"{f}\"")) + $" \"{superOutputPath}\"";
+                    LogEvent("edl", "info", "使用 simg2img 合并 super 镜像");
+                    var (code, out_, err) = await RunProcessAsync(simg2imgPath, args, workDir);
+                    if (code != 0 || !File.Exists(superOutputPath) || new FileInfo(superOutputPath).Length == 0)
+                    {
+                        try { if (File.Exists(superOutputPath)) File.Delete(superOutputPath); } catch { }
+                        throw new InvalidOperationException(
+                            $"super 合并失败（exit={code}）{TruncateBridge(err, 200)}");
+                    }
+                }
+                else
+                {
+                    LogEvent("edl", "info", "使用内置合并引擎合并 super 镜像");
+                    long totalBytes = await SparseImageMerger.MergeToRawAsync(
+                        renamedFiles,
+                        superOutputPath,
+                        (done, total) =>
+                        {
+                            if (total <= 0) return;
+                            LogEvent("edl", "info", $"分段合并 {Math.Clamp(done * 100.0 / total, 0, 100):F0}%");
+                        });
+                    if (totalBytes <= 0 || !File.Exists(superOutputPath) || new FileInfo(superOutputPath).Length == 0)
+                    {
+                        try { if (File.Exists(superOutputPath)) File.Delete(superOutputPath); } catch { }
+                        throw new InvalidOperationException("super 合并失败：输出镜像为空");
+                    }
                 }
                 LogEvent("edl", "success", "super.img 合并完成");
             }
@@ -978,7 +1000,7 @@ namespace WpfApp1
             // Product binding pre-check: boot-chain packages must declare a valid product
             // before any fastboot call; data-only packages are waived here and re-checked
             // against the live device in the flash body.
-            WebUIWindow.ValidateOugaExpectedProduct(partitions.Select(p => p.Name).ToList(), expectedProduct);
+            WebUIBridge.ValidateOugaExpectedProduct(partitions.Select(p => p.Name).ToList(), expectedProduct);
 
             // Partition-name format validation. The non-empty / regular-file check is enforced
             // for every image up front by EnsureRegularFile above, independent of this switch;
@@ -1013,19 +1035,16 @@ namespace WpfApp1
                     ct.ThrowIfCancellationRequested();
                     await DeviceOperationGate.WaitAsync(ct);
                     gateAcquired = true;
-                    if (!File.Exists(FastbootExe)) throw new InvalidOperationException("未找到 platform-tools\\fastboot.exe");
+                    if (!File.Exists(FastbootExe)) throw new InvalidOperationException($"未找到 platform-tools\\{PlatformInfo.ToolFileName(ToolNames.Fastboot)}");
                     VerifyPackageIntegrity(packageRoot);
 
                     // Device detection
                     var (dcode, dout, _) = await RunProcessAsync(FastbootExe, "devices", timeoutSeconds: 20, cancellationToken: ct);
-                    var serials = dout.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries)
-                        .Select(l => l.Trim())
-                        .Where(l => l.EndsWith("fastboot", StringComparison.OrdinalIgnoreCase))
-                        .Select(l => l.Split(new[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries)[0])
-                        .ToList();
+                    var serials = AdbInvocation.ParseFastbootSerials(dout);
                     if (serials.Count == 0) throw new InvalidOperationException("未检测到 Fastboot 设备");
-                    if (serials.Count > 1) throw new InvalidOperationException("检测到多个 Fastboot 设备，请只连接一台");
-                    var serial = serials[0];
+                    var picked = AdbInvocation.Pick(_selectedFastbootSerial, serials);
+                    if (picked is null) throw new InvalidOperationException("检测到多台 Fastboot 设备，请在设备列表中选择要操作的一台");
+                    var serial = picked;
                     LogEvent("ouga", "success", $"已连接设备: {serial}");
 
                     // Slot and unlock check
@@ -1050,8 +1069,8 @@ namespace WpfApp1
                     var (productCode, productOut, productErr) = await RunProcessAsync(
                         FastbootExe, $"-s {serial} getvar product", timeoutSeconds: 20, cancellationToken: ct);
                     var productCombined = (productOut + "\n" + productErr).Trim();
-                    WebUIWindow.VerifyOugaProductBinding(ougaPartitions, expectedProduct, productCode == 0, productCombined);
-                    if (WebUIWindow.OugaPackageRequiresProductBinding(ougaPartitions))
+                    WebUIBridge.VerifyOugaProductBinding(ougaPartitions, expectedProduct, productCode == 0, productCombined);
+                    if (WebUIBridge.OugaPackageRequiresProductBinding(ougaPartitions))
                         LogEvent("ouga", "success", $"机型绑定校验通过: {expectedProduct}");
                     else
                         LogEvent("ouga", "warn", "纯用户数据分区包（无引导/系统分区），按设计豁免机型绑定");
@@ -1192,7 +1211,7 @@ namespace WpfApp1
                         // A data-only remainder proceeds only under an explicit waiver whose scope
                         // is logged below, never silently continued.
                         var remainingNames = targets.Select(t => t.Name).ToList();
-                        WebUIWindow.ValidateOugaCapacityTable(remainingNames, capacities);
+                        WebUIBridge.ValidateOugaCapacityTable(remainingNames, capacities);
                         LogEvent("ouga", "warn",
                             $"设备未报告分区容量；以下纯数据分区按豁免放行（未做镜像大小校验）: {string.Join(", ", remainingNames)}");
                     }
@@ -2408,7 +2427,7 @@ namespace WpfApp1
                     }
                     process.OutputDataReceived += (_, e) => OnData(e.Data);
                     process.ErrorDataReceived += (_, e) => OnData(e.Data);
-                    process.Start();
+                    ProcessLaunchGuard.Start(process);
                     process.BeginOutputReadLine();
                     process.BeginErrorReadLine();
                     await process.WaitForExitAsync(ct);
@@ -2617,7 +2636,7 @@ namespace WpfApp1
             }
             process.OutputDataReceived += (_, e) => OnData(e.Data);
             process.ErrorDataReceived += (_, e) => OnData(e.Data);
-            process.Start();
+            ProcessLaunchGuard.Start(process);
             process.BeginOutputReadLine();
             process.BeginErrorReadLine();
             try
@@ -2964,15 +2983,14 @@ namespace WpfApp1
         /// </summary>
         private async Task<object> RomRepairNetworkImpl(JsonElement args)
         {
+            // The elevated helper is a PowerShell script; other hosts have no equivalent.
+            if (!PlatformInfo.IsWindows)
+                return new { ok = false, error = "网络修复仅支持 Windows" };
             RequireConfirm(args, NetworkRepair.ConfirmWord);
             string error;
             try
             {
-                using var process = Process.Start(NetworkRepair.CreateStartInfo());
-                if (process == null)
-                {
-                    return new { ok = false, error = "无法启动网络修复程序" };
-                }
+                using var process = ProcessLaunchGuard.Start(NetworkRepair.CreateStartInfo());
 
                 // The UAC prompt can sit unanswered indefinitely; stop waiting instead of
                 // leaving the page stuck on "requesting administrator rights".
@@ -3379,8 +3397,7 @@ namespace WpfApp1
             psi.ArgumentList.Add("--");
             psi.ArgumentList.Add(path);
 
-            using var process = Process.Start(psi);
-            if (process is null) return new { ok = false, reason = "exec", message = "ADB 命令启动失败" };
+            using var process = ProcessLaunchGuard.Start(psi);
 
             byte[] bytes;
             try

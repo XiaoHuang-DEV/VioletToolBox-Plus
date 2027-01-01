@@ -34,8 +34,23 @@
 | Noto Sans SC 子集 | `assets/fonts/`、`frontend/public/fonts/` | SIL Open Font License 1.1 |
 | 7-Zip | `exe/7z.exe` | 当前仓库未分发；如自行提供需遵守 LGPL-2.1-or-later 与 unRAR 限制 |
 | 项目自写脚本（CMD.bat、check.com、fix_usb3.bat、GKIPatch.bat 等） | `platform-tools/`、`exe/`、根目录 | 本项目原创，随本项目 GPL-3.0 分发 |
-| KernelPatch 工具链（kptools.exe、akpimg、fkpimg、msys-2.0.dll、msys-z.dll） | `KernelPatch/` | 取自上游 `Smart-Paocai/VioletToolBox` 仓库 `KernelPatch/`，按上游 LICENSE 以 GPL-3.0 派生分发；本项目未编译，仅原样随包 |
+| KernelPatch 工具链（kptools.exe、akpimg、fkpimg、msys-2.0.dll、msys-z.dll） | `KernelPatch/` | 取自上游 `Smart-Paocai/VioletToolBox` 仓库 `KernelPatch/`；上游 `bmax121/KernelPatch` LICENSE 为 GPL-2.0-only，本项目未编译，仅原样随包 |
 | LKM 修补资源（ksud.exe + KernelSU / ReSukiSU / SukiSU_Ultra 三系 .ko） | `LKM_Patch/` | 取自上游 `Smart-Paocai/VioletToolBox` 仓库 `LKM_Patch/`；ko 为各上游项目预编译内核对象，按 KMI（android{N}-{maj}.{min}）分档，本项目未编译、未改造，随 GPL-3.0 派生分发 |
+
+### 运行时下载的 MacOS 工具（不随安装包分发）
+
+下列 MacOS 工具在首次需要时由 Core 供给器通过 HTTPS 下载到用户本地数据目录的缓存根，不进入安装包；许可证与源码获取途径以源仓库为准。
+
+| 组件 | 版本 / 产物 | 许可证 | 来源与摘要说明 |
+|---|---|---|---|
+| Android SDK Platform-Tools（adb、fastboot） | darwin latest 滚动 zip | Android SDK License Agreement（禁止再分发与衍生） | https://developer.android.com/tools/releases/platform-tools ；归档为滚动包，无固定 SHA-256，完整性由 HTTPS 与归档结构校验保证 |
+| scrcpy | v5.2 `scrcpy-macos-aarch64-v5.2.tar.gz` / `scrcpy-macos-x86_64-v5.2.tar.gz` | Apache-2.0 | https://github.com/Genymobile/scrcpy ；摘要取自官方 `SHA256SUMS.txt`（v5.2） |
+| ksud | v3.3.2 `ksud-aarch64-apple-darwin` / `ksud-x86_64-apple-darwin` 原始二进制 | GPL-3.0-only | https://github.com/tiann/KernelSU ；上游未发布校验和，固定 SHA-256 由本项目基于 v3.3.2 release 二进制自行计算；源码与许可证见源仓库 |
+| kptools | 上游未提供 MacOS 主机二进制 | GPL-2.0-only | https://github.com/bmax121/KernelPatch ；上游 release 仅发布 Android 内核模块与 kpm 样本，供给器不会代为下载；需要时须从源码自建 |
+
+- GPL 组件（ksud、kptools）无论随包还是运行时下载，都须保留许可证文本并提供源码获取途径；禁止纳入不公开对应源码的闭源商用分发
+- 供给器只接受 HTTPS 下载地址；重定向链限制在同来源或 GitHub 官方 release CDN（`objects.githubusercontent.com`）范围内，跨出该范围直接拒绝
+
 
 ### 未随包分发的高通工具（用户自备）
 

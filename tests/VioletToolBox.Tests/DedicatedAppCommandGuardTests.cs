@@ -1,4 +1,5 @@
 using System.Text.Json;
+using VioletToolBox.Bridge;
 using WpfApp1;
 using Xunit;
 
@@ -16,7 +17,7 @@ public sealed class DedicatedAppCommandGuardTests
     private static void InvokeAdbShell(string[] shellArgs, object request)
     {
         using var document = JsonDocument.Parse(JsonSerializer.Serialize(request));
-        WebUIWindow.GuardExecCommand("adb", ["-s", "emulator-5554", "shell", ..shellArgs], document.RootElement);
+        WebUIBridge.GuardExecCommand("adb", ["-s", "emulator-5554", "shell", ..shellArgs], document.RootElement);
     }
 
     [Theory]
@@ -27,7 +28,7 @@ public sealed class DedicatedAppCommandGuardTests
     [InlineData("app.restoreMiuiUpdater", new[] { "cmd", "package", "install-existing" })]
     public void RegisteredDedicatedPrefixesAreAccepted(string operation, string[] tokens)
     {
-        WebUIWindow.GuardDedicatedAppOperation(operation, tokens);
+        WebUIBridge.GuardDedicatedAppOperation(operation, tokens);
     }
 
     [Theory]
@@ -36,16 +37,16 @@ public sealed class DedicatedAppCommandGuardTests
     public void RejectsUnregisteredOperation(string operation)
     {
         Assert.Throws<InvalidOperationException>(() =>
-            WebUIWindow.GuardDedicatedAppOperation(operation, PmEnableTokens));
+            WebUIBridge.GuardDedicatedAppOperation(operation, PmEnableTokens));
     }
 
     [Fact]
     public void RejectsShortTokenListAndMismatchedPrefix()
     {
         Assert.Throws<InvalidOperationException>(() =>
-            WebUIWindow.GuardDedicatedAppOperation("app.freeze", PmOnlyTokens));
+            WebUIBridge.GuardDedicatedAppOperation("app.freeze", PmOnlyTokens));
         Assert.Throws<InvalidOperationException>(() =>
-            WebUIWindow.GuardDedicatedAppOperation("app.freeze", PmEnableTokens));
+            WebUIBridge.GuardDedicatedAppOperation("app.freeze", PmEnableTokens));
     }
 
     [Theory]
@@ -53,7 +54,7 @@ public sealed class DedicatedAppCommandGuardTests
     [InlineData("com_a.example_b")]
     public void ValidPackageNamesAreAccepted(string packageName)
     {
-        Assert.Equal(packageName, WebUIWindow.ValidateAndroidPackageName(packageName));
+        Assert.Equal(packageName, WebUIBridge.ValidateAndroidPackageName(packageName));
     }
 
     [Theory]
@@ -65,7 +66,7 @@ public sealed class DedicatedAppCommandGuardTests
     [InlineData(".example")]
     public void InvalidPackageNamesAreRejected(string packageName)
     {
-        Assert.Throws<InvalidOperationException>(() => WebUIWindow.ValidateAndroidPackageName(packageName));
+        Assert.Throws<InvalidOperationException>(() => WebUIBridge.ValidateAndroidPackageName(packageName));
     }
 
     [Fact]

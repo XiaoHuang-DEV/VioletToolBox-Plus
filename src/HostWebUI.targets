@@ -1,0 +1,48 @@
+<Project>
+
+  <!--
+    Shared frontend pipeline for both hosts (WPF on Windows, Avalonia everywhere).
+    The React bundle under frontend/ is built once at repository level into dist/webui
+    and then copied into WebUIDist next to the host executable, which is where the
+    runtime looks for it. Importing this file keeps the two hosts from drifting.
+  -->
+
+  <!-- Paths resolve against this file's directory (src/), so both hosts see the
+       repository root regardless of their own depth. -->
+  <ItemGroup>
+    <WebUISource Include="$(MSBuildThisFileDirectory)..\frontend\src\**\*" />
+    <WebUISource Include="$(MSBuildThisFileDirectory)..\frontend\package.json" />
+    <WebUISource Include="$(MSBuildThisFileDirectory)..\frontend\package-lock.json" />
+    <WebUISource Include="$(MSBuildThisFileDirectory)..\frontend\vite.config.*" />
+    <WebUISource Include="$(MSBuildThisFileDirectory)..\frontend\tsconfig*.json" />
+    <WebUISource Include="$(MSBuildThisFileDirectory)..\frontend\index.html" />
+    <WebUISource Include="$(MSBuildThisFileDirectory)..\skills\violet-toolbox-flash\**\*.md" />
+  </ItemGroup>
+
+  <Target Name="BuildWebUI" BeforeTargets="Build"
+          Condition="'$(DesignTimeBuild)' != 'true'"
+          Inputs="@(WebUISource)"
+          Outputs="$(MSBuildThisFileDirectory)..\dist\webui\index.html">
+    <Exec Command="npm ci" WorkingDirectory="$(MSBuildThisFileDirectory)..\frontend"
+          Condition="!Exists('$(MSBuildThisFileDirectory)..\frontend\node_modules')" />
+    <Exec Command="npm run build" WorkingDirectory="$(MSBuildThisFileDirectory)..\frontend" />
+  </Target>
+
+  <!-- Copy the frontend build into WebUIDist for both build and publish output. -->
+  <Target Name="CopyWebUI" AfterTargets="Build">
+    <ItemGroup>
+      <_WebUiFiles Include="$(MSBuildThisFileDirectory)..\dist\webui\**\*" />
+    </ItemGroup>
+    <RemoveDir Directories="$(OutDir)WebUIDist" />
+    <Copy SourceFiles="@(_WebUiFiles)" DestinationFiles="@(_WebUiFiles->'$(OutDir)WebUIDist\%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" />
+  </Target>
+
+  <Target Name="CopyWebUIToPublish" AfterTargets="Publish">
+    <ItemGroup>
+      <_WebUiPublishFiles Include="$(MSBuildThisFileDirectory)..\dist\webui\**\*" />
+    </ItemGroup>
+    <RemoveDir Directories="$(PublishDir)WebUIDist" />
+    <Copy SourceFiles="@(_WebUiPublishFiles)" DestinationFiles="@(_WebUiPublishFiles->'$(PublishDir)WebUIDist\%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" />
+  </Target>
+
+</Project>

@@ -5,6 +5,7 @@ using System.Linq;
 using System.Text.RegularExpressions;
 using Xunit;
 
+using VioletToolBox.Bridge;
 namespace VioletToolBox.Tests;
 
 /// <summary>
@@ -26,7 +27,7 @@ public sealed class BridgeRouteContractTests
     public void EveryBridgeRouteHasAFrontendCaller()
     {
         var repoRoot = FindRepoRoot();
-        var dispatcher = File.ReadAllText(Path.Combine(repoRoot, "src", "WebUIWindow.xaml.cs"));
+        var dispatcher = File.ReadAllText(Path.Combine(repoRoot, "src", "Bridge", "WebUIBridge.Device.cs"));
         var routes = RoutePattern.Matches(dispatcher)
             .Select(m => m.Groups["route"].Value)
             .Distinct(StringComparer.Ordinal)
@@ -56,7 +57,7 @@ public sealed class BridgeRouteContractTests
         if (FrontendExemptions.Count == 0) return;
 
         var repoRoot = FindRepoRoot();
-        var dispatcher = File.ReadAllText(Path.Combine(repoRoot, "src", "WebUIWindow.xaml.cs"));
+        var dispatcher = File.ReadAllText(Path.Combine(repoRoot, "src", "Bridge", "WebUIBridge.Device.cs"));
         var routes = RoutePattern.Matches(dispatcher)
             .Select(m => m.Groups["route"].Value)
             .ToHashSet(StringComparer.Ordinal);
@@ -71,7 +72,7 @@ public sealed class BridgeRouteContractTests
         var dir = new DirectoryInfo(AppContext.BaseDirectory);
         while (dir is not null)
         {
-            if (File.Exists(Path.Combine(dir.FullName, "src", "WebUIWindow.xaml.cs"))
+            if (File.Exists(Path.Combine(dir.FullName, "src", "Bridge", "WebUIBridge.Device.cs"))
                 && Directory.Exists(Path.Combine(dir.FullName, "frontend", "src")))
             {
                 return dir.FullName;

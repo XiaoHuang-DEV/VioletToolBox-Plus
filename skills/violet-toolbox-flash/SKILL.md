@@ -31,7 +31,7 @@ description: 通过 VioletToolBox 随软件提供的 MCP 服务（violet-toolbox
 
 把 `command` 换成实际安装路径；服务名 `violet-toolbox`，所有工具名使用下划线小写形式（如 `edl_flash_partitions`）
 
-- 当前共 146 个工具：145 个设备与固件工具，加 1 个事件查询工具 `violet_get_events`；实际可用工具以客户端 `tools/list` 为准
+- 当前共 149 个工具：148 个设备与固件工具，加 1 个事件查询工具 `violet_get_events`；实际可用工具以客户端 `tools/list` 为准
 - 长任务受理后立即返回 `{ "ok": true, "operationId": ... }`，结果通过 `violet_get_events` 轮询获取，不要因为工具立即返回就认定刷机已经完成
 - 同一时刻只允许一个设备长任务；看到“任务通道已关闭/已有任务在运行”时先等待或取消原任务，不要并行启动第二个刷写
 

@@ -17,17 +17,19 @@ using OplusEdlTool.Services;
 using Payload_Dumper_C_.Core;
 using SmartTool;
 using VioletToolBox.Core;
+using VioletToolBox.Core.Firehose;
+using VioletToolBox.Core.Platform;
 using VioletToolBox.Edl;
 using WpfApp1.Rom;
 using WpfApp1.Ouga;
 
-namespace WpfApp1
+namespace VioletToolBox.Bridge
 {
     /// <summary>
-    /// Business method implementations for the message bridge (same partial class as WebUIWindow.xaml.cs).
+    /// Business method implementations for the message bridge (same partial class as WebUIBridge.xaml.cs).
     /// Long-running tasks always return immediately; progress/log events go through PushEvent.
     /// </summary>
-    public partial class WebUIWindow
+    public partial class WebUIBridge
     {
         private static readonly JsonSerializerOptions BridgeJson = new()
         {
@@ -75,8 +77,10 @@ namespace WpfApp1
             return await ReadBoundedStringAsync(response);
         }
 
-        // ── aria2 download task handles (download.pause = kill process; --continue=true enables resume) ──
+        // ── download task handles (Windows: aria2c process; other platforms: built-in engine) ──
         private static readonly ConcurrentDictionary<Guid, Process> DownloadProcesses = new();
+        private static readonly ConcurrentDictionary<Guid, byte> DownloadPausedProcesses = new();
+        private static readonly ConcurrentDictionary<Guid, BuiltinDownloadHandle> BuiltinDownloadHandles = new();
         // ── EDL long-task cancellation ──
         private CancellationTokenSource? _edlCts;
         private CancellationTokenSource? _firehoseCts;
@@ -159,9 +163,7 @@ namespace WpfApp1
                 var sink = McpEventSink;
                 if (sink != null) { sink(method, args); return; }
 
-                if (WebView?.Dispatcher == null) return;
-                if (WebView.Dispatcher.CheckAccess()) PushEvent(method, args);
-                else WebView.Dispatcher.Invoke(() => PushEvent(method, args));
+                Host.TryInvokeOnUiThread(() => PushEvent(method, args));
             });
         }
 
@@ -199,24 +201,14 @@ namespace WpfApp1
 
         private object GetToolPaths()
         {
-            var fastboot = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "platform-tools", "fastboot.exe");
+            var fastboot = ResolveCached(ToolNames.Fastboot).FullPath ?? ToolResolver.ExpectedPath(ToolNames.Fastboot);
             // scrcpy ships with platform-tools but is probed separately: the mirror page must
             // not infer its presence from the EDL Tools folder, which is now user-supplied.
             return new { adb = _adbExe, fastboot, scrcpy = ResolveScrcpy(), toolsDir = FindToolsDir() };
         }
 
-        /// <summary>First existing scrcpy.exe among the supported layouts; null when absent.</summary>
-        private static string? ResolveScrcpy()
-        {
-            var baseDir = AppDomain.CurrentDomain.BaseDirectory;
-            return new[]
-                {
-                    Path.Combine(baseDir, "platform-tools", "scrcpy.exe"),
-                    Path.Combine(baseDir, "scrcpy", "scrcpy.exe"),
-                    Path.Combine(baseDir, "scrcpy.exe"),
-                    Path.Combine(baseDir, "exe", "scrcpy", "scrcpy.exe")
-                }.FirstOrDefault(File.Exists);
-        }
+        /// <summary>First existing scrcpy among the supported layouts; null when absent.</summary>
+        private string? ResolveScrcpy() => ResolveCached(ToolNames.Scrcpy).FullPath;
 
         private object OpenExternal(JsonElement args)
         {
@@ -235,6 +227,10 @@ namespace WpfApp1
 
         private async Task<object> OpenCmdConsoleAsync()
         {
+            // CMD.bat and Device Manager are Windows shell entry points; other hosts
+            // reject the request instead of starting a binary that cannot exist there.
+            if (!PlatformInfo.IsWindows)
+                throw new InvalidOperationException("命令行控制台仅支持 Windows");
             var bat = ShellLaunch.ResolveCmdConsolePath(AppDomain.CurrentDomain.BaseDirectory);
             if (string.IsNullOrEmpty(bat)) throw new InvalidOperationException("未找到随包 CMD.bat 文件");
             // UseShellExecute hands off to the shell and can block for hundreds of
@@ -245,6 +241,8 @@ namespace WpfApp1
 
         private object OpenDeviceManager()
         {
+            if (!PlatformInfo.IsWindows)
+                throw new InvalidOperationException("设备管理器仅支持 Windows");
             try
             {
                 Process.Start(ShellLaunch.CreateDeviceManagerStartInfo(elevated: true));
@@ -279,7 +277,7 @@ namespace WpfApp1
             var path = $"/{endpoint}?packageType={Esc(packageType)}&brand={Esc(brand)}";
             if (includeSeries) path += $"&series={Esc(series)}";
             var json = await GetBoundedStringAsync(BridgeHttp, RomApiBase + path);
-            using var doc = JsonDocument.Parse(json);
+            using var doc = UpstreamCatalogGuard.Parse(json);
             var items = new List<string>();
             if (doc.RootElement.TryGetProperty("items", out var arr) && arr.ValueKind == JsonValueKind.Array)
             {
@@ -301,7 +299,7 @@ namespace WpfApp1
             RomBrandPolicy.RequireKnown(packageType, brand);
             var path = $"/versions?packageType={Esc(packageType)}&brand={Esc(brand)}&series={Esc(series)}&device={Esc(device)}";
             var json = await GetBoundedStringAsync(BridgeHttp, RomApiBase + path);
-            using var doc = JsonDocument.Parse(json);
+            using var doc = UpstreamCatalogGuard.Parse(json);
             var items = new List<string>();
             if (doc.RootElement.TryGetProperty("items", out var arr) && arr.ValueKind == JsonValueKind.Array)
             {
@@ -357,8 +355,8 @@ namespace WpfApp1
             using var resp = await BridgeHttp.PostAsync(RomApiBase + "/download-link", content, ct);
             var body = await ReadBoundedStringAsync(resp);
             if (!resp.IsSuccessStatusCode)
-                throw new InvalidOperationException($"HTTP {(int)resp.StatusCode}：{TruncateBridge(body, 300)}");
-            using var doc = JsonDocument.Parse(body);
+                throw new InvalidOperationException(UpstreamCatalogGuard.StatusFailureMessage((int)resp.StatusCode));
+            using var doc = UpstreamCatalogGuard.Parse(body);
             var links = new List<string>();
             if (doc.RootElement.TryGetProperty("links", out var la) && la.ValueKind == JsonValueKind.Array)
                 foreach (var l in la.EnumerateArray()) links.Add(l.GetString() ?? "");
@@ -475,6 +473,8 @@ namespace WpfApp1
 
         private object DownloadEngineStatus()
         {
+            if (!PlatformInfo.IsWindows)
+                return new { found = true, path = (string?)null };
             var path = Aria2DownloadService.ResolveExecutablePath();
             return new { found = path != null, path };
         }
@@ -503,8 +503,12 @@ namespace WpfApp1
                 throw new InvalidOperationException("缺少或非法的 SHA-256：下载必须提供 64 位十六进制哈希");
             if (maxBytes <= 0 || maxBytes > MaxDownloadBytesAllowed)
                 throw new InvalidOperationException($"下载大小上限必须在 1 字节到 {MaxDownloadBytesAllowed} 字节之间");
-            var aria2 = Aria2DownloadService.ResolveExecutablePath();
-            if (aria2 == null) return new { ok = false, error = "缺少下载组件，请按提示放置后重试" };
+            string? aria2 = null;
+            if (PlatformInfo.IsWindows)
+            {
+                aria2 = Aria2DownloadService.ResolveExecutablePath();
+                if (aria2 == null) return new { ok = false, error = "缺少下载组件，请按提示放置后重试" };
+            }
 
             var headers = new List<string>();
             if (args.TryGetProperty("headers", out var ha) && ha.ValueKind == JsonValueKind.Array)
@@ -557,9 +561,12 @@ namespace WpfApp1
                         $"磁盘剩余空间不足：需要至少 {requiredFreeBytes} 字节，当前可用 {available} 字节，已拒绝下载");
             }
 
+            if (!PlatformInfo.IsWindows)
+                return StartBuiltinDownload(url, outputPath, split, expectedSha256, maxBytes, headers, declaredLength);
+
             var arguments = Aria2DownloadService.BuildArguments(url, outputDir, fileName, split, headers);
 
-            var psi = Aria2DownloadService.BuildStartInfo(aria2, arguments, outputDir);
+            var psi = Aria2DownloadService.BuildStartInfo(aria2!, arguments, outputDir);
             var process = new Process { StartInfo = psi, EnableRaisingEvents = false };
             Guid downloadId = Guid.NewGuid();
 
@@ -592,6 +599,13 @@ namespace WpfApp1
                 var code = 0;
                 try { code = process.ExitCode; } catch { }
                 DownloadProcesses.TryRemove(downloadId, out _);
+                var paused = DownloadPausedProcesses.TryRemove(downloadId, out _) && code != 0;
+                if (paused)
+                {
+                    PushEventSafe("download.exited", new { exitCode = code, ok = false, verified = false, paused = true });
+                    try { process.Dispose(); } catch { }
+                    return;
+                }
                 var verified = false;
 
                 if (code == 0)
@@ -745,12 +759,171 @@ namespace WpfApp1
                 or HttpStatusCode.TemporaryRedirect
                 or HttpStatusCode.PermanentRedirect;
 
+        private object StartBuiltinDownload(
+            string url,
+            string outputPath,
+            int split,
+            string expectedSha256,
+            long maxBytes,
+            List<string> headers,
+            long? declaredLength)
+        {
+            var downloadId = Guid.NewGuid();
+            var handle = BuiltinDownloadService.Start(
+                url,
+                outputPath,
+                split,
+                progress => PushEventSafe("download.progress", new
+                {
+                    percent = Math.Clamp(progress.Percentage, 0, 100),
+                    speed = progress.SpeedText,
+                    eta = progress.EtaText,
+                    connections = progress.ConnectionCount
+                }),
+                message => PushEventSafe("download.log", new { level = "info", channel = "download", message }),
+                CancellationToken.None,
+                expectedSize: declaredLength,
+                headers: headers,
+                maxBytes: maxBytes);
+            BuiltinDownloadHandles[downloadId] = handle;
+            _ = FinalizeBuiltinDownloadAsync(downloadId, handle, outputPath, expectedSha256, maxBytes);
+            return new { ok = true };
+        }
+
+        private async Task FinalizeBuiltinDownloadAsync(
+            Guid downloadId,
+            BuiltinDownloadHandle handle,
+            string outputPath,
+            string expectedSha256,
+            long maxBytes)
+        {
+            BuiltinDownloadResult result;
+            try
+            {
+                result = await handle.Completion.ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                result = new BuiltinDownloadResult
+                {
+                    Succeeded = false,
+                    ExitCode = 1,
+                    ErrorMessage = BridgeErrorText.Sanitize(ex.Message)
+                };
+            }
+            BuiltinDownloadHandles.TryRemove(downloadId, out _);
+
+            var paused = handle.State == BuiltinDownloadState.Paused;
+            var verified = false;
+            if (result.Succeeded)
+            {
+                try
+                {
+                    var actualSize = new FileInfo(outputPath).Length;
+                    if (actualSize > maxBytes)
+                    {
+                        PushEventSafe("download.verified", new
+                        {
+                            ok = false,
+                            error = $"下载文件超过大小上限 {maxBytes} 字节",
+                            path = outputPath
+                        });
+                        PushEventSafe("download.log", new
+                        {
+                            level = "error",
+                            channel = "download",
+                            message = $"下载文件超过大小上限 {maxBytes} 字节，已删除该文件及控制文件"
+                        });
+                        CleanupBuiltinDownloadArtifacts(outputPath);
+                    }
+                    else
+                    {
+                        var actual = ComputeSha256(outputPath);
+                        verified = string.Equals(actual, expectedSha256, StringComparison.OrdinalIgnoreCase);
+                        PushEventSafe("download.verified", new
+                        {
+                            ok = verified,
+                            expected = expectedSha256,
+                            actual,
+                            path = outputPath
+                        });
+                        if (!verified)
+                        {
+                            PushEventSafe("download.log", new
+                            {
+                                level = "error",
+                                channel = "download",
+                                message = "下载文件 SHA-256 校验失败，已删除该文件及控制文件"
+                            });
+                            CleanupBuiltinDownloadArtifacts(outputPath);
+                        }
+                    }
+                }
+                catch (Exception ex)
+                {
+                    PushEventSafe("download.verified", new
+                    {
+                        ok = false,
+                        error = BridgeErrorText.Sanitize(ex.Message),
+                        path = outputPath
+                    });
+                    LogEvent("download", "error", "下载校验异常:" + ex);
+                    CleanupBuiltinDownloadArtifacts(outputPath);
+                }
+            }
+            else if (!paused)
+            {
+                PushEventSafe("download.log", new
+                {
+                    level = "error",
+                    channel = "download",
+                    message = $"下载失败：{BridgeErrorText.Sanitize(result.ErrorMessage)}"
+                });
+                CleanupBuiltinDownloadArtifacts(outputPath);
+            }
+
+            PushEventSafe("download.exited", new
+            {
+                exitCode = result.ExitCode ?? 1,
+                ok = result.Succeeded && verified,
+                verified,
+                paused
+            });
+        }
+
+        private static void CleanupBuiltinDownloadArtifacts(string outputPath)
+        {
+            try { if (File.Exists(outputPath)) File.Delete(outputPath); } catch { }
+            try { var partial = outputPath + ".partial"; if (File.Exists(partial)) File.Delete(partial); } catch { }
+            try { var control = outputPath + ".aria2"; if (File.Exists(control)) File.Delete(control); } catch { }
+        }
+
         private object DownloadPause()
         {
+            if (!PlatformInfo.IsWindows)
+            {
+                var handles = BuiltinDownloadHandles.Values.ToArray();
+                if (handles.Length == 0) return new { ok = true };
+                foreach (var handle in handles) handle.Pause();
+                try
+                {
+                    Task.WhenAll(handles.Select(h => h.Completion)).Wait(3000);
+                }
+                catch (AggregateException)
+                {
+                    // Completion tasks report failures as results; exceptions are only defensive.
+                }
+                var stillRunning = handles.Count(h => h.IsRunning);
+                return stillRunning == 0
+                    ? new { ok = true }
+                    : new { ok = false, error = "部分下载任务未能停止，请重新打开下载页后重试" };
+            }
+
             var failedStops = 0;
             foreach (var entry in DownloadProcesses)
             {
                 bool stopped = false;
+                bool markedPaused = false;
                 try
                 {
                     if (entry.Value.HasExited)
@@ -759,6 +932,8 @@ namespace WpfApp1
                     }
                     else
                     {
+                        DownloadPausedProcesses.TryAdd(entry.Key, 0);
+                        markedPaused = true;
                         entry.Value.Kill(entireProcessTree: true);
                         stopped = entry.Value.WaitForExit(3000);
                     }
@@ -769,6 +944,7 @@ namespace WpfApp1
                     Debug.WriteLine($"[download] stop failed: {BridgeErrorText.Sanitize(ex.Message)}");
                 }
 
+                if (!stopped && markedPaused) DownloadPausedProcesses.TryRemove(entry.Key, out _);
                 if (stopped) DownloadProcesses.TryRemove(entry.Key, out _);
                 else failedStops++;
             }
@@ -933,9 +1109,13 @@ namespace WpfApp1
 
         private object MirrorStart(JsonElement args)
         {
-            var scrcpy = ResolveScrcpy();
-            if (scrcpy == null)
-                return new { ok = false, error = "缺少投屏组件，请按提示放置后重试" };
+            var scrcpyResolution = ToolResolver.Resolve(ToolNames.Scrcpy);
+            if (!scrcpyResolution.Found)
+            {
+                return new { ok = false, error = scrcpyResolution.MissingReason ?? ToolchainCatalog.MissingToolHint(ToolNames.Scrcpy) };
+            }
+
+            var scrcpy = scrcpyResolution.FullPath;
 
             var serial = Str(args, "serial");
             if (!string.IsNullOrEmpty(serial) && !Regex.IsMatch(serial, @"^[A-Za-z0-9._:-]+$"))
@@ -1304,7 +1484,7 @@ namespace WpfApp1
             var scrcpy = ResolveScrcpy();
             if (scrcpy == null)
             {
-                PushEventSafe("log", new { channel = "cast", level = "error", message = $"{failurePrefix}：未找到 scrcpy.exe" });
+                PushEventSafe("log", new { channel = "cast", level = "error", message = $"{failurePrefix}：未找到 {PlatformInfo.ToolFileName(ToolNames.Scrcpy)}" });
                 return;
             }
             var cts = RegisterLongTaskCts(ref _mirrorCts);
@@ -1390,22 +1570,10 @@ namespace WpfApp1
 
         private async Task<object> OugaDetectAsync()
         {
-            var fastboot = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "platform-tools", "fastboot.exe");
-            if (!File.Exists(fastboot)) return new { serials = Array.Empty<string>() };
-            var (code, out_, _) = await RunProcessAsync(fastboot, "devices", timeoutSeconds: 15);
-            var serials = new List<string>();
-            if (code == 0)
-            {
-                foreach (var line in out_.Split('\n'))
-                {
-                    var t = line.Trim();
-                    if (t.EndsWith("fastboot", StringComparison.OrdinalIgnoreCase))
-                    {
-                        var sp = t.Split(new[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries);
-                        if (sp.Length > 0) serials.Add(sp[0]);
-                    }
-                }
-            }
+            var fastboot = ToolResolver.Resolve(ToolNames.Fastboot);
+            if (!fastboot.Found) return new { serials = Array.Empty<string>() };
+            var (code, out_, _) = await RunProcessAsync(fastboot.FullPath!, "devices", timeoutSeconds: 15);
+            var serials = code == 0 ? AdbInvocation.ParseFastbootSerials(out_) : new List<string>();
             return new { serials = serials.ToArray() };
         }
 
@@ -1509,6 +1677,16 @@ namespace WpfApp1
 
         private async Task<List<string>> DetectEdlPortsAsync()
         {
+            if (PlatformInfo.UseNativeEdlTransport)
+            {
+                var count = await Task.Run(() => LibUsbTransport.CountDevices(
+                    EdlTransport.EdlVendorId, EdlTransport.EdlProductId));
+                if (count <= 0) return new List<string>();
+                if (count == 1) return new List<string> { "USB" };
+                throw new EdlTransportException(
+                    $"检测到 {count} 台 9008 设备，当前仅支持单台设备连接，请断开多余设备后重试");
+            }
+
             var bin = FindToolsDir();
             if (bin == null) return new List<string>();
             var (code, out_, _) = await RunProcessAsync(Path.Combine(bin, "lsusb.exe"), "", timeoutSeconds: 15);
@@ -2267,13 +2445,21 @@ namespace WpfApp1
 
             // Preflight patch XML: a package with no patch family is a normal no-patch
             // package, while a partially missing family must fail before any write.
+            var packageGptPrograms = xmls.Count > 0
+                ? CollectGptPrograms(xmls)
+                : new List<GptTableValidator.GptProgramDescriptor>();
+            var packageHasGpt = packageGptPrograms.Count > 0;
             var applyPatch = !skipPatch && xmls.Count > 0;
             var patchLabels = new List<string>();
+            var patchPaths = new List<string>();
             if (applyPatch)
             {
                 var patchPlan = xmlReader.InspectPatchXmls(xmls, imagesPath);
                 if (patchPlan.Total > 0 && patchPlan.Missing == patchPlan.Total)
                 {
+                    if (packageHasGpt)
+                        throw new InvalidOperationException(
+                            "固件包含 GPT 条目但缺少全部 patch XML，无法修正设备端 GPT 校验信息，已在写入前拒绝");
                     LogEvent("edl", "warn", $"未找到 patch XML（共 {patchPlan.Total} 个），按无补丁包继续");
                     applyPatch = false;
                 }
@@ -2282,8 +2468,18 @@ namespace WpfApp1
                     throw new InvalidOperationException(
                         $"patch XML 不完整：缺失 {patchPlan.Missing}/{patchPlan.Total} 个，已在写入前拒绝");
                 }
-                foreach (var patchPath in patchPlan.PatchPaths.Where(File.Exists))
+                patchPaths = patchPlan.PatchPaths.Where(File.Exists).ToList();
+                foreach (var patchPath in patchPaths)
                     patchLabels.AddRange(xmlReader.ReadPatchXmlLabels(patchPath));
+            }
+            if (packageHasGpt)
+            {
+                if (!applyPatch)
+                    throw new InvalidOperationException(
+                        "固件包含 GPT 条目，不能跳过 patch XML，已在写入前拒绝");
+                if (CountDiskPatches(patchPaths) == 0)
+                    throw new InvalidOperationException(
+                        "固件包含 GPT 条目，但 patch XML 中不含设备端 DISK 补丁，无法在写入后修正设备 GPT，已在写入前拒绝");
             }
             var flashPartitionNames = parts.Select(p => p.Name)
                 .Concat(xmlParts.Select(p => p.Name))
@@ -2298,7 +2494,7 @@ namespace WpfApp1
                 throw new InvalidOperationException(
                     "未勾选任何带镜像的分区，仅凭 rawprogram XML 不会下发写盘；请先加载 XML 预览并勾选要刷入的分区");
 
-            if (xmls.Count > 0 && HasPackageGpt(xmls))
+            if (packageHasGpt)
             {
                 var packageTargets = xmlParts.ToDictionary(
                     part => $"{part.Lun}:{part.Name}", StringComparer.OrdinalIgnoreCase);
@@ -2501,9 +2697,15 @@ namespace WpfApp1
                     {
                         LogEvent("edl", "info", $"应用 Patch XML（{xmls.Count} 个，镜像目录 {imagesPath}）");
                         var patchResult = await svc.WritePatchXmlsAsync(port, xmls, imagesPath, rwmode, ct);
-                        if (patchResult.Failed > 0)
+                        if (patchResult.Failed > 0 || patchResult.Missing > 0)
                             throw new InvalidOperationException(
                                 $"Patch XML 应用失败：失败 {patchResult.Failed} 个，成功 {patchResult.Success} 个，缺失 {patchResult.Missing} 个（共 {patchResult.Total} 个）");
+                    }
+                    if (packageHasGpt)
+                    {
+                        var gptLuns = packageGptPrograms.Select(p => p.Lun).Distinct().OrderBy(l => l).ToList();
+                        await svc.VerifyDeviceGptPairAsync(port, gptLuns, rwmode, ct);
+                        LogEvent("edl", "info", "设备主备 GPT 结构复核通过");
                     }
                     if (autoReboot)
                     {

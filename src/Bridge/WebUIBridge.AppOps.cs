@@ -5,7 +5,7 @@ using System.Text.Json;
 using System.Threading.Tasks;
 using VioletToolBox.Core;
 
-namespace WpfApp1
+namespace VioletToolBox.Bridge
 {
     /// <summary>
     /// Dedicated app-management bridge methods: freeze / unfreeze / clear data and
@@ -16,7 +16,7 @@ namespace WpfApp1
     /// stays closed to these verbs; they must never be routed through cmd.exec /
     /// basic.adbExec.
     /// </summary>
-    public partial class WebUIWindow
+    public partial class WebUIBridge
     {
         private const string MiuiUpdaterPackage = "com.android.updater";
 

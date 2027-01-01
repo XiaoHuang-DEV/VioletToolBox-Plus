@@ -8,7 +8,7 @@ using System.Xml.Linq;
 using OplusEdlTool.Services;
 using VioletToolBox.Core;
 
-namespace WpfApp1
+namespace VioletToolBox.Bridge
 {
     /// <summary>
     /// Visual partition workspace: the WebUI counterpart of the original
@@ -16,10 +16,9 @@ namespace WpfApp1
     /// of trusting the row values sent by the frontend, and every write or erase
     /// passes through the shared partition gates before any device command.
     /// </summary>
-    public partial class WebUIWindow
+    public partial class WebUIBridge
     {
         private static readonly char[] VfLineSeparators = { '\r', '\n' };
-        private static readonly char[] VfTokenSeparators = { ' ', '\t' };
 
         private readonly OperationCtsSlot _vfCts = new();
 
@@ -865,8 +864,7 @@ namespace WpfApp1
                 };
                 foreach (var arg in args) psi.ArgumentList.Add(arg);
 
-                using var process = System.Diagnostics.Process.Start(psi)
-                    ?? throw new InvalidOperationException("无法启动 ADB 命令");
+                using var process = ProcessLaunchGuard.Start(psi);
                 try
                 {
                     var errorTask = process.StandardError.ReadToEndAsync(token);
@@ -1149,17 +1147,8 @@ namespace WpfApp1
             return value;
         }
 
-        private static List<string> ParseFastbootSerials(string output)
-        {
-            var result = new List<string>();
-            foreach (var line in output.Split(VfLineSeparators, StringSplitOptions.RemoveEmptyEntries))
-            {
-                var parts = line.Trim().Split(VfTokenSeparators, StringSplitOptions.RemoveEmptyEntries);
-                if (parts.Length >= 2 && parts[1].Equals("fastboot", StringComparison.OrdinalIgnoreCase))
-                    result.Add(parts[0]);
-            }
-            return result;
-        }
+        private static List<string> ParseFastbootSerials(string output) =>
+            AdbInvocation.ParseFastbootSerials(output);
 
         private static Dictionary<string, string> ParseGetPropOutput(string output)
         {

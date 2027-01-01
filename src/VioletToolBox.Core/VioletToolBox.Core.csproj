@@ -1,0 +1,55 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <AssemblyName>VioletToolBox.Core</AssemblyName>
+    <RootNamespace>VioletToolBox.Core</RootNamespace>
+    <Nullable>annotations</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Google.Protobuf" Version="3.33.2" />
+    <PackageReference Include="Grpc.Tools" Version="2.85.0" PrivateAssets="All" />
+    <PackageReference Include="SharpCompress" Version="0.50.10" />
+    <PackageReference Include="ZstdSharp.Port" Version="0.8.7" />
+    <PackageReference Include="Newtonsoft.Json" Version="13.0.3" />
+    <PackageReference Include="BouncyCastle.Cryptography" Version="2.4.0" />
+    <PackageReference Include="ModelContextProtocol" Version="2.3.0" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Protobuf Include="..\PayloadDumper\Protos\update_metadata.proto" GrpcServices="None" Link="Protos\update_metadata.proto" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Bundled Agent Skill sources are embedded so SkillExport can package them even
+         when the installer strips standalone .md documents from the payload. The resource
+         names must match BundledSkillFiles in WebUIBridge.Skill.cs. -->
+    <EmbeddedResource Include="..\..\skills\violet-toolbox-flash\SKILL.md" LogicalName="VioletToolBox.Skill.SKILL.md" />
+    <EmbeddedResource Include="..\..\skills\violet-toolbox-flash\references\tools.md" LogicalName="VioletToolBox.Skill.references_tools.md" />
+    <EmbeddedResource Include="..\..\skills\violet-toolbox-flash\references\workflows.md" LogicalName="VioletToolBox.Skill.references_workflows.md" />
+    <EmbeddedResource Include="..\..\skills\violet-toolbox-flash\references\confirm-words.md" LogicalName="VioletToolBox.Skill.references_confirm-words.md" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Compile Include="..\Core\**\*.cs" LinkBase="Core" />
+    <Compile Include="..\EdlCore\**\*.cs" LinkBase="EdlCore" />
+    <Compile Include="..\EdlVersionInfo\**\*.cs" LinkBase="EdlVersionInfo" />
+    <Compile Include="..\Ouga\**\*.cs" LinkBase="Ouga" />
+    <Compile Include="..\Patch\**\*.cs" LinkBase="Patch" />
+    <Compile Include="..\PayloadDumper\Core\**\*.cs" LinkBase="PayloadDumper" />
+    <Compile Include="..\Rom\**\*.cs" LinkBase="Rom" />
+    <Compile Include="..\Services\**\*.cs" LinkBase="Services" />
+    <Compile Include="..\SuperRepair\**\*.cs" LinkBase="SuperRepair" />
+    <Compile Include="..\Avb\**\*.cs" LinkBase="Avb" />
+    <Compile Include="..\Bridge\**\*.cs" LinkBase="Bridge" />
+    <Compile Include="..\MCP\**\*.cs" LinkBase="MCP" />
+    <Compile Include="Host\**\*.cs" />
+    <Compile Include="Platform\**\*.cs" />
+    <Compile Include="Firehose\**\*.cs" LinkBase="Firehose" />
+  </ItemGroup>
+
+</Project>

@@ -1,7 +1,7 @@
 using System;
 using System.Threading;
 
-namespace WpfApp1;
+namespace VioletToolBox.Bridge;
 
 /// <summary>
 /// Single-slot cancellation source with a deterministic replace/dispose lifecycle.

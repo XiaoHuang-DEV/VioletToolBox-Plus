@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Xunit;
 
+using VioletToolBox.Bridge;
 namespace VioletToolBox.Tests;
 
 /// <summary>
@@ -89,6 +90,6 @@ public sealed class AdbGateCoverageTests
     private static void InvokeGuard(string executable, string[] arguments, object request)
     {
         using var document = JsonDocument.Parse(JsonSerializer.Serialize(request));
-        WpfApp1.WebUIWindow.GuardExecCommand(executable, arguments, document.RootElement);
+        WebUIBridge.GuardExecCommand(executable, arguments, document.RootElement);
     }
 }

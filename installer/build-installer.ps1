@@ -102,6 +102,7 @@ function Assert-CleanPublishPayload {
     $requiredRuntimeFiles = @(
         "VioletToolBox.exe",
         "VioletToolBox.dll",
+        "VioletToolBox.Core.dll",
         "WebUIDist\index.html",
         "platform-tools\adb.exe",
         "Tools\lsusb.exe",

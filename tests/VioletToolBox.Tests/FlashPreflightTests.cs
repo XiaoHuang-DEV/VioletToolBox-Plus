@@ -5,6 +5,7 @@ using System.Linq;
 using System.Security.Cryptography;
 using System.Text.Json;
 using OplusEdlTool.Services;
+using VioletToolBox.Bridge;
 using WpfApp1;
 using Xunit;
 

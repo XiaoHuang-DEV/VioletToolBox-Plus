@@ -1,6 +1,6 @@
 using System;
 
-namespace WpfApp1;
+namespace VioletToolBox.Bridge;
 
 /// <summary>
 /// Fail-closed validation for manually followed HTTP redirect chains.

@@ -2,6 +2,8 @@ using System;
 using System.Text.Json;
 using System.Threading.Tasks;
 
+using VioletToolBox.Bridge;
+
 namespace WpfApp1.MCP;
 
 /// <summary>

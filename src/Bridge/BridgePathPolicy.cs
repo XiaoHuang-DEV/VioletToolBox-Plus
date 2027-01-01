@@ -1,7 +1,7 @@
 using System;
 using System.IO;
 
-namespace WpfApp1
+namespace VioletToolBox.Bridge
 {
     /// <summary>
     /// Local/device path guards shared by the bridge. Local sources must be regular files
@@ -25,7 +25,7 @@ namespace WpfApp1
         public static string EnsureRegularFile(string? path, string parameterName = "file")
         {
             if (string.IsNullOrWhiteSpace(path))
-                throw new ArgumentException("File path is required", parameterName);
+                throw new InvalidOperationException($"{parameterName} 文件路径不能为空");
 
             var trimmed = path.Trim();
             if (trimmed.StartsWith(@"\\.\", StringComparison.OrdinalIgnoreCase))

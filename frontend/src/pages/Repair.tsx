@@ -26,11 +26,13 @@ import {
 } from "lucide-react";
 import { PageEmpty } from "../components/PageEmpty";
 import { api, onHostEvent } from "../lib/api";
+import type { ToolStatus } from "../lib/api";
 import { clampPercent } from "../lib/percent";
 import { userMessage } from "../lib/userMessage";
 import { startDoneWatchdog, doneTimeoutMessage, type DoneWatchdog } from "../lib/awaitDone";
 import { useI18n, type I18nKey, type InterpolateParams } from "../i18n";
 import { useLogLines, type LogLine } from "../lib/useLogLines";
+import { ToolInstallNotice } from "../components/ToolInstallNotice";
 
 interface BrandOption {
   labelKey: I18nKey;
@@ -56,6 +58,7 @@ export default function Repair() {
   const [statusState, setStatusState] = useState<{ key: I18nKey; vars?: InterpolateParams }>({ key: "repair.status.waitingModel" });
   const statusText = t(statusState.key, statusState.vars);
   const [fastbootReady, setFastbootReady] = useState<boolean | null>(null);
+  const [fastbootStatus, setFastbootStatus] = useState<ToolStatus | null>(null);
   const [confirmReq, setConfirmReq] = useState<{ requestId: number; message: string } | null>(null);
   const { logs, pushLog, clearLogs } = useLogLines();
   const logRef = useRef<HTMLDivElement>(null);
@@ -124,19 +127,30 @@ export default function Repair() {
   }, [pushLog, t]);
 
   // Check the fastboot tool path (the offline patch flow depends on the Bootloader Fastboot precheck)
-  useEffect(() => {
-    (async () => {
-      try {
-        const r = await api.toolPaths();
-        const ok = !!r?.fastboot;
-        setFastbootReady(ok);
-        pushLog(ok ? "success" : "warn", ok ? t("repair.log.fastbootTool") : t("repair.log.fastbootMissing"));
-      } catch {
-        setFastbootReady(false);
-        pushLog("warn", t("repair.log.fastbootUnavailable"));
-      }
-    })();
+  const loadFastbootStatus = useCallback(async () => {
+    try {
+      const status = await api.toolStatuses();
+      const fastboot = status.tools.find((x) => x.name === "fastboot") ?? null;
+      const ok = !!fastboot?.available && !!fastboot.resolvedPath;
+      setFastbootStatus(fastboot);
+      setFastbootReady(ok);
+      pushLog(
+        ok ? "success" : "warn",
+        ok ? t("repair.log.fastbootTool") : fastboot?.missingReason || fastboot?.hint || t("repair.log.fastbootMissing"),
+      );
+    } catch {
+      setFastbootStatus(null);
+      setFastbootReady(false);
+      pushLog("warn", t("repair.log.fastbootUnavailable"));
+    }
   }, [pushLog, t]);
+
+  useEffect(() => {
+    // loadFastbootStatus is shared with the install notice; setState updates fastboot
+    // state after the awaited bridge call resolves.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    void loadFastbootStatus();
+  }, [loadFastbootStatus]);
 
   const loadDevices = useCallback(
     async (b: string, s: string) => {
@@ -292,6 +306,14 @@ export default function Repair() {
           </Button>
         </div>
       </div>
+
+      <ToolInstallNotice
+        tool="fastboot"
+        status={fastbootStatus}
+        onInstalled={loadFastbootStatus}
+        onLog={pushLog}
+        className="mb-4"
+      />
 
       <div className="flex min-h-0 flex-1 flex-col gap-3">
         <div className="grid grid-cols-1 gap-3 min-[1120px]:grid-cols-[minmax(0,1fr)_320px]">

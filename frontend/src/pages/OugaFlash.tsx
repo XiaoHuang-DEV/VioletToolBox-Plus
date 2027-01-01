@@ -213,6 +213,11 @@ export default function OugaFlash() {
   const [search, setSearch] = useState("");
   const [selectedKeys, setSelectedKeys] = useState<Selection>(new Set());
   const [busy, setBusy] = useState(false);
+  // Cloud extraction has its own stop control inside the card: the page-level
+  // cancel button sits in the header and is easy to miss once the user scrolls
+  // down to the extraction card.
+  const [extracting, setExtracting] = useState(false);
+  const [stopPending, setStopPending] = useState(false);
   const [confirmState, setConfirmState] = useState<ConfirmSpec | null>(null);
   const [progress, setProgress] = useState(0);
   const [fbSerial, setFbSerial] = useState<string | null>(null);
@@ -257,6 +262,8 @@ export default function OugaFlash() {
     (d: OugaDoneEvent) => {
       session.release();
       setBusy(false);
+      setExtracting(false);
+      setStopPending(false);
       if (d.ok) {
         setProgress(100);
         pushLog("success", t("ougaFlash.log.done"));
@@ -276,6 +283,8 @@ export default function OugaFlash() {
     session.armCancelFallback(60_000, () => {
       session.release();
       setBusy(false);
+      setExtracting(false);
+      setStopPending(false);
       pushLog("warn", t("ougaFlash.warn.cancelUnknown"));
     });
   }, [pushLog, session, t]);
@@ -285,6 +294,7 @@ export default function OugaFlash() {
       const r = await api.ougaCancel();
       if (r?.ok) {
         session.acceptCancel();
+        setStopPending(true);
         pushLog("warn", t("ougaFlash.info.cancelRequested"));
         armCancelFallback();
         return true;
@@ -294,6 +304,8 @@ export default function OugaFlash() {
     }
     session.rejectCancel();
     setBusy(false);
+    setExtracting(false);
+    setStopPending(false);
     pushLog("warn", t("ougaFlash.warn.cancelUnknown"));
     return false;
   }, [armCancelFallback, pushLog, session, t]);
@@ -316,6 +328,7 @@ export default function OugaFlash() {
       if (typeof operationId !== "number") {
         pushLog("error", t("ougaFlash.error.noOpId"));
         setBusy(false);
+        setExtracting(false);
         return;
       }
       session.start(operationId);
@@ -414,12 +427,15 @@ export default function OugaFlash() {
     session.release();
     setBusy(true);
     setProgress(0);
+    setExtracting(true);
+    setStopPending(false);
     try {
       pushLog("info", t("ougaFlash.log.cloudExtractStart", { scheme }));
       const r = await api.ougaExtractPartition({ source: src, scheme });
       if (!r.ok) {
         pushLog("error", userMessage(r.error) || t("ougaFlash.error.extractSubmitFailed"));
         setBusy(false);
+        setExtracting(false);
       } else {
         pushLog("info", t("ougaFlash.info.extractSubmitted"));
         watchOuga(r.operationId);
@@ -427,6 +443,7 @@ export default function OugaFlash() {
     } catch (e) {
       pushLog("error", t("ougaFlash.error.extractFailed", { error: userMessage((e as Error).message) }));
       setBusy(false);
+      setExtracting(false);
     }
   };
 
@@ -781,6 +798,26 @@ export default function OugaFlash() {
                   {t("ougaFlash.button.extract")}
                 </Button>
               </div>
+              {extracting ? (
+                <div className="mt-2 flex flex-col gap-1.5 rounded-lg border border-accent/25 bg-accent/[0.04] px-2.5 py-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11.5px] text-foreground/60">
+                      {stopPending ? t("ougaFlash.cloud.stopping") : t("ougaFlash.cloud.running")}
+                    </span>
+                    <Button
+                      variant="danger"
+                      size="sm"
+                      className="shrink-0"
+                      onPress={() => void requestOugaCancel()}
+                      isDisabled={stopPending}
+                    >
+                      <StopCircle size={13} />
+                      {t("ougaFlash.cloud.stop")}
+                    </Button>
+                  </div>
+                  <ProgressBar value={progress} color={progress >= 100 ? "success" : "accent"} size="sm" />
+                </div>
+              ) : null}
               <div className="mt-2.5 flex flex-col gap-1 rounded-lg border border-dashed border-foreground/10 bg-surface px-2.5 py-2 text-[11px] leading-relaxed text-foreground/45">
                 <span className="flex items-center gap-1.5">
                   <CircleAlert size={12} className="shrink-0" />

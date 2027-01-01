@@ -1,6 +1,7 @@
 using System;
+using OplusEdlTool.Services;
 
-namespace WpfApp1;
+namespace VioletToolBox.Bridge;
 
 /// <summary>
 /// Tracks which EDL port already completed the Sahara programmer handshake. A
@@ -31,5 +32,6 @@ internal sealed class EdlSessionRegistry
     public void Clear()
     {
         lock (_gate) _port = null;
+        EdlService.ResetNativeTransport();
     }
 }

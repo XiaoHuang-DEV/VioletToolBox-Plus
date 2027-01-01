@@ -9,7 +9,7 @@ using Payload_Dumper_C_.Core;
 using VioletToolBox.Core;
 using WpfApp1.Rom;
 
-namespace WpfApp1
+namespace VioletToolBox.Bridge
 {
     /// <summary>
     /// ROM zone long-task entries: remote full-package partition extraction (ROM-12),
@@ -17,7 +17,7 @@ namespace WpfApp1
     /// reads reuse <see cref="PayloadProcessing.OpenSourceAsync"/> (http/https scheme
     /// gate, bounded range reads); writes are confined by <see cref="SafePath"/>.
     /// </summary>
-    public partial class WebUIWindow
+    public partial class WebUIBridge
     {
         private CancellationTokenSource? _romExtractCts;
 

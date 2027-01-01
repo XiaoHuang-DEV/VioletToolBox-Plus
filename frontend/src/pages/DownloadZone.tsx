@@ -31,6 +31,7 @@ import {
 } from "lucide-react";
 import { PageEmpty } from "../components/PageEmpty";
 import { api, onHostEvent } from "../lib/api";
+import { useHostPlatform } from "../lib/hostPlatform";
 import { userMessage } from "../lib/userMessage";
 import { useI18n, type I18nKey } from "../i18n";
 import { useLogLines, type LogLine } from "../lib/useLogLines";
@@ -95,6 +96,7 @@ const LAUNCHERS: { key: "neko" | "ndm"; labelKey: I18nKey; icon: typeof Download
 
 export default function DownloadZone() {
   const { t } = useI18n();
+  const platform = useHostPlatform();
   const [active, setActive] = useState<(typeof CATEGORIES)[number] | null>(null);
   const [items, setItems] = useState<ResourceItem[]>([]);
   const [loading, setLoading] = useState(false);
@@ -252,22 +254,24 @@ export default function DownloadZone() {
           })}
         </div>
 
-        {/* Local launcher: one outline sm row */}
-        <div className="flex items-center gap-2 rounded-2xl border border-foreground/10 bg-surface px-4 py-2.5">
-          <span className="flex items-center gap-1.5 text-[12.5px] text-foreground/55">
-            <Rocket size={14} className="text-accent" />
-            {t("downloadZone.local.launchers")}
-          </span>
-          {LAUNCHERS.map((l) => {
-            const Icon = l.icon;
-            return (
-              <Button key={l.key} variant="outline" size="sm" onPress={() => launchExe(l)}>
-                <Icon size={14} />
-                {t(l.labelKey)}
-              </Button>
-            );
-          })}
-        </div>
+        {/* Local launcher: one outline sm row, Windows-only desktop tools */}
+        {platform === "windows" && (
+          <div className="flex items-center gap-2 rounded-2xl border border-foreground/10 bg-surface px-4 py-2.5">
+            <span className="flex items-center gap-1.5 text-[12.5px] text-foreground/55">
+              <Rocket size={14} className="text-accent" />
+              {t("downloadZone.local.launchers")}
+            </span>
+            {LAUNCHERS.map((l) => {
+              const Icon = l.icon;
+              return (
+                <Button key={l.key} variant="outline" size="sm" onPress={() => launchExe(l)}>
+                  <Icon size={14} />
+                  {t(l.labelKey)}
+                </Button>
+              );
+            })}
+          </div>
+        )}
 
         {/* Resource list card */}
         <Card className="flex min-w-0 flex-col">

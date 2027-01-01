@@ -11,11 +11,11 @@ stdio 传输，无窗口
 
 ## 工具
 
-145 个设备与固件工具，加 `violet_get_events` 元工具，共 146 个
+148 个设备与固件工具，加 `violet_get_events` 元工具，共 149 个
 清单与 JSON Schema 以 `src/MCP/ToolRegistry.cs` 为准
-工具调用复用 `WebUIWindow.InvokeBridgeAsync`，与界面同一套执行路径
+工具调用复用 `WebUIBridge.InvokeBridgeAsync`，与界面同一套执行路径
 
-界面路由与工具注册一一对应：`WebUIWindow.InvokeBridgeAsync` 的 156 条界面路由中，145 条注册为 MCP 工具，其余 11 条为桌面专属入口（`shell.minimize`、`shell.maximize`、`shell.close`、`shell.openCmd`、`shell.openDeviceManager`、`file.pick`、`file.pickMany`、`folder.pick`、`device.saveInfo`、`mcp.listTools`、`skill.export`），涉及窗口控制、原生文件对话框、界面状态与目录展示，MCP 中由路径参数、专用工具或 `tools/list` 直接替代。该对应关系由 `ToolRegistryContractTests.EveryBridgeRouteIsExposedOrDeclaredUiOnly` 校验。
+界面路由与工具注册一一对应：`WebUIBridge.InvokeBridgeAsync` 的 159 条界面路由中，148 条注册为 MCP 工具，其余 11 条为桌面专属入口（`shell.minimize`、`shell.maximize`、`shell.close`、`shell.openCmd`、`shell.openDeviceManager`、`file.pick`、`file.pickMany`、`folder.pick`、`device.saveInfo`、`mcp.listTools`、`skill.export`），涉及窗口控制、原生文件对话框、界面状态与目录展示，MCP 中由路径参数、专用工具或 `tools/list` 直接替代。该对应关系由 `ToolRegistryContractTests.EveryBridgeRouteIsExposedOrDeclaredUiOnly` 校验。
 
 可视刷写工具共 12 个：`vf_load_rom_folder`、`vf_load_rom_file`、`vf_parse_script`、`vf_detect`、`vf_read_table`、`vf_read_partitions`、`vf_backup_gpt`、`vf_write_selected`、`vf_erase_selected`、`vf_replay_script`、`vf_backup_batch`、`vf_stop`。其中 `vf_detect` / `vf_read_table` / `vf_read_partitions` / `vf_backup_gpt` / `vf_backup_batch` 只读或仅落盘备份；`vf_write_selected`、`vf_erase_selected`、`vf_replay_script` 为破坏性工具，必须携带对应确认词。
 
@@ -36,7 +36,7 @@ stdio 传输，无窗口
 - `progress`：多数长任务的通用进度（`{ percent }` 或 `{ percent, operationId }`）；`download.progress`、`downgrade.progress`、`romExtract.progress`、`file.progress` 使用独立前缀
 - 完成事件按通道命名：`basic.done`、`edl.done`、`ouga.done`、`vf.done`、`twrp.done`、`payload.done`、`patch.done`、`repair.done`、`module.done`、`transfer.done`、`avb.done`、`downgrade.done`、`romExtract.done`；常用字段为 `ok`、`operationId`、`operation`、`subOperation`、`epoch`、`error`
 - `repair.confirm`：需要调 `repair_confirm` 应答；其余通道没有通用 `*.confirm`
-- 其他专用事件：`download.log`、`download.verified`、`download.exited`、`downgrade.packages`、`cast.stopped`
+- 其他专用事件：`download.log`、`download.verified`、`download.exited`、`downgrade.packages`、`cast.stopped`、`toolInstall.progress`（`{ operationId, name, stage, downloadedBytes, totalBytes, percent }`，`percent` 在总大小未知时为 null，由 `tool_install` 触发、`tool_install_cancel` 中断）
 
 `basic.readPartition` 与 `basic.backupGpt` 会立即返回 `{ ok: true }`（不带 `operationId`），后台完成后分别发 `basic.done`（`subOperation` 为 `read-partition` 或 `backup-gpt`，成功带 `partition`/`path` 或 `path`/`backupPath`）；进度与日志以 `log`（及 `basic.done`）为准。`vf_*` 长任务的 `progress` 与 `vf.done` 携带 `operationId` 与 `subOperation`（`read` / `backup-gpt` / `write` / `erase` / `script-replay` / `backup-batch`）
 

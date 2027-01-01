@@ -2,8 +2,11 @@ using System;
 using System.Text.Json;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Logging.Abstractions;
+using ModelContextProtocol;
 using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
+using VioletToolBox.Bridge;
+using VioletToolBox.Core.Host;
 
 namespace WpfApp1.MCP
 {
@@ -12,7 +15,7 @@ namespace WpfApp1.MCP
     /// Launch: VioletToolBox.exe --mcp-stdio
     ///
     /// Design notes:
-    /// - Reuse WebUIWindow.InvokeBridgeAsync (same implementation as the WebUI frontend; zero logic duplication).
+    /// - Reuse WebUIBridge.InvokeBridgeAsync (same implementation as the WebUI frontend; zero logic duplication).
     /// - Long tasks keep the "return immediately + push events" semantics; every PushEvent goes into the EventBuffer,
     ///   and the client polls progress/completion via violet_get_events.
     /// </summary>
@@ -21,7 +24,7 @@ namespace WpfApp1.MCP
         public const string ServerName = "violet-toolbox";
         public static string ServerVersion => BuildInfo.Version;
 
-        public static async Task RunStdioAsync(WebUIWindow window)
+        public static async Task RunStdioAsync(WebUIBridge window)
         {
             window.WarmToolsForMcp();
 
@@ -45,6 +48,20 @@ namespace WpfApp1.MCP
                     "；写入、擦除、格式化、回锁、脚本回放等破坏性操作不可逆，必须按工具说明传入有效 confirm 确认词（如 FLASH-BOOT、FLASH-BOOT+ERASE、ERASE、FLASH-ROM、OUGA-FLASH、XIAOMI-FLASH、SWITCH-SLOT、WIPE-DATA、BL-LOCK），不确定时先只读检查并向用户确认",
                 ToolCollection = new McpServerPrimitiveCollection<McpServerTool>(StringComparer.Ordinal),
             };
+
+            // Pre-deserialization guard: a tools/call without `name` must surface as an
+            // invalid-params error (-32602); otherwise the SDK's required-string JSON
+            // contract fails generically as an internal error (-32603).
+            options.Filters.Message.IncomingFilters.Add(next => async (context, cancellationToken) =>
+            {
+                if (context.JsonRpcMessage is JsonRpcRequest request &&
+                    McpRequestGuard.IsToolCallWithoutName(request.Method, ParamsToElement(request.Params)))
+                {
+                    throw new McpProtocolException(McpRequestGuard.MissingToolNameMessage, McpErrorCode.InvalidParams);
+                }
+
+                await next(context, cancellationToken).ConfigureAwait(false);
+            });
 
             await using var transport = new StdioServerTransport(options, NullLoggerFactory.Instance);
             var server = McpServer.Create(transport, options, NullLoggerFactory.Instance, serviceProvider: null);
@@ -93,7 +110,7 @@ namespace WpfApp1.MCP
 
         // ── Bridge call: convert MCP arguments into bridge args and execute ──
 
-        private static Task<object> InvokeToolAsync(WebUIWindow window, ToolDefinition def, RequestContext<CallToolRequestParams> ctx)
+        private static Task<object> InvokeToolAsync(WebUIBridge window, ToolDefinition def, RequestContext<CallToolRequestParams> ctx)
         {
             return McpInvocation.InvokeAsync(
                 def.Name,
@@ -101,7 +118,7 @@ namespace WpfApp1.MCP
                 def.InputSchema,
                 ArgsToElement(ctx.Params.Arguments),
                 window.InvokeBridgeAsync,
-                WpfApp1.ConsentStore.IsAccepted());
+                ConsentStore.IsAccepted());
         }
 
         private static Task<object> QueryEventsAsync(EventBuffer buffer, RequestContext<CallToolRequestParams> ctx)
@@ -120,6 +137,13 @@ namespace WpfApp1.MCP
                 }
             }
             return Task.FromResult<object>(buffer.Snapshot(afterSeq));
+        }
+
+        private static JsonElement? ParamsToElement(object? parameters)
+        {
+            if (parameters is null) return null;
+            if (parameters is JsonElement je) return je.Clone();
+            return JsonSerializer.SerializeToElement(parameters);
         }
 
         private static JsonElement ArgsToElement(object? args)

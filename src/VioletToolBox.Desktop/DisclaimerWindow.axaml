@@ -1,0 +1,42 @@
+<Window x:Class="VioletToolBox.Desktop.DisclaimerWindow"
+        xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="免责声明 · 紫罗兰工具箱"
+        Width="720" Height="680"
+        CanResize="False"
+        WindowStartupLocation="CenterScreen">
+  <ScrollViewer Padding="24">
+    <StackPanel Spacing="16">
+      <TextBlock Text="免责声明" FontSize="20" FontWeight="SemiBold" />
+      <TextBlock Text="VioletToolBox 可读写设备分区，使用前请完整阅读以下条款" TextWrapping="Wrap" />
+
+      <StackPanel Spacing="8">
+        <TextBlock Text="1. 操作风险" FontWeight="SemiBold" />
+        <TextBlock Text="刷机存在风险，任何写入操作均可能导致不可逆的数据丢失，请预先完成备份" TextWrapping="Wrap" />
+      </StackPanel>
+
+      <StackPanel Spacing="8">
+        <TextBlock Text="2. 适用设备范围" FontWeight="SemiBold" />
+        <TextBlock Text="本工具仅限用于本人拥有或已获明确授权的设备，不得用于破解他人设备、绕过安全保护或侵犯他人隐私；使用时应遵守所在地法律法规及设备厂商的服务条款与保修政策" TextWrapping="Wrap" />
+      </StackPanel>
+
+      <StackPanel Spacing="8">
+        <TextBlock Text="3. 无担保与责任限制" FontWeight="SemiBold" />
+        <TextBlock Text="本工具按「现状」提供，不附带任何明示或暗示的担保，包括适销性、特定用途适用性与不侵权担保；在法律允许的最大范围内，开发者与贡献者对因使用或无法使用本工具造成的设备损坏、数据丢失、经济损失或其他后果不承担责任" TextWrapping="Wrap" />
+      </StackPanel>
+
+      <StackPanel Spacing="8">
+        <TextBlock Text="4. 开源许可" FontWeight="SemiBold" />
+        <TextBlock Text="本项目基于 GNU General Public License v3.0 发布，派生自 Smart-Paocai/VioletToolBox；使用者可依照许可证条款使用、修改与分发本程序，许可证全文见项目根目录的 LICENSE 文件" TextWrapping="Wrap" />
+      </StackPanel>
+
+      <TextBlock Text="本工具提供 Fastboot、TWRP、ADB、EDL、分区读写、Super 修复与模块安装等设备操作功能；刷写、擦除、解锁、Root 或修复分区可能导致数据丢失、系统无法启动、设备无法开机或失去官方保修；操作前请备份重要数据，并确认固件与镜像来源可信" TextWrapping="Wrap" />
+      <TextBlock Text="继续使用即视为已阅读并同意上述条款" TextWrapping="Wrap" />
+
+      <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="12">
+        <Button Content="拒绝" Click="Decline_Click" />
+        <Button Content="同意并继续" Click="Accept_Click" />
+      </StackPanel>
+    </StackPanel>
+  </ScrollViewer>
+</Window>

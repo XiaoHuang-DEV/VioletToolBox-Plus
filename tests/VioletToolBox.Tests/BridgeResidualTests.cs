@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using VioletToolBox.Bridge;
 using WpfApp1;
 using Xunit;
 
@@ -77,7 +78,7 @@ public sealed class BridgeResidualTests
     [Fact]
     public void Sanitize_RemovesStackTraceFrames()
     {
-        var message = "operation failed\r\n   at WpfApp1.WebUIWindow.FlashRom(...) in Methods.cs:line 1399\r\n   at System.Threading.Tasks.Task..." ;
+        var message = "operation failed\r\n   at WebUIBridge.FlashRom(...) in Methods.cs:line 1399\r\n   at System.Threading.Tasks.Task..." ;
         var sanitized = BridgeErrorText.Sanitize(message);
 
         Assert.DoesNotContain("at ", sanitized, StringComparison.Ordinal);

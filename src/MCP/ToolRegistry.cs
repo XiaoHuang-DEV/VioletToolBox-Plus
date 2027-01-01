@@ -60,10 +60,11 @@ namespace WpfApp1.MCP
                 Idempotent: true),
 
             Def("device_select",
-                "选择多设备环境下后续操作使用的 ADB 设备序列号；serial 传空字符串清除当前选择；返回 { ok, serial }",
+                "选择多设备环境下后续操作使用的设备序列号；transport 区分设备池，adb（默认）或 fastboot；serial 传空字符串清除当前选择；返回 { ok, serial }",
                 "device.select", @"{
  ""type"":""object"",""properties"":{
- ""serial"":{""type"":""string"",""description"":""ADB 设备序列号；空字符串清除当前选择""}},
+ ""serial"":{""type"":""string"",""description"":""设备序列号；空字符串清除当前选择""},
+ ""transport"":{""type"":""string"",""enum"":[""adb"",""fastboot""],""description"":""设备池：adb（默认）或 fastboot""}},
  ""required"":[""serial""],""additionalProperties"":false}",
                 Idempotent: true),
 
@@ -98,8 +99,27 @@ namespace WpfApp1.MCP
                 Idempotent: true),
 
             Def("tool_paths",
-                "返回应用随包工具路径：adb.exe、fastboot.exe、EDL Tools 目录（含 lsusb.exe，fh_loader.exe 与 QSaharaServer.exe 需自备）；无参数",
+                "返回应用随包工具与运行时工具路径；无参数",
                 "tool.paths", @"{
+                  ""type"":""object"",""properties"":{},""additionalProperties"":false}",
+                Idempotent: true),
+
+            Def("tool_statuses",
+                "读取各运行时工具（adb、fastboot、scrcpy、kptools、ksud、magiskboot）的可用性状态：已解析路径、来源、缺失原因与修复指引；无参数；返回 { tools: [{ name, available, resolvedPath, source, missingReason, hint, provisionable }], platform }，platform 为 windows / macos / linux",
+                "tool.statuses", @"{
+                  ""type"":""object"",""properties"":{},""additionalProperties"":false}",
+                Idempotent: true),
+
+            Def("tool_install",
+                "下载并安装运行时工具到用户级工具目录：name 必填，取值 adb / fastboot / scrcpy / kptools / ksud / magiskboot；仅支持 MacOS 运行时下载，Windows 版本的工具随安装包提供；已可用、上游无 MacOS 产物（kptools、magiskboot）与未登记名称会直接拒绝并给出原因；下载仅走 HTTPS 并校验摘要，完成后返回 { ok, name, operationId, fromCache, installDirectory, resolvedPaths }；进度事件 toolInstall.progress，可用 tool_install_cancel 中断",
+                "tool.install", @"{
+                  ""type"":""object"",""properties"":{
+                    ""name"":{""type"":""string"",""enum"":[""adb"",""fastboot"",""scrcpy"",""kptools"",""ksud"",""magiskboot""],""description"":""要安装的逻辑工具名""}},
+                  ""required"":[""name""],""additionalProperties"":false}"),
+
+            Def("tool_install_cancel",
+                "取消正在进行的 tool_install 下载任务；无参数；无活动任务时返回 { ok: false, cancelled: false }，不抛异常",
+                "tool.installCancel", @"{
                   ""type"":""object"",""properties"":{},""additionalProperties"":false}",
                 Idempotent: true),
 
@@ -308,7 +328,7 @@ namespace WpfApp1.MCP
                 Destructive: true),
 
             Def("patch_gki_build",
-                "调用随包 GKIPatch.bat 制作 GKI 内核镜像（本地文件操作，不访问设备）：bootImage 必填，kernel 可选，outputDir 必填，patchDtb 默认 true，wantInitramfs 默认 false；需要程序目录存在 magiskboot.exe；返回 { ok, outputPath }",
+                "调用随包 magiskboot 制作 GKI 内核镜像（本地文件操作，不访问设备）：bootImage 必填，kernel 可选，outputDir 必填，patchDtb 默认 true，wantInitramfs 默认 false；需要程序目录存在 magiskboot，缺失时返回明确原因；返回 { ok, outputPath }",
                 "patch.gkiBuild", @"{
  ""type"":""object"",""properties"":{
  ""bootImage"":{""type"":""string"",""description"":""Boot 镜像路径""},
@@ -430,16 +450,16 @@ namespace WpfApp1.MCP
 
             // ═══════════════ EDL / visible flashing (core) ═══════════════
             Def("edl_detect",
-                "检测设备是否处于高通 EDL 9008 模式，返回 { port: 串口号(COMx) 或 null, error }；无参数",
+                "检测设备是否处于高通 EDL 9008 模式，返回 { port: 端口标识（Windows 为 COMx，MacOS 为 USB）或 null, error }；无参数",
                 "edl.detect", @"{
                   ""type"":""object"",""properties"":{},""additionalProperties"":false}",
                 Idempotent: true),
 
             Def("edl_enter_firehose",
-                "向 EDL 设备发送编程器建立 Firehose 会话；port 串口号（来自 edl_detect）；devprg 编程器文件路径（fh_loader 配套 .mbn）；digest 摘要文件路径（必选）；sig 签名文件路径（欧加 Firehose 必选）",
+                "向 EDL 设备发送编程器建立 Firehose 会话；port 端口标识（来自 edl_detect）；devprg 编程器文件路径（fh_loader 配套 .mbn）；digest 摘要文件路径（必选）；sig 签名文件路径（欧加 Firehose 必选）",
                 "edl.enterFirehose", @"{
                   ""type"":""object"",""properties"":{
-                    ""port"":{""type"":""string"",""description"":""如 COM3""},
+                    ""port"":{""type"":""string"",""description"":""如 COM3 或 USB""},
                     ""devprg"":{""type"":""string"",""description"":""设备编程器 .mbn 文件路径""},
                     ""digest"":{""type"":""string"",""description"":""摘要文件路径（必选）""},
                     ""sig"":{""type"":""string"",""description"":""签名文件 Sig *.bin 路径（欧加 Firehose 必选）""},
@@ -463,7 +483,7 @@ namespace WpfApp1.MCP
                 "读取 EDL 设备分区表（port 串口号），返回 { name, lun, start, end, size, file } 列表",
                 "edl.readTable", @"{
  ""type"":""object"",""properties"":{
- ""port"":{""type"":""string"",""description"":""如 COM3""},
+ ""port"":{""type"":""string"",""description"":""如 COM3 或 USB""},
  ""storage"":{""type"":""string"",""enum"":[""ufs"",""emmc""],""default"":""ufs""}},
  ""required"":[""port""],""additionalProperties"":false}",
                 Idempotent: true),
@@ -472,7 +492,7 @@ namespace WpfApp1.MCP
                 "读取 EDL 设备分区内的 build.prop 版本信息（只读）；port 串口号；storage 为 ufs 或 emmc（默认 ufs）；长任务：返回 operationId，结果走日志与 edl.done",
                 "edl.readVersionInfo", @"{
  ""type"":""object"",""properties"":{
- ""port"":{""type"":""string"",""description"":""如 COM3""},
+ ""port"":{""type"":""string"",""description"":""如 COM3 或 USB""},
  ""storage"":{""type"":""string"",""enum"":[""ufs"",""emmc""],""default"":""ufs""}},
  ""required"":[""port""],""additionalProperties"":false}",
                 Idempotent: true),
@@ -481,7 +501,7 @@ namespace WpfApp1.MCP
                 "读取 EDL 设备当前活动 A/B 槽位（只读，经 GPT 槽位元数据）；port 串口号；storage 为 ufs 或 emmc（默认 ufs）；长任务：返回 operationId，结果走日志与 edl.done",
                 "edl.slotRead", @"{
  ""type"":""object"",""properties"":{
- ""port"":{""type"":""string"",""description"":""如 COM3""},
+ ""port"":{""type"":""string"",""description"":""如 COM3 或 USB""},
  ""storage"":{""type"":""string"",""enum"":[""ufs"",""emmc""],""default"":""ufs""}},
  ""required"":[""port""],""additionalProperties"":false}",
                 Idempotent: true),
@@ -580,7 +600,7 @@ namespace WpfApp1.MCP
                 "切换 EDL 设备的活动 A/B 槽位（修改 GPT 槽位元数据）；port 串口号；target 为 a 或 b；storage 为 ufs 或 emmc；confirm 必须传「SWITCH-SLOT」；长任务：返回 operationId，完成事件 edl.done",
                 "edl.slotSwitch", @"{
  ""type"":""object"",""properties"":{
- ""port"":{""type"":""string"",""description"":""如 COM3""},
+ ""port"":{""type"":""string"",""description"":""如 COM3 或 USB""},
  ""target"":{""type"":""string"",""enum"":[""a"",""b""],""description"":""目标槽位""},
  ""storage"":{""type"":""string"",""enum"":[""ufs"",""emmc""],""default"":""ufs""},
  ""confirm"":{""type"":""string"",""const"":""SWITCH-SLOT"",""description"":""破坏性确认词，必须为 SWITCH-SLOT""}},
@@ -647,7 +667,7 @@ namespace WpfApp1.MCP
                 "向 EDL 设备发送 power reset 命令，使其重启后重新进入 EDL；port 串口号；storage 为 ufs 或 emmc；长任务：返回 operationId，完成事件 edl.done",
                 "edl.rebootToEdl", @"{
  ""type"":""object"",""properties"":{
- ""port"":{""type"":""string"",""description"":""如 COM3""},
+ ""port"":{""type"":""string"",""description"":""如 COM3 或 USB""},
  ""storage"":{""type"":""string"",""enum"":[""ufs"",""emmc""],""default"":""ufs""}},
  ""required"":[""port""],""additionalProperties"":false}"),
 

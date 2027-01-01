@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   Button,
   Card,
@@ -24,11 +24,12 @@ import {
 import { PageEmpty } from "../components/PageEmpty";
 import ConfirmDialog, { ConfirmSpec } from "../components/ConfirmDialog";
 import { api, onHostEvent } from "../lib/api";
-import type { DeviceInfo } from "../lib/api";
+import type { DeviceInfo, ToolStatus } from "../lib/api";
 import { validateDeviceRemotePath } from "../lib/devicePath";
 import { redactDetail, userMessage } from "../lib/userMessage";
 import { useI18n } from "../i18n";
 import { useLogLines, type LogLine } from "../lib/useLogLines";
+import { ToolInstallNotice } from "../components/ToolInstallNotice";
 
 interface AppRow {
   pkg: string;
@@ -43,8 +44,6 @@ const isSafePackageName = (value: string) =>
 
 interface ToolPaths {
   adb: string;
-  fastboot: string;
-  toolsDir: string | null;
 }
 
 type ListMode = "all" | "system" | "third" | "frozen";
@@ -63,6 +62,8 @@ export default function AppMgr() {
   const { t } = useI18n();
   const [dev, setDev] = useState<DeviceInfo | null>(null);
   const [tools, setTools] = useState<ToolPaths | null>(null);
+  const [adbReason, setAdbReason] = useState<string | null>(null);
+  const [adbStatus, setAdbStatus] = useState<ToolStatus | null>(null);
   const [mode, setMode] = useState<ListMode>("all");
   const [rows, setRows] = useState<AppRow[]>([]);
   const [selectedPkg, setSelectedPkg] = useState<Set<string>>(new Set());
@@ -88,13 +89,29 @@ export default function AppMgr() {
       } catch {
         setDev(null);
       }
-      try {
-        setTools(await api.toolPaths());
-      } catch {
-        setTools(null);
-      }
     })();
   }, []);
+
+  const loadToolStatus = useCallback(async () => {
+    try {
+      const status = await api.toolStatuses();
+      const adb = status.tools.find((x) => x.name === "adb") ?? null;
+      setAdbStatus(adb);
+      setTools({ adb: adb?.resolvedPath ?? "" });
+      setAdbReason(adb?.missingReason || adb?.hint || null);
+    } catch {
+      setAdbStatus(null);
+      setTools(null);
+      setAdbReason(null);
+    }
+  }, []);
+
+  useEffect(() => {
+    // loadToolStatus is shared with the install notice; setState updates run after
+    // the awaited bridge call resolves.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    void loadToolStatus();
+  }, [loadToolStatus]);
 
   useEffect(() => {
     return onHostEvent((ev) => {
@@ -111,7 +128,7 @@ export default function AppMgr() {
 
   const ensureReady = (): boolean => {
     if (!tools?.adb) {
-      pushLog("error", t("appMgr.error.adbMissing"));
+      pushLog("error", adbReason || t("appMgr.error.adbMissing"));
       return false;
     }
     if (!dev?.connected) {
@@ -546,6 +563,14 @@ export default function AppMgr() {
           </Chip>
         </div>
       </div>
+
+      <ToolInstallNotice
+        tool="adb"
+        status={adbStatus}
+        onInstalled={loadToolStatus}
+        onLog={pushLog}
+        className="mb-3"
+      />
 
       {/* Main column: app list */}
       <Card className="flex min-h-[420px] flex-col">

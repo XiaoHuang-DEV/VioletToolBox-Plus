@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
-  Alert,
   Button,
   Card,
   Chip,
@@ -23,7 +22,6 @@ import {
   Gauge,
   Scaling,
   Monitor,
-  AlertTriangle,
   ArrowLeft,
   Home,
   LayoutGrid,
@@ -32,10 +30,11 @@ import {
 import { PageEmpty } from "../components/PageEmpty";
 import { RadioOption, SwitchOption } from "../components/Choice";
 import { api, onHostEvent } from "../lib/api";
-import type { DeviceInfo } from "../lib/api";
+import type { DeviceInfo, ToolStatus } from "../lib/api";
 import { userMessage } from "../lib/userMessage";
 import { useI18n, type I18nKey } from "../i18n";
 import { useLogLines, type LogLine } from "../lib/useLogLines";
+import { ToolInstallNotice } from "../components/ToolInstallNotice";
 
 // Mirror window size tiers: 90%=972 / 80%=864 / 70%=756 / 60%=648.
 const SIZE_OPTIONS: { value: string; label?: string; labelKey?: I18nKey; maxSize: number }[] = [
@@ -87,6 +86,7 @@ export default function Cast() {
   const [running, setRunning] = useState(false);
   const [shooting, setShooting] = useState(false);
   const [toolsOk, setToolsOk] = useState<boolean | null>(null);
+  const [toolStatuses, setToolStatuses] = useState<ToolStatus[]>([]);
   const { logs, pushLog, clearLogs } = useLogLines();
   const logRef = useRef<HTMLDivElement>(null);
 
@@ -101,14 +101,17 @@ export default function Cast() {
     } catch {
       setDev(null);
     }
-    // Probe whether platform-tools / scrcpy.exe exist. The EDL Tools folder is a
-    // separate, user-supplied directory, so older hosts without a scrcpy field
-    // fall back to it only as a last resort.
+    // Probe the tool status catalog: the mirror page depends on scrcpy, while the
+    // EDL Tools folder is a separate, user-supplied directory and must not be
+    // treated as a mirroring dependency.
     try {
-      const t = await api.toolPaths();
-      setToolsOk(t.scrcpy === undefined ? !!t.toolsDir : !!t.scrcpy);
+      const s = await api.toolStatuses();
+      setToolStatuses(s.tools);
+      const scrcpy = s.tools.find((x) => x.name === "scrcpy");
+      setToolsOk(scrcpy ? scrcpy.available : true);
     } catch {
       setToolsOk(null);
+      setToolStatuses([]);
     }
   }, []);
 
@@ -323,17 +326,15 @@ export default function Cast() {
       </div>
 
       {toolsOk === false && (
-        <Alert status="warning" className="mb-4">
-          <Alert.Indicator>
-            <AlertTriangle size={16} />
-          </Alert.Indicator>
-          <Alert.Content>
-            <Alert.Title>{t("cast.alert.toolsMissingTitle")}</Alert.Title>
-            <Alert.Description>
-              {t("cast.alert.toolsMissingDesc")}
-            </Alert.Description>
-          </Alert.Content>
-        </Alert>
+        <ToolInstallNotice
+          tool="scrcpy"
+          status={toolStatuses.find((x) => x.name === "scrcpy") ?? null}
+          title={t("cast.alert.toolsMissingTitle")}
+          fallback={t("cast.alert.toolsMissingDesc")}
+          onInstalled={refresh}
+          onLog={pushLog}
+          className="mb-4"
+        />
       )}
 
       {/* Core area: main controls + right parameter side column */}

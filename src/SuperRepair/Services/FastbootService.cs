@@ -5,6 +5,7 @@ using System.Text;
 using System.Text.RegularExpressions;
 using SuperFix.Core;
 using VioletToolBox.Core;
+using VioletToolBox.Core.Platform;
 
 namespace SuperFix.Services;
 
@@ -50,11 +51,11 @@ public sealed class FastbootService
     }
     public string ResolveExecutable()
     {
-        string executable = Path.Combine(AppContext.BaseDirectory, "platform-tools", "fastboot.exe");
+        var executable = ToolResolver.Resolve(ToolNames.Fastboot).FullPath ?? ToolResolver.ExpectedPath(ToolNames.Fastboot);
         if (!File.Exists(executable))
         {
             throw new FileNotFoundException(
-                "程序组件不完整：缺少 platform-tools\\fastboot.exe，请重新安装或重新解压紫罗兰工具箱",
+                $"程序组件不完整：缺少 platform-tools\\{PlatformInfo.ToolFileName(ToolNames.Fastboot)}，请重新安装或重新解压紫罗兰工具箱",
                 executable);
         }
         return executable;
@@ -328,11 +329,11 @@ public sealed class FastbootService
         try
         {
             if (!process.Start())
-                throw new InvalidOperationException("无法启动 fastboot.exe");
+                throw new InvalidOperationException($"无法启动 {PlatformInfo.ToolFileName(ToolNames.Fastboot)}");
         }
         catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException)
         {
-            throw new InvalidOperationException($"启动 fastboot.exe 失败: {ex.Message}", ex);
+            throw new InvalidOperationException($"启动 {ToolNames.Fastboot} 失败: {ex.Message}", ex);
         }
 
         RunningProcesses[process.Id] = process;

@@ -33,6 +33,7 @@ import {
 import { PageEmpty } from "../components/PageEmpty";
 import ConfirmDialog, { ConfirmSpec } from "../components/ConfirmDialog";
 import { api, onHostEvent, type RomLinkOption } from "../lib/api";
+import { useHostPlatform } from "../lib/hostPlatform";
 import { userMessage } from "../lib/userMessage";
 import { useI18n, type I18nKey } from "../i18n";
 import {
@@ -114,6 +115,7 @@ const BRAND_OPTIONS: Record<PackageType, string[]> = {
 
 export default function Rom() {
   const { t } = useI18n();
+  const platform = useHostPlatform();
   const [packageType, setPackageType] = useState<PackageType>("full");
   const [brand, setBrand] = useState<string | null>(null);
   const [series, setSeries] = useState<string | null>(null);
@@ -1145,20 +1147,22 @@ export default function Rom() {
         </div>
 
         {/* ROM-16: network troubleshooting — manual hint plus an elevated DNS repair action */}
-        <div className="rounded-2xl border border-amber-500/20 bg-amber-500/5 p-3 text-[12px] leading-relaxed text-amber-700 dark:text-amber-400">
-          <span className="font-semibold">{t("rom.network.title")}</span>
-          {t("rom.network.body")}
-          <div className="mt-2">
-            <Button
-              variant="outline"
-              size="sm"
-              onPress={confirmNetworkRepair}
-            >
-              <Globe size={13} />
-              {t("rom.network.button")}
-            </Button>
+        {platform === "windows" && (
+          <div className="rounded-2xl border border-amber-500/20 bg-amber-500/5 p-3 text-[12px] leading-relaxed text-amber-700 dark:text-amber-400">
+            <span className="font-semibold">{t("rom.network.title")}</span>
+            {t("rom.network.body")}
+            <div className="mt-2">
+              <Button
+                variant="outline"
+                size="sm"
+                onPress={confirmNetworkRepair}
+              >
+                <Globe size={13} />
+                {t("rom.network.button")}
+              </Button>
+            </div>
           </div>
-        </div>
+        )}
 
         {/* Log strip (full-width bottom) */}
         <Card className="shrink-0">

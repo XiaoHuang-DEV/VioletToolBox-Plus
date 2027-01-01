@@ -58,6 +58,7 @@ export default function Download() {
 
   const { logs, pushLog, clearLogs } = useLogLines();
   const logRef = useRef<HTMLDivElement>(null);
+  const completedOkRef = useRef(false);
 
   useEffect(() => {
     logRef.current?.scrollTo({ top: logRef.current.scrollHeight });
@@ -69,7 +70,7 @@ export default function Download() {
       .downloadEngineStatus()
       .then((r) => {
         setEngine(r?.found ? "ready" : "missing");
-        if (r?.found && r.path) pushLog("success", t("download.log.engineReady"));
+        if (r?.found) pushLog("success", t("download.log.engineReady"));
         else pushLog("warn", t("download.log.engineMissing"));
       })
       .catch(() => {
@@ -113,9 +114,15 @@ export default function Download() {
         return;
       }
       if (ev.method === "download.exited") {
-        const e = ev.args as { exitCode?: number; ok?: boolean; verified?: boolean } | null | undefined;
+        const e = ev.args as { exitCode?: number; ok?: boolean; verified?: boolean; paused?: boolean } | null | undefined;
         setRunning(false);
+        if (e?.paused === true) {
+          setPaused(true);
+          pushLog("info", t("download.log.paused"));
+          return;
+        }
         if (e?.ok === true && e?.verified === true) {
+          completedOkRef.current = true;
           setPercent(100);
           setPaused(false);
           pushLog("success", t("download.log.done"));
@@ -187,6 +194,7 @@ export default function Download() {
       ? { outputPath: trimmedPath }
       : { outputDir: trimmedPath };
 
+    completedOkRef.current = false;
     setRunning(true);
     setPaused(false);
     setPercent(0);
@@ -226,6 +234,7 @@ export default function Download() {
     try {
       const r = (await api.downloadPause()) as { ok?: boolean; error?: string };
       if (r?.ok === false) throw new Error(r.error || t("download.log.pauseStopFailed"));
+      if (completedOkRef.current) return;
       setPaused(true);
       toast.info(t("download.toast.paused"));
     } catch (e) {

@@ -2,14 +2,14 @@ using System;
 using System.IO;
 using System.Text.Json;
 
-namespace WpfApp1;
+namespace VioletToolBox.Core.Host;
 
 /// <summary>
 /// Reads the runtime version from the single Version.json shipped next to the
 /// executable. MCP and the upgrade diagnostic both use this value instead of
 /// keeping their own copies.
 /// </summary>
-internal static class BuildInfo
+public static class BuildInfo
 {
     public static string Version { get; } = ReadVersion();
 

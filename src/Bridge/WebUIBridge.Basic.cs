@@ -3,7 +3,6 @@ using System.Buffers.Binary;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
-using System.Net.Http;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
@@ -13,12 +12,12 @@ using OplusEdlTool.Services;
 using Payload_Dumper_C_.Core;
 using VioletToolBox.Core;
 
-namespace WpfApp1
+namespace VioletToolBox.Bridge
 {
     /// <summary>
     /// Basic flashing helpers and Ouga cloud payload extraction exposed to the WebUI.
     /// </summary>
-    public partial class WebUIWindow
+    public partial class WebUIBridge
     {
         private readonly OperationCtsSlot _basicCts = new();
         private CancellationTokenSource? _basicCommandCts;
@@ -39,6 +38,10 @@ namespace WpfApp1
         // Serial picked on the device list; only used when several adb devices
         // are attached at the same time.
         private string? _selectedAdbSerial;
+
+        // Fastboot counterpart of <see cref="_selectedAdbSerial"/>; only consulted
+        // when several fastboot devices are attached at the same time.
+        private string? _selectedFastbootSerial;
 
         private async Task<string> RequireSingleAdbSerialAsync()
         {
@@ -62,19 +65,33 @@ namespace WpfApp1
 
         /// <summary>
         /// Records the device the user picked on the list; an empty serial clears
-        /// the selection and falls back to the single-device rule.
+        /// the selection and falls back to the single-device rule. An optional
+        /// <c>transport</c> selects the device pool: <c>adb</c> (default, kept
+        /// for earlier callers) or <c>fastboot</c>/<c>fb</c>.
         /// </summary>
         private async Task<object> DeviceSelectImpl(JsonElement args)
         {
             var serial = Str(args, "serial").Trim();
+            var transport = Str(args, "transport", "adb").Trim().ToLowerInvariant();
+            var isFastboot = transport is "fastboot" or "fb";
             if (serial.Length == 0)
             {
-                _selectedAdbSerial = null;
+                if (isFastboot) _selectedFastbootSerial = null;
+                else _selectedAdbSerial = null;
                 return new { ok = true, serial = (string?)null };
             }
-            var (_, out_, _) = await RunProcessAsync(_adbExe, "devices", timeoutSeconds: 15);
-            var serials = ParseAdbSerials(out_);
-            if (!serials.Contains(serial))
+            if (isFastboot)
+            {
+                var (_, out_, _) = await RunProcessAsync(FastbootExe, "devices", timeoutSeconds: 15);
+                var serials = AdbInvocation.ParseFastbootSerials(out_);
+                if (!serials.Contains(serial))
+                    return new { ok = false, error = "所选设备未连接，请刷新设备列表后重试" };
+                _selectedFastbootSerial = serial;
+                return new { ok = true, serial = (string?)serial };
+            }
+            var (_, out2, _) = await RunProcessAsync(_adbExe, "devices", timeoutSeconds: 15);
+            var adbSerials = ParseAdbSerials(out2);
+            if (!adbSerials.Contains(serial))
                 return new { ok = false, error = "所选设备未连接，请刷新设备列表后重试" };
             _selectedAdbSerial = serial;
             return new { ok = true, serial = (string?)serial };
@@ -83,16 +100,11 @@ namespace WpfApp1
         private async Task<string> RequireSingleFastbootSerialAsync()
         {
             var (_, out_, _) = await RunProcessAsync(FastbootExe, "devices", timeoutSeconds: 15);
-            var serials = new List<string>();
-            foreach (var line in out_.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries))
-            {
-                var t = line.Trim();
-                if (!t.EndsWith("fastboot", StringComparison.OrdinalIgnoreCase)) continue;
-                serials.Add(t.Split(new[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries)[0]);
-            }
+            var serials = AdbInvocation.ParseFastbootSerials(out_);
             if (serials.Count == 0) throw new InvalidOperationException("未检测到 Fastboot 设备，请先进入 fastboot 模式");
-            if (serials.Count > 1) throw new InvalidOperationException("检测到多台 Fastboot 设备，请只连接一台");
-            return serials[0];
+            var picked = AdbInvocation.Pick(_selectedFastbootSerial, serials);
+            if (picked is not null) return picked;
+            throw new InvalidOperationException("检测到多台 Fastboot 设备，请在设备列表中选择要操作的一台");
         }
 
         private static List<string> ParseAdbSerials(string adbOut)
@@ -671,7 +683,7 @@ namespace WpfApp1
             // parser rejects a missing base token or a wipe/relock/override that does not
             // match the requested flags.
             var skipArbCheck = false;
-            WebUIWindow.ValidateXiaomiFlashConfirm(Str(args, "confirm", ""), clearData, lockBl, out skipArbCheck);
+            WebUIBridge.ValidateXiaomiFlashConfirm(Str(args, "confirm", ""), clearData, lockBl, out skipArbCheck);
             var cts = new CancellationTokenSource();
             _basicCts.Replace(cts);
             if (!_basicCts.TryGetToken(out var ct))
@@ -879,7 +891,7 @@ namespace WpfApp1
             return new { ok = true, started = true, pending = true, operation = "xiaomi-flash" };
         }
 
-        // ═══════════ 9. ouga.extractPartition: Ouga cloud payload extraction (download payload → unpack) ═══════════
+        // ═══════════ 9. ouga.extractPartition: Ouga cloud payload extraction (range reads, no full download) ═══════════
         private object OugaExtractPartitionImpl(JsonElement args)
         {
             var source = Str(args, "source");
@@ -898,48 +910,37 @@ namespace WpfApp1
             var ougaTail = DoneEventContract.Tail(DoneEventContract.OperationOuga);
             _ = LongTaskCancelHelper.RunDetachedBodyAsync(async ct =>
             {
-                string local;
-                string? tempDownload = null;
                 string? hashWarning = null;
                 try
                 {
                     ct.ThrowIfCancellationRequested();
                     Directory.CreateDirectory(outDir);
-                    if (source.StartsWith("http://", StringComparison.OrdinalIgnoreCase) || source.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
-                    {
-                        LogEvent("ouga", "info", $"下载全量包: {source}");
-                        tempDownload = Path.Combine(Path.GetTempPath(), "violet_extract_" + Guid.NewGuid().ToString("N")[..8]);
-                        Directory.CreateDirectory(tempDownload);
-                        var rawName = Path.GetFileName(new Uri(source).AbsolutePath);
-                        if (string.IsNullOrWhiteSpace(rawName) || !rawName.Contains('.')) rawName = "payload.bin";
-                        var name = SafePath.GetSafeFileName(rawName);
-                        local = Path.Combine(tempDownload, name);
-                        using var handler = new HttpClientHandler { AllowAutoRedirect = false };
-                        using var client = new HttpClient(handler) { Timeout = TimeSpan.FromHours(2) };
-                        client.DefaultRequestHeaders.UserAgent.ParseAdd("VioletToolBox/3.2");
-                        await DownloadOugaFileAsync(client, source, local, ct);
-                        LogEvent("ouga", "success", $"下载完成: {Path.GetFileName(local)} ({new FileInfo(local).Length / 1048576.0:F1} MiB)");
-                    }
-                    else
-                    {
-                        local = BridgePathPolicy.EnsureRegularFile(source, "source");
-                    }
 
-                    if (!string.IsNullOrWhiteSpace(expectedSha256))
-                    {
-                        var actualHash = ComputeSha256(local);
-                        if (!string.Equals(actualHash, expectedSha256, StringComparison.OrdinalIgnoreCase))
-                            throw new InvalidOperationException($"包体 SHA-256 校验失败：期望 {expectedSha256}，实际 {actualHash}");
-                        LogEvent("ouga", "success", "包体 SHA-256 校验通过");
-                    }
-                    else
+                    // Remote sources are read through bounded range requests, so only the
+                    // bytes the selected partitions need leave the server. The old flow
+                    // downloaded the whole package into %TEMP% before parsing.
+                    var remote = source.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ||
+                                 source.StartsWith("https://", StringComparison.OrdinalIgnoreCase);
+                    var sourceSpec = remote ? source : BridgePathPolicy.EnsureRegularFile(source, "source");
+                    if (remote)
+                        LogEvent("ouga", "info", $"远程按需读取全量包: {source}");
+
+                    if (string.IsNullOrWhiteSpace(expectedSha256))
                     {
                         hashWarning = "未提供 sha256，包体未做完整性校验，请确认下载来源可信";
                         LogEvent("ouga", "warn", hashWarning);
                     }
+                    else
+                    {
+                        LogEvent("ouga", "info", "正在读取包体校验 SHA-256（会按需读取整包）");
+                    }
 
-                    LogEvent("ouga", "info", $"解析 payload: {Path.GetFileName(local)}");
-                    await using IRandomAccessReader sourceReader = await PayloadProcessing.OpenSourceAsync(local, ct);
+                    LogEvent("ouga", "info", $"解析 payload: {source}");
+                    await using IRandomAccessReader sourceReader = await PayloadProcessing.OpenSourceAsync(
+                        sourceSpec, ct, headers: null,
+                        expectedSha256: string.IsNullOrWhiteSpace(expectedSha256) ? null : expectedSha256);
+                    if (!string.IsNullOrWhiteSpace(expectedSha256))
+                        LogEvent("ouga", "success", "包体 SHA-256 校验通过");
                     var (reader, _) = await PayloadProcessing.OpenPayloadReaderAsync(sourceReader, ct,
                         log: m => LogEvent("ouga", "info", m), extractProgress: null, eagerExtract: false);
                     await using (reader)
@@ -973,97 +974,10 @@ namespace WpfApp1
                 }
                 finally
                 {
-                    if (tempDownload != null)
-                    {
-                        try { Directory.Delete(tempDownload, true); } catch { }
-                    }
                     ReleaseLongTaskCts(ref _ougaCts, cts);
                 }
             }, ct);
             return new { ok = true, operationId };
-        }
-
-        private const long MaxOugaDownloadBytes = 32L * 1024 * 1024 * 1024;
-
-        /// <summary>
-        /// Downloads with automatic redirects disabled: each hop is validated and followed
-        /// manually (http/https only, at most <see cref="RedirectPolicy.MaxRedirectHops"/>
-        /// hops; host, port and scheme changes are rejected). The payload is streamed only
-        /// from the final non-redirect response, so the validated location and the saved
-        /// bytes are the same request.
-        /// </summary>
-        private async Task DownloadOugaFileAsync(
-            HttpClient client, string source, string destination, CancellationToken ct)
-        {
-            if (!Uri.TryCreate(source, UriKind.Absolute, out var current) ||
-                (current.Scheme != Uri.UriSchemeHttp && current.Scheme != Uri.UriSchemeHttps))
-                throw new InvalidOperationException("下载链接仅支持 http/https 协议");
-
-            var originalUri = current;
-            for (var hop = 0; ; hop++)
-            {
-                using var response = await client.GetAsync(current, HttpCompletionOption.ResponseHeadersRead, ct);
-                if (IsRedirectStatusCode(response.StatusCode))
-                {
-                    if (!RedirectPolicy.IsRedirectHopAllowed(hop))
-                    {
-                        throw new InvalidOperationException(
-                            $"重定向链超过 {RedirectPolicy.MaxRedirectHops} 跳，已拒绝");
-                    }
-
-                    var location = response.Headers.Location
-                        ?? throw new InvalidOperationException(
-                            $"服务器返回 {(int)response.StatusCode} 跳转但缺少 Location 头，已拒绝");
-                    current = RedirectPolicy.ResolveAndValidate(originalUri, current, location);
-                    continue;
-                }
-
-                response.EnsureSuccessStatusCode();
-                var contentLength = response.Content.Headers.ContentLength;
-                if (contentLength.HasValue && contentLength.Value > MaxOugaDownloadBytes)
-                    throw new InvalidOperationException(
-                        $"下载文件 {contentLength.Value} 字节超过上限 {MaxOugaDownloadBytes} 字节，已拒绝下载");
-
-                var fullPath = Path.GetFullPath(destination);
-                var root = Path.GetPathRoot(fullPath);
-                if (!string.IsNullOrEmpty(root) && Directory.Exists(root))
-                {
-                    var drive = new DriveInfo(root);
-                    var reserve = contentLength ?? 512L * 1024 * 1024;
-                    if (drive.AvailableFreeSpace < reserve + 64L * 1024 * 1024)
-                        throw new InvalidOperationException(
-                            $"临时磁盘剩余空间不足（需要约 {reserve / 1048576.0:F1} MiB + 64 MiB 余量）");
-                }
-
-                long total = 0;
-                try
-                {
-                    await using var output = File.Create(destination);
-                    await using var input = await response.Content.ReadAsStreamAsync(ct);
-                    var buffer = new byte[1 << 20];
-                    while (true)
-                    {
-                        var read = await input.ReadAsync(buffer.AsMemory(), ct);
-                        if (read <= 0) break;
-                        total += read;
-                        if (total > MaxOugaDownloadBytes)
-                            throw new InvalidOperationException(
-                                $"下载数据超过上限 {MaxOugaDownloadBytes} 字节，已中止");
-                        await output.WriteAsync(buffer.AsMemory(0, read), ct);
-                    }
-                    if (contentLength.HasValue && total != contentLength.Value)
-                        throw new InvalidOperationException($"下载不完整：期望 {contentLength.Value} 字节，实际 {total} 字节");
-                }
-                catch
-                {
-                    try { File.Delete(destination); } catch { }
-                    throw;
-                }
-
-                return;
-            }
-
-            throw new InvalidOperationException($"重定向链超过 {RedirectPolicy.MaxRedirectHops} 跳，已拒绝");
         }
     }
 }

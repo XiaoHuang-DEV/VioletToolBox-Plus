@@ -3,6 +3,7 @@ using System.Globalization;
 using System.Linq;
 using System.Text.Json;
 using System.Threading;
+using VioletToolBox.Bridge;
 using WpfApp1;
 using WpfApp1.MCP;
 using Xunit;

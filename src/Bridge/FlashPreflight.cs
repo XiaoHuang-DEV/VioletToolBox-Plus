@@ -8,7 +8,7 @@ using OplusEdlTool.Services;
 using VioletToolBox.Core;
 using VioletToolBox.Edl;
 
-namespace WpfApp1
+namespace VioletToolBox.Bridge
 {
     /// <summary>
     /// Read-only static checks for the EDL selected-partition flash entry. No device access,
@@ -90,7 +90,7 @@ namespace WpfApp1
 
                 try
                 {
-                    WebUIWindow.GuardPartitionWrite(name);
+                    WebUIBridge.GuardPartitionWrite(name);
                 }
                 catch (Exception ex)
                 {

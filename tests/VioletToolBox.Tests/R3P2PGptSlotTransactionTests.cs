@@ -22,9 +22,6 @@ public sealed class R3P2PGptSlotTransactionTests
         BackupEntriesBytes: entries ?? new byte[128],
         BackupEntryLba: 2UL);
 
-    private static IEnumerable<string> Roles(GptSlotTransactionResult result) =>
-        result.Targets.Select(target => target.Role);
-
     [Fact]
     public void PrimaryWriteFailed_BothBackupStagesReachedDisk_RollsBackAllThreeSectors()
     {

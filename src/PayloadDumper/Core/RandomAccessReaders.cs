@@ -97,7 +97,6 @@ public sealed class ZipPayloadLazyReader : IRandomAccessReader
     private FileStream? _zipStream;
     private ZipArchive? _zip;
     private Stream? _entryStream;
-    private string? _entryName;
 
     private MemoryStream? _cache;
     private long _size;
@@ -254,7 +253,6 @@ public sealed class ZipPayloadLazyReader : IRandomAccessReader
             }
         }
         if (entry is null) throw new InvalidDataException("OTA ZIP 内没有 payload.bin");
-        _entryName = entry.FullName;
         _entryStream = entry.Open();
     }
 

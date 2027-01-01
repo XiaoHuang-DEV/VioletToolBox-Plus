@@ -24,6 +24,7 @@ import {
   Zap,
 } from "lucide-react";
 import { api, onHostEvent, DeviceInfo, EMPTY_DEVICE } from "../lib/api";
+import type { ToolStatus } from "../lib/api";
 import { redactDetail, userMessage } from "../lib/userMessage";
 import {
   startDoneWatchdogBudget,
@@ -36,6 +37,7 @@ import { twrpWatchdogBudget, type TwrpWatchdogOp } from "../lib/twrpWatchdog";
 import ConfirmDialog, { ConfirmSpec } from "../components/ConfirmDialog";
 import { useI18n, type I18nKey } from "../i18n";
 import { useLogLines } from "../lib/useLogLines";
+import { ToolInstallNotice } from "../components/ToolInstallNotice";
 
 interface TwrpDoneEvent {
   ok?: boolean;
@@ -48,7 +50,6 @@ interface TwrpDoneEvent {
 interface ToolPaths {
   adb: string;
   fastboot: string;
-  toolsDir: string | null;
 }
 
 // Reboot modes (parity with the legacy ExecuteRebootAsync series: adb first, fall back to fastboot when the output contains found).
@@ -64,6 +65,9 @@ export default function Android() {
   const { t } = useI18n();
   const [dev, setDev] = useState<DeviceInfo>(EMPTY_DEVICE);
   const [paths, setPaths] = useState<ToolPaths | null>(null);
+  const [toolReasons, setToolReasons] = useState<Record<string, string | null>>({});
+  const [adbStatus, setAdbStatus] = useState<ToolStatus | null>(null);
+  const [fastbootStatus, setFastbootStatus] = useState<ToolStatus | null>(null);
   const [running, setRunning] = useState(false);
   const { logs, pushLog, clearLogs } = useLogLines();
   const logRef = useRef<HTMLDivElement>(null);
@@ -156,18 +160,35 @@ export default function Android() {
     []
   );
 
-  // Tool path bridge (wired up).
-  useEffect(() => {
-    (async () => {
-      try {
-        const r = await api.toolPaths();
-        setPaths({ adb: r.adb, fastboot: r.fastboot, toolsDir: r.toolsDir ?? null });
-      } catch (e) {
-        setPaths(null);
-        pushLog("warn", t("android.error.toolPathsFailed", { error: userMessage((e as Error).message) }));
-      }
-    })();
+  // Tool status catalog: resolve adb/fastboot paths and keep the structured
+  // missing reason so a missing binary shows the backend guidance instead of
+  // a generic command failure.
+  const loadToolStatus = useCallback(async () => {
+    try {
+      const status = await api.toolStatuses();
+      const adb = status.tools.find((x) => x.name === "adb") ?? null;
+      const fastboot = status.tools.find((x) => x.name === "fastboot") ?? null;
+      setAdbStatus(adb);
+      setFastbootStatus(fastboot);
+      setPaths({ adb: adb?.resolvedPath ?? "", fastboot: fastboot?.resolvedPath ?? "" });
+      setToolReasons({
+        adb: adb?.missingReason || adb?.hint || null,
+        fastboot: fastboot?.missingReason || fastboot?.hint || null,
+      });
+    } catch (e) {
+      setPaths(null);
+      setAdbStatus(null);
+      setFastbootStatus(null);
+      pushLog("warn", t("android.error.toolPathsFailed", { error: userMessage((e as Error).message) }));
+    }
   }, [pushLog, t]);
+
+  useEffect(() => {
+    // loadToolStatus is shared with the install notices; setState updates run after
+    // the awaited bridge call resolves.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    void loadToolStatus();
+  }, [loadToolStatus]);
 
   const refreshDevice = useCallback(async () => {
     try {
@@ -187,12 +208,12 @@ export default function Android() {
   // Generic command dispatch: cmd.exec runs the absolute adb/fastboot binary directly.
   const run = useCallback(
     async (tool: "adb" | "fastboot", args: string[], label: string, confirm?: string) => {
-      if (!paths) {
-        pushLog("warn", t("android.warn.noToolPath"));
+      const exe = tool === "adb" ? paths?.adb : paths?.fastboot;
+      if (!exe) {
+        pushLog("warn", toolReasons[tool] || t("android.warn.noToolPath"));
         return;
       }
       setRunning(true);
-      const exe = tool === "adb" ? paths.adb : paths.fastboot;
       try {
         const r = await api.exec(exe, args, confirm);
         if (r.code !== 0) {
@@ -205,7 +226,7 @@ export default function Android() {
       }
       setRunning(false);
     },
-    [paths, pushLog, t]
+    [paths, toolReasons, pushLog, t]
   );
 
   const reboot = async (mode: string, label: string) => {
@@ -220,13 +241,14 @@ export default function Android() {
 
   // Switch active slot (legacy SwitchSlotButton: read current-slot via getvar, then set_active the other slot).
   const switchSlot = async () => {
-    if (!paths) {
-      pushLog("warn", t("android.warn.noToolPath"));
+    if (!paths?.fastboot) {
+      pushLog("warn", toolReasons.fastboot || t("android.warn.noToolPath"));
       return;
     }
     setRunning(true);
     try {
-      const r = await api.exec(paths.fastboot, ["getvar", "current-slot"]);
+      const fastboot = paths.fastboot;
+      const r = await api.exec(fastboot, ["getvar", "current-slot"]);
       const output = `${r.out}\n${r.err}`.trim();
       const m = output.match(/current-slot:\s*([ab])/i);
       if (!m) {
@@ -237,7 +259,7 @@ export default function Android() {
         return;
       }
       const target = m[1].toLowerCase() === "a" ? "b" : "a";
-      const w = await api.exec(paths.fastboot, ["set_active", target], "SWITCH-SLOT");
+      const w = await api.exec(fastboot, ["set_active", target], "SWITCH-SLOT");
       if (w.code !== 0) {
         const writeDetail = redactDetail([w.err, w.out].filter((part) => part.trim()).join("\n"));
         if (writeDetail) pushLog("warn", writeDetail);
@@ -251,8 +273,8 @@ export default function Android() {
 
   // Wipe data (erase sequence from the legacy StartConvertFlash flow).
   const runWipeData = async (eraseConfirm: string, wipeConfirm: string) => {
-    if (!paths) {
-      pushLog("warn", t("android.warn.noToolPath"));
+    if (!paths?.fastboot) {
+      pushLog("warn", toolReasons.fastboot || t("android.warn.noToolPath"));
       return;
     }
     const fastboot = paths.fastboot;
@@ -281,8 +303,8 @@ export default function Android() {
   };
 
   const wipeData = () => {
-    if (!paths) {
-      pushLog("warn", t("android.warn.noToolPath"));
+    if (!paths?.fastboot) {
+      pushLog("warn", toolReasons.fastboot || t("android.warn.noToolPath"));
       return;
     }
     setConfirmState({
@@ -415,8 +437,8 @@ export default function Android() {
           <Chip color={statusColor} variant="soft" size="md">
             {dev.connected ? dev.connectionType : t("android.chip.disconnected")}
           </Chip>
-          <Chip color={paths ? "success" : "default"} variant="soft" size="md">
-            {paths ? t("android.chip.ready") : t("android.chip.checking")}
+          <Chip color={paths && (paths.adb || paths.fastboot) ? "success" : "default"} variant="soft" size="md">
+            {paths && (paths.adb || paths.fastboot) ? t("android.chip.ready") : t("android.chip.checking")}
           </Chip>
           <Button variant="secondary" size="md" onPress={refreshDevice}>
             <RefreshCw size={14} />
@@ -424,6 +446,21 @@ export default function Android() {
           </Button>
         </div>
       </div>
+
+      <ToolInstallNotice
+        tool="adb"
+        status={adbStatus}
+        onInstalled={loadToolStatus}
+        onLog={pushLog}
+        className="mb-3"
+      />
+      <ToolInstallNotice
+        tool="fastboot"
+        status={fastbootStatus}
+        onInstalled={loadToolStatus}
+        onLog={pushLog}
+        className="mb-3"
+      />
 
       <div className="flex flex-col gap-3">
         {/* Main card: device and reboot */}

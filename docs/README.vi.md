@@ -2,11 +2,21 @@
 
 # VioletToolBox-Plus
 
+[![Release](https://img.shields.io/github/v/release/XiaoHuang-DEV/VioletToolBox-Plus?label=Release)](https://github.com/XiaoHuang-DEV/VioletToolBox-Plus/releases)
+[![License: GPL-3.0](https://img.shields.io/badge/License-GPL--3.0-blue.svg)](../LICENSE)
+![Platform](https://img.shields.io/badge/Platform-Windows%2010%2F11%20%7C%20MacOS%2012%2B-2ea44f)
+[![Stars](https://img.shields.io/github/stars/XiaoHuang-DEV/VioletToolBox-Plus?label=Stars)](https://github.com/XiaoHuang-DEV/VioletToolBox-Plus/stargazers)
+
+> [!WARNING]
+> **Dự án hiện vẫn đang ở giai đoạn không ổn định, có thể gây ra rủi ro hỏng thiết bị; vui lòng tự tìm hiểu kỹ rủi ro trước khi sử dụng**
+>
+> Flash, sửa bảng phân vùng, ghi GPT / Super, ký lại AVB và thao tác EDL có thể khiến thiết bị không khởi động được, mất dữ liệu hoặc hỏng phần cứng; trước khi dùng hãy đọc giới hạn an toàn và [an toàn ghi thiết bị](DEVICE-SAFETY.md), đối chiếu đúng model, phiên bản firmware và khe chạy, đồng thời sao lưu dữ liệu quan trọng
+
 ## Tổng quan dự án
 
-Bộ công cụ flash và sửa chữa thiết bị Android trên Windows 10/11 x64, tích hợp Fastboot, ADB, TWRP, Qualcomm EDL 9008, giải nén OFP/OPS/Payload, sửa Super, cài module, chiếu màn hình và kết nối MCP; giao diện hỗ trợ chuyển giữa tiếng Trung giản thể, English và 日本語, lựa chọn ngôn ngữ được lưu trong cấu hình cục bộ
+Bộ công cụ flash và sửa chữa thiết bị Android cho Windows 10/11 x64 và MacOS 12 trở lên (chip Apple), tích hợp Fastboot, ADB, TWRP, Qualcomm EDL 9008, giải nén OFP/OPS/Payload, sửa Super, cài module, chiếu màn hình và kết nối MCP; giao diện hỗ trợ chuyển giữa tiếng Trung giản thể, English và 日本語, lựa chọn ngôn ngữ được lưu trong cấu hình cục bộ
 
-Phiên bản hiện tại: 4.1.0
+Phiên bản hiện tại: 4.2.0
 
 ## Nguồn gốc dự án
 
@@ -15,7 +25,7 @@ VioletToolBox-Plus là dự án phái sinh của [Smart-Paocai/VioletToolBox](ht
 ## Cải tiến chính so với dự án thượng nguồn
 
 - Tích hợp dịch vụ MCP stdio, đóng gói thao tác thiết bị thành công cụ được kiểm soát cho Agent client tương thích MCP
-- Dùng host WPF cùng giao diện WebView2/React; các trang gọi thao tác thiết bị qua Bridge thống nhất, mang lại tương tác và phản hồi trạng thái nhất quán
+- Windows dùng host WPF với WebView2, MacOS dùng host Avalonia với WKWebView; hai nền tảng dùng chung giao diện React và Bridge thống nhất, mang lại tương tác và phản hồi trạng thái nhất quán
 - Hình thức phân phối đổi từ gói portable sang ứng dụng cài đặt Windows, có trình hướng dẫn cài đặt, lối tắt Start menu và desktop, cùng mục gỡ cài đặt
 - Thêm cổng an toàn độc lập cho chuỗi flash: phân vùng quan trọng và chưa xác định bị từ chối mặc định, thao tác phá hủy được xác nhận kép ở giao diện và chương trình, trước khi ghi đọc lại bảng phân vùng và đối chiếu số serial
 
@@ -39,7 +49,7 @@ Kho mã nguồn có [Skill flash Agent](../skills/violet-toolbox-flash/SKILL.md)
 
 ## Tải về và cài đặt
 
-Tải gói cài đặt mới nhất từ [GitHub Releases](https://github.com/XiaoHuang-DEV/VioletToolBox-Plus/releases), tên tệp có dạng `VioletToolBox-<phiên bản>-x64-Setup.exe`; trang phát hành cũng cung cấp `SHA256SUMS.txt` cho gói cài đặt và tệp đi kèm, có thể kiểm tra bằng `certutil -hashfile` hoặc `sha256sum`
+Tải gói cài đặt Windows từ [GitHub Releases](https://github.com/XiaoHuang-DEV/VioletToolBox-Plus/releases), tên tệp có dạng `VioletToolBox-<phiên bản>-x64-Setup.exe`. Bản MacOS được build trên máy MacOS chip Apple bằng `scripts/macos/package-macos.sh`, tạo ra `VioletToolBox.app` và `VioletToolBox-<phiên bản>-arm64.dmg`. Khi trang phát hành cung cấp `SHA256SUMS.txt` cho gói tương ứng, kiểm tra bằng `certutil -hashfile` hoặc `sha256sum`
 
 ### Môi trường chạy
 
@@ -47,12 +57,14 @@ Tải gói cài đặt mới nhất từ [GitHub Releases](https://github.com/Xi
 - Microsoft Edge WebView2 Runtime
 - Driver Qualcomm 9008 tự chuẩn bị theo dòng máy
 - Công cụ độc quyền Qualcomm: đặt `fh_loader.exe`, `QSaharaServer.exe` vào `Tools\` trong thư mục cài đặt cho chức năng EDL; đặt `Neko.exe`, `NDM.exe` vào `exe\` cho khu vực tải; gói cài đặt không kèm các công cụ này và giao diện sẽ báo cài đặt có thể chưa hoàn chỉnh khi thiếu tệp
+- MacOS 12 trở lên trên chip Apple; gói ứng dụng kèm .NET runtime và libusb; adb, fastboot, scrcpy, ksud có thể tải trong giao diện khi cần; kptools và magiskboot cần tự build bằng `scripts/macos/build-roottools.sh` rồi đặt vào thư mục công cụ người dùng
 - Gói cài đặt đã kèm .NET runtime; chạy từ mã nguồn cần .NET 10 SDK và Node.js 22
 
 ### Phạm vi gói phát hành
 
 - Gói phát hành chỉ chứa tệp cần thiết để chạy chương trình, không gồm mã nguồn, tài liệu, kiểm thử, bộ đệm build hoặc siêu dữ liệu kho
 - Firmware và ROM không được cung cấp trong kho hoặc gói cài đặt
+- Gói MacOS không chứa tệp thực thi Windows, script batch hoặc công cụ độc quyền chỉ dành cho Windows
 
 ## Giới hạn an toàn
 
@@ -92,7 +104,7 @@ npm run build
 pwsh -ExecutionPolicy Bypass -File installer\build-installer.ps1
 ```
 
-Kết quả: `dist\installer\VioletToolBox-4.1.0-x64-Setup.exe`; script đóng gói chỉ đọc thư mục đầu ra `dist\publish`, không lấy tệp từ thư mục gốc kho; trước khi đóng gói, script dọn PDB, XML, mã nguồn, tệp dự án, runtime đa kiến trúc, tài nguyên ngôn ngữ không phải tiếng Trung và script vendor không dùng, đồng thời kiểm tra không còn thư mục kho hoặc bộ đệm build trong thư mục đầu ra
+Kết quả: `dist\installer\VioletToolBox-4.2.0-x64-Setup.exe`; script đóng gói chỉ đọc thư mục đầu ra `dist\publish`, không lấy tệp từ thư mục gốc kho; trước khi đóng gói, script dọn PDB, XML, mã nguồn, tệp dự án, runtime đa kiến trúc, tài nguyên ngôn ngữ không phải tiếng Trung và script vendor không dùng, đồng thời kiểm tra không còn thư mục kho hoặc bộ đệm build trong thư mục đầu ra
 
 Quy tắc gói phát hành và bước nghiệm thu xem [docs/PACKAGING.md](PACKAGING.md)
 

@@ -87,7 +87,7 @@ internal static class SafePath
     public static string ValidateUserOutputDirectory(string? path, string parameterName = "outputDir")
     {
         if (string.IsNullOrWhiteSpace(path))
-            throw new ArgumentException("Output directory is required", parameterName);
+            throw new InvalidOperationException($"{parameterName} 输出目录不能为空");
 
         var full = ResolveFullPath(path);
         if (Path.GetPathRoot(full)?.Equals(full, StringComparison.OrdinalIgnoreCase) == true)
@@ -102,7 +102,7 @@ internal static class SafePath
     public static string ValidateUserOutputFile(string? path, string parameterName = "path")
     {
         if (string.IsNullOrWhiteSpace(path))
-            throw new ArgumentException("Output file path is required", parameterName);
+            throw new InvalidOperationException($"{parameterName} 输出文件路径不能为空");
 
         var full = ResolveFullPath(path);
         if (Directory.Exists(full))
@@ -129,7 +129,7 @@ internal static class SafePath
     public static string GetSafeFileName(string? name)
     {
         if (string.IsNullOrWhiteSpace(name))
-            throw new ArgumentException("File name is required", nameof(name));
+            throw new InvalidOperationException("文件名不能为空");
 
         var trimmed = name.Trim();
         if (Path.IsPathRooted(trimmed) ||
@@ -268,9 +268,9 @@ internal static class SafePath
     public static string CombineUnderRoot(string root, string relativeName)
     {
         if (string.IsNullOrWhiteSpace(root))
-            throw new ArgumentException("Root directory is required", nameof(root));
+            throw new InvalidOperationException("根目录不能为空");
         if (string.IsNullOrWhiteSpace(relativeName))
-            throw new ArgumentException("Relative path is required", nameof(relativeName));
+            throw new InvalidOperationException("相对路径不能为空");
 
         var normalizedRoot = ResolveFullPath(root);
         if (Path.IsPathRooted(relativeName) || relativeName.StartsWith(@"\\", StringComparison.Ordinal))

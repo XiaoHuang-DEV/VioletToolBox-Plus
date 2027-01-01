@@ -1,6 +1,6 @@
 # VioletToolBox MCP 工具参数速查
 
-本文件覆盖当前全部 145 个设备与固件工具，另有 1 个事件查询工具 `violet_get_events`，合计 146 个可调用工具
+本文件覆盖当前全部 148 个设备与固件工具，另有 1 个事件查询工具 `violet_get_events`，合计 149 个可调用工具
 
 使用前先阅读 [SKILL.md](../SKILL.md) 中的安全红线、刷机路径选择与事件轮询；完整场景示例见 [workflows.md](workflows.md)，确认词与错误处理见 [confirm-words.md](confirm-words.md)
 
@@ -18,12 +18,15 @@
 | `device_status` | 读取当前 ADB 设备的详细状态（连接类型、序列号、机型、Android 版本、解锁状态、存储/内存/电池/CPU 等信息） | 幂等/只读 |
 | `device_reboot` | 重启设备；mode 取值：system（重启系统）、bootloader（进 fastboot）、recovery（恢复模式）、edl（进 EDL 刷机模式） | 破坏性 |
 | `device_list` | 列出当前连接的 ADB 与 Fastboot 串口列表（只读，不执行任何设备操作）；无参数；返回 { adb: [...], fastboot: [...] } | 幂等/只读 |
-| `device_select` | 选择多设备环境下后续操作使用的 ADB 设备序列号；serial 传空字符串清除当前选择；返回 { ok, serial } | 幂等/只读 |
+| `device_select` | 选择多设备环境下后续操作使用的设备序列号；transport 区分设备池，adb（默认）或 fastboot；serial 传空字符串清除当前选择；返回 { ok, serial } | 幂等/只读 |
 | `device_extra_reboot` | 发送额外的重启指令（白名单）：sideload 重启到 Sideload 模式（无需确认词）、oem-edl 通过 Fastboot 进入 EDL（confirm 必须为 OEM-EDL）、poweroff 关机（confirm 必须为 POWEROFF） | 破坏性、含确认词 |
 | `device_switch_slot` | 切换 Fastboot 设备的活动 A/B 槽位：先读取 current-slot，再对相反槽位执行 set_active | 破坏性、含确认词 |
 | `device_wireless_connect` | 把已通过 USB 授权调试的单台 ADB 设备切换为无线调试：执行 adb tcpip <port> 后连接 <ip>:<port> | 普通 |
 | `notice_fetch` | 拉取主页公告条订阅内容（只读）；无参数；返回 { ok, items: [{ text, url }] }；拉取失败时 items 为空数组，不报错 | 幂等/只读 |
 | `tool_paths` | 返回应用随包工具路径：adb.exe、fastboot.exe、EDL Tools 目录（含 lsusb.exe，fh_loader.exe 与 QSaharaServer.exe 需自备） | 幂等/只读 |
+| `tool_statuses` | 返回各运行时工具（adb、fastboot、scrcpy、kptools、ksud、magiskboot）的可用性、已解析路径、来源、缺失原因与修复指引 | 幂等/只读 |
+| `tool_install` | 下载并安装运行时工具（name 取 adb / fastboot / scrcpy / kptools / ksud / magiskboot）；仅 MacOS 可下载，Windows、已可用工具与无 MacOS 产物的 kptools / magiskboot 直接拒绝；返回 { ok, name, operationId, fromCache, installDirectory, resolvedPaths } | 普通 |
+| `tool_install_cancel` | 取消正在进行的 tool_install 下载；无参数；无活动任务时返回 { ok: false, cancelled: false } | 幂等/只读 |
 | `open_external_url` | 用系统默认浏览器打开指定 URL（url 必填） | 普通 |
 | `downgrade_package_metadata` | 读取云端降级包的 OTA metadata（机型/代号/安卓版本/版本号/补丁级别，只读，不下载不刷写）；url 必填，支持魅族固件链接的 Referer 与 302 解析 | 幂等/只读 |
 | `exec_command` | 执行受限 allowlist 内的命令行工具（仅 adb / fastboot / taskkill / explorer） | 破坏性、含确认词 |
@@ -47,7 +50,7 @@
 | `patch_auto_root_probe` | 只读识别当前 ADB 设备：品牌、型号、系统版本、内核版本、解析出的目标分区与 Alpha 兜底标记；不刷写、不重启 | 幂等/只读 |
 | `patch_offline_run` | 执行离线修补（本地生成修补后的镜像，不写设备）：sourceImage 为本地 boot.img/init_boot.img | 普通 |
 | `patch_auto_root_run` | 执行自动 ROOT 流程（仅 OnePlus 设备）；scheme 为修补方案；confirm 必须传「AUTOROOT」 | 破坏性、含确认词 |
-| `patch_gki_build` | 调用随包 GKIPatch.bat 制作 GKI 内核镜像（本地文件操作，不访问设备）：bootImage 必填，kernel 可选，outputDir 必填，patchDtb 默认 true，wantInitramfs 默认 false | 普通 |
+| `patch_gki_build` | 调用随包 magiskboot 制作 GKI 内核镜像（本地文件操作，不访问设备）：bootImage 必填，kernel 可选，outputDir 必填，patchDtb 默认 true，wantInitramfs 默认 false | 普通 |
 | `patch_flash_patched_image` | 把修补后的镜像刷入设备 boot 或 init_boot 分区（仅允许这两个分区；需已解锁 Bootloader 并进入 Fastboot） | 破坏性、含确认词 |
 | `root_detect_manager` | 只读探测设备已安装的 ROOT 管理器（/data/adb/ksud、/data/adb/apd、/data/adb/magisk.db），返回识别列表与各自模块安装命令 | 幂等/只读 |
 | `download_engine_status` | 查询 aria2 下载引擎是否存在及其路径；无参数 | 幂等/只读 |
@@ -196,11 +199,12 @@
 
 - 标记：幂等/只读
 
-选择多设备环境下后续操作使用的 ADB 设备序列号；serial 传空字符串清除当前选择；返回 { ok, serial }
+选择多设备环境下后续操作使用的设备序列号；transport 区分设备池，adb（默认）或 fastboot；serial 传空字符串清除当前选择；返回 { ok, serial }
 
 | 参数 | 类型 | 必填 | 约束与说明 |
 | --- | --- | --- | --- |
-| `serial` | string | 是 | ADB 设备序列号；空字符串清除当前选择 |
+| `serial` | string | 是 | 设备序列号；空字符串清除当前选择 |
+| `transport` | string | 否 | 设备池：`adb`（默认）或 `fastboot` |
 
 #### `device_extra_reboot`
 
@@ -246,6 +250,32 @@
 - 标记：幂等/只读
 
 返回应用随包工具路径：adb.exe、fastboot.exe、EDL Tools 目录（含 lsusb.exe，fh_loader.exe 与 QSaharaServer.exe 需自备）；无参数
+
+参数：无
+
+#### `tool_statuses`
+
+- 标记：幂等/只读
+
+读取各运行时工具（adb、fastboot、scrcpy、kptools、ksud、magiskboot）的可用性状态：已解析路径、来源、缺失原因与修复指引；无参数；返回 { tools: [{ name, available, resolvedPath, source, missingReason, hint, provisionable }], platform }，platform 为 windows / macos / linux
+
+参数：无
+
+#### `tool_install`
+
+- 标记：普通
+
+下载并安装运行时工具到用户级工具目录：name 必填，取值 adb / fastboot / scrcpy / kptools / ksud / magiskboot；仅支持 MacOS 运行时下载，Windows 版本的工具随安装包提供；已可用、上游无 MacOS 产物（kptools、magiskboot）与未登记名称会直接拒绝并给出原因；下载仅走 HTTPS 并校验摘要，完成后返回 { ok, name, operationId, fromCache, installDirectory, resolvedPaths }；进度事件 toolInstall.progress，可用 tool_install_cancel 中断
+
+| 参数 | 类型 | 必填 | 约束与说明 |
+| --- | --- | --- | --- |
+| `name` | string | 是 | 可选值：`adb`、`fastboot`、`scrcpy`、`kptools`、`ksud`、`magiskboot`；要安装的逻辑工具名 |
+
+#### `tool_install_cancel`
+
+- 标记：幂等/只读
+
+取消正在进行的 tool_install 下载任务；无参数；无活动任务时返回 { ok: false, cancelled: false }，不抛异常
 
 参数：无
 
@@ -510,7 +540,7 @@
 
 - 标记：普通
 
-调用随包 GKIPatch.bat 制作 GKI 内核镜像（本地文件操作，不访问设备）：bootImage 必填，kernel 可选，outputDir 必填，patchDtb 默认 true，wantInitramfs 默认 false；需要程序目录存在 magiskboot.exe；返回 { ok, outputPath }
+调用随包 magiskboot 制作 GKI 内核镜像（本地文件操作，不访问设备）：bootImage 必填，kernel 可选，outputDir 必填，patchDtb 默认 true，wantInitramfs 默认 false；需要程序目录存在 magiskboot，缺失时返回明确原因；返回 { ok, outputPath }
 
 | 参数 | 类型 | 必填 | 约束与说明 |
 | --- | --- | --- | --- |
