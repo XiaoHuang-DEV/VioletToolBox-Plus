@@ -202,6 +202,8 @@ public sealed class ToolResolverTests : IDisposable
     [Fact]
     public void CachedToolResolvesFromProvisionerCacheAfterUserFolder()
     {
+        if (PlatformInfo.IsWindows) return; // The runtime provisioner cache is macOS-only.
+
         var installDir = Path.Combine(_cache, "platform-tools");
         Directory.CreateDirectory(installDir);
         var adbName = PlatformInfo.ToolFileName(ToolNames.Adb);

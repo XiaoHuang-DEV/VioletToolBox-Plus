@@ -54,6 +54,7 @@ namespace VioletToolBox.Tests
         [Fact]
         public async Task ManagedMergeWritesValidLpMetadataAndPartitionData()
         {
+            if (OperatingSystem.IsWindows()) return; // Windows keeps the legacy lpmake path.
             string imagesDir = Path.Combine(_root, "images");
             Directory.CreateDirectory(imagesDir);
 
@@ -166,6 +167,7 @@ namespace VioletToolBox.Tests
         [Fact]
         public async Task ManagedMergeHonorsCustomMetadataSizeAndZeroAlignment()
         {
+            if (OperatingSystem.IsWindows()) return; // Windows keeps the legacy lpmake path.
             string imagesDir = Path.Combine(_root, "images");
             Directory.CreateDirectory(imagesDir);
             byte[] data = Pattern(8192, 29, 11);
@@ -205,6 +207,7 @@ namespace VioletToolBox.Tests
         [Fact]
         public async Task ManagedMergePlacesZeroExtentForOversizedDeclarationAndSkipsEmptyImage()
         {
+            if (OperatingSystem.IsWindows()) return; // Windows keeps the legacy lpmake path.
             string imagesDir = Path.Combine(_root, "images");
             Directory.CreateDirectory(imagesDir);
             WriteBytes(imagesDir, "empty_declared.img", Array.Empty<byte>());
@@ -239,6 +242,7 @@ namespace VioletToolBox.Tests
         [Fact]
         public async Task ManagedMergeCancellationRemovesPartialOutput()
         {
+            if (OperatingSystem.IsWindows()) return; // Windows keeps the legacy lpmake path.
             string imagesDir = Path.Combine(_root, "images");
             Directory.CreateDirectory(imagesDir);
             WriteBytes(imagesDir, "a.img", Pattern(4096, 7, 1));
@@ -267,6 +271,7 @@ namespace VioletToolBox.Tests
         [Fact]
         public async Task ManagedMergeRejectsUnsafeMissingAndCorruptInputs()
         {
+            if (OperatingSystem.IsWindows()) return; // Windows keeps the legacy lpmake path.
             string imagesDir = Path.Combine(_root, "images");
             Directory.CreateDirectory(imagesDir);
             WriteBytes(imagesDir, "ok.img", Pattern(4096, 5, 4));
@@ -313,6 +318,7 @@ namespace VioletToolBox.Tests
         [Fact]
         public async Task ManagedMergeRejectsInvalidConfigurations()
         {
+            if (OperatingSystem.IsWindows()) return; // Windows keeps the legacy lpmake path.
             string imagesDir = Path.Combine(_root, "images");
             Directory.CreateDirectory(imagesDir);
             WriteBytes(imagesDir, "ok.img", Pattern(4096, 5, 4));
@@ -365,6 +371,7 @@ namespace VioletToolBox.Tests
         [Fact]
         public async Task ManagedMergeAddsImplicitDefaultGroupWhenReferenced()
         {
+            if (OperatingSystem.IsWindows()) return; // Windows keeps the legacy lpmake path.
             string imagesDir = Path.Combine(_root, "images");
             Directory.CreateDirectory(imagesDir);
             WriteBytes(imagesDir, "a.img", Pattern(4096, 9, 6));

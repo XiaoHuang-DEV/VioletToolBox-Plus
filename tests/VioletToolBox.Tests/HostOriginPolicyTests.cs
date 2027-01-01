@@ -1,3 +1,5 @@
+using System;
+using System.IO;
 using VioletToolBox.Desktop.Web;
 using Xunit;
 
@@ -5,7 +7,8 @@ namespace VioletToolBox.Tests;
 
 public sealed class HostOriginPolicyTests
 {
-    private const string WebRoot = "/srv/webui";
+    private static readonly string WebRoot = Path.Combine(Path.GetTempPath(), "vtb-webui");
+    private static readonly string OtherRoot = Path.Combine(Path.GetTempPath(), "vtb-other");
     private const string VirtualHost = "app.violet";
     private static readonly Uri Loopback = new("http://127.0.0.1:41234/abc123/");
 
@@ -20,14 +23,14 @@ public sealed class HostOriginPolicyTests
     [Fact]
     public void FileInsideWebRootIsTrusted()
     {
-        var uri = new Uri("file:///srv/webui/index.html");
+        var uri = new Uri(Path.Combine(WebRoot, "index.html"));
         Assert.True(HostOriginPolicy.IsTrustedOrigin(uri, Context()));
     }
 
     [Fact]
     public void FileOutsideWebRootIsRejected()
     {
-        var uri = new Uri("file:///srv/other/index.html");
+        var uri = new Uri(Path.Combine(OtherRoot, "index.html"));
         Assert.False(HostOriginPolicy.IsTrustedOrigin(uri, Context()));
     }
 

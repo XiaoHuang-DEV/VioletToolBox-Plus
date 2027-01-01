@@ -1,3 +1,4 @@
+using System.IO;
 using VioletToolBox.Desktop.Web;
 using Xunit;
 
@@ -10,8 +11,9 @@ public sealed class HostLoopbackPathGuardTests
     [Fact]
     public void RelativeAssetResolvesInsideRoot()
     {
-        Assert.Equal("/srv/webui/index.html", LoopbackPathGuard.TryResolve(WebRoot, "index.html"));
-        Assert.Equal("/srv/webui/assets/app.js", LoopbackPathGuard.TryResolve(WebRoot, "assets/app.js"));
+        var root = Path.GetFullPath(WebRoot);
+        Assert.Equal(Path.Combine(root, "index.html"), LoopbackPathGuard.TryResolve(WebRoot, "index.html"));
+        Assert.Equal(Path.Combine(root, "assets", "app.js"), LoopbackPathGuard.TryResolve(WebRoot, "assets/app.js"));
     }
 
     [Theory]
@@ -39,7 +41,7 @@ public sealed class HostLoopbackPathGuardTests
     public void QueryAndFragmentAreStrippedBeforeResolution()
     {
         var resolved = LoopbackPathGuard.TryResolve(WebRoot, "index.html?v=1#frag");
-        Assert.Equal("/srv/webui/index.html", resolved);
+        Assert.Equal(Path.Combine(Path.GetFullPath(WebRoot), "index.html"), resolved);
     }
 
     [Theory]
