@@ -12,7 +12,7 @@ namespace VioletToolBox.Tests;
 public sealed class McpRequestGuardTests
 {
     private static JsonElement? ElementOf(string json) =>
-        JsonDocument.Parse(json).RootElement.Clone();
+        JsonElement.Parse(json);
 
     [Theory]
     [InlineData(null)]
