@@ -65,6 +65,6 @@ public class ProcessRunnerEnvOverrideTests
     {
         if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
             return ("cmd.exe", new[] { "/c", "echo %TEMP%& echo %TMP%& echo %TMPDIR%" });
-        return ("/bin/sh", new[] { "-c", "printenv TEMP TMP TMPDIR" });
+        return ("/bin/sh", new[] { "-c", "printf '%s\\n%s\\n%s\\n' \"$TEMP\" \"$TMP\" \"$TMPDIR\"" });
     }
 }

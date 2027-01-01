@@ -232,7 +232,7 @@ if [ ! -f "$executable_src" ]; then
     exit 1
 fi
 cp -R -- "$executable_src" "$macos_dir/$bundle_name"
-chmod +x -- "$macos_dir/$bundle_name"
+chmod +x "$macos_dir/$bundle_name"
 
 # libusb powers the native EDL transport and macOS has no system copy, so the
 # bundle carries its own. The dylib is signed together with the app by --deep.
@@ -240,6 +240,7 @@ libusb_src="$repo_root/vendor/macos/libusb-1.0.dylib"
 if [ -f "$libusb_src" ]; then
     mkdir -p -- "$contents_dir/Frameworks"
     cp -- "$libusb_src" "$contents_dir/Frameworks/libusb-1.0.dylib"
+    chmod 755 "$contents_dir/Frameworks/libusb-1.0.dylib"
 else
     echo "warning: vendor/macos/libusb-1.0.dylib not found; EDL will report a missing runtime"
 fi
