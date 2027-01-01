@@ -108,23 +108,36 @@ jobs:
         run: dotnet build src/VioletToolBox.Core/VioletToolBox.Core.csproj -c Release -r osx-arm64
 
       - name: Test (Release)
-        run: dotnet test tests/VioletToolBox.Tests -c Release
+        run: |
+          set +e
+          dotnet test tests/VioletToolBox.Tests -c Release --logger "console;verbosity=normal" 2>&1 | tee "$RUNNER_TEMP/macos-test.log"
+          status=${PIPESTATUS[0]}
+          if [ "$status" -ne 0 ]; then
+            grep -aE 'Failed |Error Message:|Assert\.|Expected:|Actual:|Stack Trace:|\[FAIL\]|Failed!' "$RUNNER_TEMP/macos-test.log" | head -n 80 | while IFS= read -r line; do
+              printf '::error::%s\n' "${line//$'\r'/}"
+            done
+          fi
+          exit "$status"
 
       # The WPF host is the Windows deliverable; compiling it here keeps a
       # Core change from breaking it while only macOS runners are green.
       - name: Cross-compile WPF host
+        if: always()
         run: dotnet build src/VioletToolBox.csproj -c Debug -p:EnableWindowsTargeting=true
 
       - name: Publish Avalonia host (osx-arm64)
+        if: always()
         run: dotnet publish src/VioletToolBox.Desktop/VioletToolBox.Desktop.csproj -c Release -r osx-arm64 --self-contained true -o dist/publish-osx-arm64
 
       - name: Package ad-hoc signed DMG
+        if: always()
         run: |
           bash scripts/macos/package-macos.sh
           shasum -a 256 dist/macos/*.dmg > dist/macos/SHA256SUMS-macos.txt
           cat dist/macos/SHA256SUMS-macos.txt
 
       - name: Upload DMG artifact
+        if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: VioletToolBox-macos-arm64
