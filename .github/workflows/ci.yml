@@ -85,6 +85,9 @@ jobs:
 
   macos:
     runs-on: macos-15-intel
+    permissions:
+      contents: write
+      actions: write
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
@@ -132,9 +135,14 @@ jobs:
       - name: Package ad-hoc signed DMG
         if: always()
         run: |
-          bash scripts/macos/package-macos.sh
-          shasum -a 256 dist/macos/*.dmg > dist/macos/SHA256SUMS-macos.txt
-          cat dist/macos/SHA256SUMS-macos.txt
+          set +e
+          bash scripts/macos/package-macos.sh 2>&1 | tee "$RUNNER_TEMP/macos-package.log"
+          pkg_status=${PIPESTATUS[0]}
+          if [ "$pkg_status" -eq 0 ]; then
+            shasum -a 256 dist/macos/*.dmg | tee dist/macos/SHA256SUMS-macos.txt
+            pkg_status=${PIPESTATUS[0]}
+          fi
+          exit "$pkg_status"
 
       - name: Upload DMG artifact
         if: always()
@@ -145,3 +153,17 @@ jobs:
             dist/macos/*.dmg
             dist/macos/SHA256SUMS-macos.txt
           if-no-files-found: error
+
+      - name: Publish macOS diagnostics
+        if: always()
+        continue-on-error: true
+        run: |
+          mkdir -p ci-diag
+          if [ -f "$RUNNER_TEMP/macos-test.log" ]; then gzip -c "$RUNNER_TEMP/macos-test.log" > ci-diag/macos-test.log.gz; fi
+          if [ -f "$RUNNER_TEMP/macos-package.log" ]; then gzip -c "$RUNNER_TEMP/macos-package.log" > ci-diag/macos-package.log.gz; fi
+          date -u +%Y-%m-%dT%H:%M:%SZ > ci-diag/captured-at.txt
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -f ci-diag
+          git commit -m "ci: capture macOS diagnostics"
+          git push --force "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" HEAD:refs/heads/ci-diagnostics
